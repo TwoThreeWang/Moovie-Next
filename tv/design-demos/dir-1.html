@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>方向一 · 焦点舞台</title>
+<link rel="stylesheet" href="tv-kit.css">
+<style>
+  /* 方向一：焦点舞台。上半屏是「当前焦点」的舞台，下半屏是内容行。
+     焦点移到哪，舞台就换成哪部的剧照、主色和简介：不用进详情页就能判断要不要看。 */
+  .d1 .amb { position: absolute; inset: 0; background: radial-gradient(70% 80% at 72% 18%, color-mix(in srgb, var(--amb) 55%, transparent), transparent 70%); }
+  .d1 .bd { position: absolute; right: 0; top: 0; width: 1300px; height: 731px; opacity: 1; transition: opacity 260ms var(--ease); }
+  .d1 .bd .art { position: absolute; inset: 0; }
+  .d1 .bd::after { content: ""; position: absolute; inset: 0; background:
+      linear-gradient(to right, var(--bg) 0%, rgba(10,10,12,.7) 18%, transparent 48%),
+      linear-gradient(to top, var(--bg) 0%, rgba(10,10,12,.5) 20%, transparent 50%); }
+  .d1 .bd.fade { opacity: 0; }
+
+  .d1 .top { position: absolute; left: var(--safe-x); right: var(--safe-x); top: var(--safe-y); height: 64px; display: flex; align-items: center; gap: 48px; z-index: 3; }
+  .d1 .nav { display: flex; gap: 8px; }
+  .d1 .nav a { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 28px; border-radius: 999px; font-size: 26px; font-weight: 600; color: var(--text-2); }
+  .d1 .nav a.cur { color: var(--text); background: rgba(255,255,255,.1); }
+  .d1 .nav a.is-f { background: #f5f5f7; color: #0a0a0c; transform: scale(1.06); }
+  .d1 .nav svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+  .d1 .clock { margin-left: auto; }
+
+  .d1 .info { position: absolute; left: var(--safe-x); top: 186px; width: 860px; z-index: 2; display: grid; gap: 16px; justify-items: start; }
+  .d1 .kicker { font-size: 24px; font-weight: 600; color: var(--text-2); display: flex; align-items: center; gap: 12px; }
+  .d1 .kicker b { color: var(--text); font-weight: 700; }
+  .d1 .info h1 { font-size: 92px; line-height: 1.04; font-weight: 800; letter-spacing: -.02em; }
+  .d1 .meta { font-size: 26px; color: var(--text-2); }
+  .d1 .sum { font-size: 26px; color: var(--text-2); max-width: 30em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.9em; }
+  .d1 .hint { display: flex; align-items: center; gap: 14px; margin-top: 6px; font-size: 24px; color: var(--text-2); }
+  .d1 .key { display: grid; place-items: center; height: 44px; min-width: 44px; padding: 0 14px; border-radius: 22px; background: #f5f5f7; color: #0a0a0c; font-weight: 700; font-size: 22px; }
+  .d1 .hint .pgbar { width: 220px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.22); overflow: hidden; }
+  .d1 .hint .pgbar i { display: block; height: 100%; background: #fff; width: var(--p); }
+
+  .d1 .rows-vp { position: absolute; left: 0; right: 0; top: 608px; bottom: 0; overflow: hidden; z-index: 2; }
+  .d1 .rows { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; transition: transform 320ms var(--ease); }
+  .d1 .row h2 { font-size: 30px; font-weight: 700; padding: 0 var(--safe-x); margin-bottom: 4px; }
+  .d1 .row h2 span { font-size: 24px; font-weight: 500; color: var(--text-3); margin-left: 14px; }
+  .d1 .vp { overflow: hidden; padding: 16px 0 18px; }
+  .d1 .track { position: relative; display: flex; gap: 28px; padding: 0 var(--safe-x); transition: transform 280ms var(--ease); }
+
+  .d1 .card { flex: none; border-radius: 14px; }
+  .d1 .card .art { border-radius: 14px; }
+  .d1 .card.is-f { transform: scale(1.07); z-index: 2; }
+  .d1 .card:not(.is-f) { opacity: .86; }
+  .d1 .wide { width: 400px; }
+  .d1 .wide .art { height: 225px; }
+  .d1 .wide .over { position: absolute; left: 20px; right: 20px; bottom: 22px; z-index: 1; }
+  .d1 .wide .art::before { content: ""; position: absolute; inset: 35% 0 0 0; z-index: 1; background: linear-gradient(transparent, rgba(0,0,0,.78)); }
+  .d1 .wide .over b { display: block; font-size: 28px; font-weight: 700; }
+  .d1 .wide .over span { font-size: 22px; color: rgba(255,255,255,.78); }
+  .d1 .wide .pg { z-index: 1; }
+  .d1 .poster { width: 200px; }
+  .d1 .poster .art { height: 300px; }
+  .d1 .banner { width: 520px; }
+  .d1 .banner .art { height: 248px; display: grid; grid-template-columns: repeat(4, 1fr); }
+  .d1 .banner .art::before { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(to bottom, transparent 30%, rgba(0,0,0,.88)); }
+  .d1 .banner .over { position: absolute; left: 22px; right: 22px; bottom: 20px; z-index: 2; }
+  .d1 .banner .over b { display: block; font-size: 30px; font-weight: 800; }
+  .d1 .banner .over span { font-size: 22px; color: rgba(255,255,255,.78); }
+</style>
+</head>
+<body>
+<div class="tv d1">
+  <div class="amb"></div>
+  <div class="bd" id="bd"><div class="art" id="bdArt"></div></div>
+
+  <header class="top">
+    <div class="brand"><span class="brand-m">M</span>Moovie</div>
+    <nav class="nav" data-row="nav">
+      <a data-f data-nav="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>搜索</a>
+      <a data-f data-nav="home" data-home class="cur">首页</a>
+      <a data-f data-nav="me">我的</a>
+    </nav>
+    <div class="clock"></div>
+  </header>
+
+  <section class="info" id="info"></section>
+
+  <div class="rows-vp"><div class="rows" id="rows" data-vtrack="0"></div></div>
+</div>
+<script src="tv-kit.js"></script>
+<script>
+  const { F, CONTINUE, MOVIE_RANK, TV_RANK, LISTS, poster, still } = TV;
+  const rows = document.getElementById('rows');
+  const row = (title, sub, items) => `<section class="row" data-row><h2>${title}${sub ? `<span>${sub}</span>` : ''}</h2><div class="vp"><div class="track" data-track="96">${items}</div></div></section>`;
+  rows.innerHTML =
+    row('继续观看', '', CONTINUE.map((c, i) => `<div class="card wide ring" data-f data-kind="cont" data-i="${i}"><div class="art">${still(c.t, 1)}<div class="over"><b>${c.t}</b><span>${c.ep} · ${c.left}</span></div><div class="pg" style="--p:${c.p}%"><i></i></div></div></div>`).join('')) +
+    row('热门剧集', '本周', TV_RANK.map((t, i) => `<div class="card poster ring" data-f data-kind="tv" data-i="${i}"><div class="art">${poster(t)}</div></div>`).join('')) +
+    row('热门电影', '本周', MOVIE_RANK.map((t, i) => `<div class="card poster ring" data-f data-kind="movie" data-i="${i}"><div class="art">${poster(t)}</div></div>`).join('')) +
+    row('精选片单', '', LISTS.map((l, i) => `<div class="card banner ring" data-f data-kind="list" data-i="${i}"><div class="art">${l.films.map((t, j) => `<div>${still(t, j)}</div>`).join('')}<div class="over"><b>${l.name}</b><span>${l.n} 部</span></div></div></div>`).join(''));
+
+  const info = document.getElementById('info'), bd = document.getElementById('bd'), bdArt = document.getElementById('bdArt'), tv = document.querySelector('.tv');
+  let shown = '';
+  function meta(f) { return `${f.y}<i class="dot"></i>${f.type}<i class="dot"></i>${f.genre}<i class="dot"></i>豆瓣 <span class="score">${f.score}</span>`; }
+  function stage(t, html) {
+    tv.style.setProperty('--amb', F[t].c1);
+    info.innerHTML = html;
+    if (shown !== t) { // 剧照淡出淡入：原生端就是两个 ImageView 交叉淡化
+      shown = t; bd.classList.add('fade');
+      setTimeout(() => { bdArt.innerHTML = still(t); bd.classList.remove('fade'); }, 140);
+    }
+  }
+  function onFocus(el) {
+    const k = el.dataset.kind, i = +el.dataset.i;
+    if (el.dataset.nav) {
+      const f = F['雾港'];
+      return stage('雾港', `<div class="kicker"><b>今晚推荐</b></div><h1>${f.t}</h1><div class="meta">${meta(f)}</div><p class="sum">${f.sum}</p><div class="hint">按 <span class="key">↓</span> 浏览内容</div>`);
+    }
+    if (k === 'cont') {
+      const c = CONTINUE[i], f = F[c.t];
+      return stage(c.t, `<div class="kicker"><b>继续观看</b>${c.ep}</div><h1>${f.t}</h1><div class="meta">${meta(f)}</div><p class="sum">${f.sum}</p><div class="hint"><span class="key">OK</span> 继续播放 · ${c.left}<span class="pgbar" style="--p:${c.p}%"><i></i></span></div>`);
+    }
+    if (k === 'tv' || k === 'movie') {
+      const t = (k === 'tv' ? TV_RANK : MOVIE_RANK)[i], f = F[t];
+      return stage(t, `<div class="kicker"><b>热门${k === 'tv' ? '剧集' : '电影'} 第 ${i + 1} 名</b></div><h1>${f.t}</h1><div class="meta">${meta(f)}</div><p class="sum">${f.sum}</p><div class="hint"><span class="key">OK</span> 查看详情与选集</div>`);
+    }
+    if (k === 'list') {
+      const l = LISTS[i];
+      return stage(l.films[0], `<div class="kicker"><b>精选片单</b>${l.n} 部</div><h1>${l.name}</h1><p class="sum">${l.films.map(t => `《${t}》`).join('')} 等</p><div class="hint"><span class="key">OK</span> 打开片单</div>`);
+    }
+  }
+  function onOk(el) {
+    if (!el) return;
+    if (el.dataset.nav) return TV.toast(el.textContent.trim() + '页：下一轮再设计');
+    TV.toast(el.dataset.kind === 'cont' ? '直接起播（不经过详情页）' : '进入详情页：下一轮再设计');
+  }
+  TV.start({ first: '[data-kind="cont"]', onFocus, onOk });
+</script>
+</body>
+</html>

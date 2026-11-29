@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 画布 960×540dp。尺寸来自设计稿 home-spec：设计稿 px ÷ 2 = dp -->
+<resources>
+    <dimen name="safe_x">48dp</dimen>
+    <dimen name="safe_y">27dp</dimen>
+    <dimen name="stage_top">93dp</dimen>
+    <dimen name="stage_w">430dp</dimen>
+    <dimen name="backdrop_w">650dp</dimen>
+    <dimen name="backdrop_h">366dp</dimen>
+    <dimen name="rows_top">304dp</dimen>
+    <dimen name="poster_w">100dp</dimen>
+    <dimen name="poster_h">150dp</dimen>
+    <dimen name="wide_w">200dp</dimen>
+    <dimen name="wide_h">112dp</dimen>
+    <dimen name="card_gap">14dp</dimen>
+    <dimen name="row_gap">17dp</dimen>
+    <dimen name="radius">7dp</dimen>
+    <dimen name="fs_title">46sp</dimen>
+    <dimen name="fs_row">15sp</dimen>
+    <dimen name="fs_body">13sp</dimen>
+    <dimen name="fs_label">12sp</dimen>
+    <dimen name="fs_small">11sp</dimen>
+</resources>

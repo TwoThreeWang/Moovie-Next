@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>方向三 · 海报墙与榜单</title>
+<link rel="stylesheet" href="tv-kit.css">
+<style>
+  /* 方向三：左侧导航 + 海报墙。没有大图舞台，一屏能看到的海报最多。
+     榜单行在海报后面压一个大号名次：排名本来就是一个顺序，数字就是信息。
+     只有焦点所在的海报下面显示片名和评分，其余海报只露图，画面干净。 */
+  .d3 .amb { position: absolute; inset: 0; background: radial-gradient(55% 60% at 85% 0%, color-mix(in srgb, var(--amb) 45%, transparent), transparent 70%); }
+
+  /* 左侧导航：收起时只有图标，焦点进来时展开出文字，内容区压暗（不用模糊，老盒子画不动） */
+  .d3 .rail { position: absolute; z-index: 5; left: 0; top: 0; bottom: 0; width: 196px; padding: var(--safe-y) 0 var(--safe-y) 72px; display: flex; flex-direction: column; gap: 10px; transition: width 240ms var(--ease); }
+  .d3 .rail::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(to right, #0a0a0c 0%, rgba(10,10,12,.96) 60%, rgba(10,10,12,0)); width: 820px; opacity: 0; transition: opacity 240ms; pointer-events: none; }
+  .d3.rail-open .rail::before { opacity: 1; }
+  .d3.rail-open .rail { width: 420px; }
+  .d3 .rail .brand-m { margin: 0 0 40px 10px; }
+  .d3 .ri { display: flex; align-items: center; gap: 24px; height: 68px; padding: 0 18px; border-radius: 16px; color: var(--text-3); font-size: 28px; font-weight: 600; white-space: nowrap; width: 68px; overflow: hidden; transition: width 240ms var(--ease), background var(--t), color var(--t); }
+  .d3.rail-open .ri { width: 300px; color: var(--text-2); }
+  .d3 .ri svg { flex: none; width: 32px; height: 32px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+  .d3 .ri span { opacity: 0; transition: opacity 160ms; }
+  .d3.rail-open .ri span { opacity: 1; }
+  .d3 .ri.cur { color: var(--text); background: rgba(255,255,255,.1); }
+  .d3 .ri.is-f { background: #f5f5f7; color: #0a0a0c; }
+  .d3 .ri.me { margin-top: auto; }
+
+  .d3 .head { position: absolute; left: 236px; right: var(--safe-x); top: var(--safe-y); height: 56px; display: flex; align-items: center; z-index: 2; }
+  .d3 .head h1 { font-size: 34px; font-weight: 800; letter-spacing: -.01em; }
+  .d3 .head .clock { margin-left: auto; }
+
+  .d3 .vp { position: absolute; left: 196px; right: 0; top: 130px; bottom: 0; overflow: hidden; }
+  .d3 .rows { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; transition: transform 320ms var(--ease); }
+  .d3 .row h2 { font-size: 30px; font-weight: 700; padding-left: 40px; }
+  .d3 .row h2 span { font-size: 24px; font-weight: 500; color: var(--text-3); margin-left: 14px; }
+  .d3 .rvp { overflow: hidden; padding: 18px 0 0; }
+  .d3 .track { position: relative; display: flex; gap: 26px; padding: 0 0 0 40px; transition: transform 280ms var(--ease); }
+
+  .d3 .card { flex: none; }
+  .d3 .card .art { border-radius: 12px; }
+  .d3 .card .cap { height: 82px; padding-top: 14px; opacity: 0; transition: opacity 160ms; }
+  .d3 .card .cap b { display: block; font-size: 26px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .d3 .card .cap span { font-size: 22px; color: var(--text-2); white-space: nowrap; }
+  .d3 .card.is-f .cap { opacity: 1; }
+  .d3 .card .frame { position: relative; border-radius: 12px; transition: transform var(--t) var(--ease); }
+  .d3 .card .frame::after { content: ""; position: absolute; inset: -6px; border-radius: 16px; box-shadow: 0 0 0 4px #fff; opacity: 0; transition: opacity var(--t); }
+  .d3 .card.is-f .frame { transform: scale(1.06); }
+  .d3 .card.is-f .frame::after { opacity: 1; }
+
+  .d3 .wide { width: 384px; }
+  .d3 .wide .art { height: 216px; }
+  .d3 .wide .pg { border-radius: 0 0 12px 12px; }
+
+  /* 榜单：名次 + 海报 */
+  .d3 .rk { display: flex; align-items: flex-start; }
+  .d3 .rk .num { width: 128px; margin-right: -26px; height: 300px; padding-top: 64px; font-size: 280px; line-height: .78; font-weight: 900; letter-spacing: -.08em; text-align: right; color: #141418; -webkit-text-stroke: 4px rgba(245,245,247,.38); font-family: "Helvetica Neue", Arial, sans-serif; font-variant-numeric: tabular-nums; }
+  .d3 .rk .num.two { width: 230px; }
+  .d3 .rk.is-f .num { -webkit-text-stroke-color: #f5f5f7; }
+  .d3 .rk .frame { width: 200px; }
+  .d3 .rk .art { height: 300px; }
+  .d3 .rk .pw { width: 200px; flex: none; }
+  .d3 .rk .cap { width: 200px; }
+  .d3 .rk .cap b, .d3 .rk .cap span { overflow: visible; }
+
+  .d3 .banner { width: 520px; }
+  .d3 .banner .art { height: 248px; display: grid; grid-template-columns: repeat(4, 1fr); }
+  .d3 .banner .art::before { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(to bottom, transparent 30%, rgba(0,0,0,.88)); }
+  .d3 .banner .over { position: absolute; left: 22px; right: 22px; bottom: 20px; z-index: 2; }
+  .d3 .banner .over b { display: block; font-size: 30px; font-weight: 800; }
+  .d3 .banner .over span { font-size: 22px; color: rgba(255,255,255,.78); }
+</style>
+</head>
+<body>
+<div class="tv d3">
+  <div class="amb"></div>
+  <nav class="rail" data-zone="rail">
+    <span class="brand-m">M</span>
+    <a class="ri" data-f data-nav><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>搜索</span></a>
+    <a class="ri cur" data-f data-nav data-home><svg viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20h-5.5v-6h-5v6H4z"/></svg><span>首页</span></a>
+    <a class="ri" data-f data-nav><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 9h17M8 5v4M16 5v4"/></svg><span>电影</span></a>
+    <a class="ri" data-f data-nav><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12.5" rx="2"/><path d="m8.5 2.5 3.5 3.5 3.5-3.5"/></svg><span>剧集</span></a>
+    <a class="ri" data-f data-nav><svg viewBox="0 0 24 24"><path d="M5 4h14v16l-7-4.5L5 20z"/></svg><span>片单</span></a>
+    <a class="ri me" data-f data-nav><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5s6.3 1.9 7.5 5.5"/></svg><span>我的</span></a>
+  </nav>
+  <header class="head"><h1>首页</h1><div class="clock"></div></header>
+  <div class="vp" data-zone="main"><div class="rows" id="rows" data-vtrack="0"></div></div>
+</div>
+<script src="tv-kit.js"></script>
+<script>
+  const { F, CONTINUE, MOVIE_RANK, TV_RANK, LISTS, poster, still } = TV;
+  const tv = document.querySelector('.tv');
+  const row = (title, sub, items) => `<section class="row" data-row><h2>${title}${sub ? `<span>${sub}</span>` : ''}</h2><div class="rvp"><div class="track" data-track="40">${items}</div></div></section>`;
+  const cap = (a, b) => `<div class="cap"><b>${a}</b><span>${b}</span></div>`;
+  const rank = (arr, kind) => arr.map((t, i) => { const f = F[t];
+    return `<div class="card rk" data-f data-kind="${kind}" data-t="${t}"><div class="num${i >= 9 ? ' two' : ''}">${i + 1}</div><div class="pw"><div class="frame"><div class="art">${poster(t)}</div></div>${cap(t, `<span class="score">${f.score}</span><i class="dot"></i>${f.genre}`)}</div></div>`; }).join('');
+  document.getElementById('rows').innerHTML =
+    row('继续观看', '', CONTINUE.map(c => `<div class="card wide" data-f data-kind="cont" data-t="${c.t}"><div class="frame"><div class="art">${still(c.t, 1)}<div class="pg" style="--p:${c.p}%"><i></i></div></div></div>${cap(c.t, `${c.ep} · ${c.left}`)}</div>`).join('')) +
+    row('热门剧集', '本周前十', rank(TV_RANK, 'tv')) +
+    row('热门电影', '本周前十', rank(MOVIE_RANK, 'movie')) +
+    row('精选片单', '', LISTS.map(l => `<div class="card banner" data-f data-kind="list" data-t="${l.films[0]}"><div class="frame"><div class="art">${l.films.map((t, j) => `<div>${still(t, j)}</div>`).join('')}<div class="over"><b>${l.name}</b><span>${l.n} 部</span></div></div></div>${cap('', '')}</div>`).join(''));
+
+  function onFocus(el) {
+    tv.classList.toggle('rail-open', !!el.closest('.rail'));
+    if (el.dataset.t) tv.style.setProperty('--amb', F[el.dataset.t].c1);
+  }
+  function onOk(el) {
+    if (!el) return;
+    if (el.dataset.nav) return TV.toast(el.textContent.trim() + '页：下一轮再设计');
+    TV.toast(el.dataset.kind === 'cont' ? '直接起播（不经过详情页）' : '进入详情页：下一轮再设计');
+  }
+  document.querySelector('.rail')._last = document.querySelector('[data-home]'); // 进导航时先落在当前页
+  TV.start({ first: '[data-kind="cont"]', onFocus, onOk });
+</script>
+</body>
+</html>

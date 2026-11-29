@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- 电视盒子：没有触屏，Leanback 不是必须（有些盒子的启动器不认 Leanback） -->
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+
+    <!-- usesCleartextTraffic：部分资源站和片源只有 http；Android 6 默认就允许，这里是给 9 以上的盒子用的 -->
+    <application
+        android:name=".App"
+        android:allowBackup="false"
+        android:banner="@drawable/banner"
+        android:icon="@drawable/ic_launcher"
+        android:label="Moovie"
+        android:largeHeap="false"
+        android:supportsRtl="false"
+        android:theme="@style/Theme.Moovie"
+        android:usesCleartextTraffic="true">
+
+        <activity
+            android:name=".ui.HomeActivity"
+            android:exported="true"
+            android:screenOrientation="landscape">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".ui.DetailActivity" android:screenOrientation="landscape" />
+        <activity
+            android:name=".ui.PlayerActivity"
+            android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation"
+            android:screenOrientation="landscape" />
+        <activity android:name=".ui.CheckActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.SetupActivity" android:screenOrientation="landscape" />
+    </application>
+</manifest>

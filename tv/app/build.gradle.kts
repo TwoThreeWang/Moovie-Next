@@ -1,0 +1,86 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.moovie.tv"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.moovie.tv"
+        minSdk = 23 // Android 6.0
+        targetSdk = 34
+        versionCode = 1
+        versionName = "0.1.0-p0"
+        // 老盒子几乎都是 ARM；x86 只在模拟器上用得到，不打进包里，省下 Conscrypt 的两份原生库
+        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+        // 构建时间：盒子时间早于它，说明盒子时间一定不对（证书错误的头号原因）
+        buildConfigField("long", "BUILD_TIME", "${System.currentTimeMillis()}L")
+    }
+
+    buildFeatures { buildConfig = true }
+
+    // 固定签名：环境变量里有 keystore 就用它（CI 从仓库 Secrets 注入），
+    // 这样每次编译的签名一样，盒子上能直接覆盖安装；没有就用调试签名。
+    val keystore = System.getenv("TV_KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.exists() }
+
+    signingConfigs {
+        getByName("debug") {
+            // Android 6 只认 v1 / v2 签名，v3 要到 Android 9
+            enableV1Signing = true
+            enableV2Signing = true
+        }
+        if (keystore != null) {
+            create("p0") {
+                storeFile = keystore
+                storePassword = System.getenv("TV_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("TV_KEY_ALIAS")
+                keyPassword = System.getenv("TV_KEY_PASSWORD")
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName(if (keystore != null) "p0" else "debug")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.activity:activity-ktx:1.9.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
+    // 只用 Leanback 的 HorizontalGridView / VerticalGridView：焦点对齐和每行记住焦点位置
+    implementation("androidx.leanback:leanback:1.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // 网络：图片、接口、视频分片共用同一个 OkHttp（同一套 TLS 设置）
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.conscrypt:conscrypt-android:2.5.2")
+    implementation("com.github.bumptech.glide:glide:4.16.0")
+    implementation("com.github.bumptech.glide:okhttp3-integration:4.16.0")
+
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
+}

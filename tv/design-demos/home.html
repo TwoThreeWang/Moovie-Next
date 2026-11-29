@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>首页定稿 · 焦点舞台</title>
+<link rel="stylesheet" href="tv-kit.css">
+<style>
+  /* 首页定稿（方向一：焦点舞台）。尺寸标注见 home-spec，这里的 px ÷ 2 = dp。
+     ?state=new      有账号但没有观看记录
+     ?state=loading  第一次启动、本地还没有缓存时的占位 */
+  .h .amb { position: absolute; inset: 0; background: radial-gradient(70% 80% at 72% 18%, color-mix(in srgb, var(--amb) 55%, transparent), transparent 70%); }
+  .h .bd { position: absolute; right: 0; top: 0; width: 1300px; height: 731px; transition: opacity 260ms var(--ease); }
+  .h .bd .art { position: absolute; inset: 0; background: transparent; }
+  .h .bd::after { content: ""; position: absolute; inset: 0; background:
+      linear-gradient(to right, var(--bg) 0%, rgba(10,10,12,.7) 18%, transparent 48%),
+      linear-gradient(to top, var(--bg) 0%, rgba(10,10,12,.5) 20%, transparent 50%); }
+  .h .bd.fade { opacity: 0; transition-duration: 140ms; }
+
+  .h .top { position: absolute; left: var(--safe-x); right: var(--safe-x); top: var(--safe-y); height: 64px; display: flex; align-items: center; gap: 48px; z-index: 3; }
+  .h .nav { display: flex; gap: 8px; }
+  .h .nav a { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 28px; border-radius: 999px; font-size: 26px; font-weight: 600; color: var(--text-2); }
+  .h .nav a.cur { color: var(--text); background: rgba(255,255,255,.1); }
+  .h .nav a.is-f { background: #f5f5f7; color: #0a0a0c; transform: scale(1.06); }
+  .h .nav svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+  .h .clock { margin-left: auto; }
+  .h .offline { margin-left: auto; display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 24px; border-radius: 999px; background: rgba(106,168,255,.16); color: #cfe1ff; font-size: 22px; font-weight: 600; }
+  .h .offline i { width: 12px; height: 12px; border-radius: 50%; background: #6aa8ff; }
+  .h .offline + .clock { margin-left: 24px; }
+
+  .h .info { position: absolute; left: var(--safe-x); top: 186px; width: 860px; z-index: 2; display: grid; gap: 16px; justify-items: start; }
+  .h .kicker { font-size: 24px; font-weight: 600; color: var(--text-2); display: flex; align-items: center; gap: 12px; }
+  .h .kicker b { color: var(--text); font-weight: 700; }
+  .h .kicker .new { color: #fff; background: var(--new); border-radius: 8px; padding: 0 10px; font-size: 22px; font-weight: 700; }
+  .h .info h1 { font-size: 92px; line-height: 1.04; font-weight: 800; letter-spacing: -.02em; }
+  .h .meta { font-size: 26px; color: var(--text-2); }
+  .h .sum { font-size: 26px; color: var(--text-2); max-width: 30em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.9em; }
+  .h .hint { display: flex; align-items: center; gap: 14px; margin-top: 6px; font-size: 24px; color: var(--text-2); }
+  .h .key { display: grid; place-items: center; height: 44px; min-width: 44px; padding: 0 14px; border-radius: 22px; background: #f5f5f7; color: #0a0a0c; font-weight: 700; font-size: 22px; }
+  .h .pgbar { width: 220px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.22); overflow: hidden; }
+  .h .pgbar i { display: block; height: 100%; background: #fff; width: var(--p); }
+
+  .h .rows-vp { position: absolute; left: 0; right: 0; top: 608px; bottom: 0; overflow: hidden; z-index: 2; }
+  .h .rows { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 34px; transition: transform 320ms var(--ease); }
+  .h .row h2 { font-size: 30px; font-weight: 700; padding: 0 var(--safe-x); margin-bottom: 4px; }
+  .h .row h2 span { font-size: 24px; font-weight: 500; color: var(--text-3); margin-left: 14px; }
+  .h .vp { overflow: hidden; padding: 16px 0 18px; }
+  .h .track { position: relative; display: flex; gap: 28px; padding: 0 var(--safe-x); transition: transform 280ms var(--ease); }
+
+  .h .card { flex: none; border-radius: 14px; }
+  .h .card .art { border-radius: 14px; }
+  .h .card.is-f { transform: scale(1.07); z-index: 2; }
+  .h .card:not(.is-f) { opacity: .86; }
+  .h .wide { width: 400px; }
+  .h .wide .art { height: 225px; }
+  .h .wide .art::before { content: ""; position: absolute; inset: 35% 0 0 0; z-index: 1; background: linear-gradient(transparent, rgba(0,0,0,.78)); }
+  .h .wide .over { position: absolute; left: 20px; right: 20px; bottom: 22px; z-index: 1; }
+  .h .wide .over b { display: block; font-size: 28px; font-weight: 700; }
+  .h .wide .over span { font-size: 22px; color: rgba(255,255,255,.78); }
+  .h .wide .pg { z-index: 1; }
+  .h .badge { position: absolute; z-index: 1; top: 14px; left: 14px; padding: 2px 10px; border-radius: 8px; font-size: 22px; font-weight: 700; background: var(--new); color: #fff; }
+  .h .poster { width: 200px; }
+  .h .poster .art { height: 300px; }
+  .h .banner { width: 520px; }
+  .h .banner .art { height: 248px; display: grid; grid-template-columns: repeat(4, 1fr); }
+  .h .banner .art::before { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(to bottom, transparent 30%, rgba(0,0,0,.88)); }
+  .h .banner .over { position: absolute; left: 22px; right: 22px; bottom: 20px; z-index: 2; }
+  .h .banner .over b { display: block; font-size: 30px; font-weight: 800; }
+  .h .banner .over span { font-size: 22px; color: rgba(255,255,255,.78); }
+
+  /* 图片没加载出来：和网页端一样，显示片名第一个字 */
+  .h .art[data-initial] { background: linear-gradient(140deg, #2b2b36, #17171c); }
+  .h .art[data-initial]::after { content: attr(data-initial); position: absolute; inset: 0; display: grid; place-items: center; font-size: 96px; font-weight: 800; color: rgba(255,255,255,.18); }
+  .h .art[data-initial] .cap { position: absolute; left: 16px; right: 16px; bottom: 16px; font-size: 24px; font-weight: 700; }
+
+  /* 长按 OK：操作面板。不透明的暗色遮罩，不用模糊 */
+  .h .sheet { position: absolute; inset: 0; z-index: 20; background: rgba(5,5,7,.78); display: grid; place-items: center; }
+  .h .sheet-box { width: 820px; padding: 44px; border-radius: 28px; background: var(--surface); display: grid; grid-template-columns: 300px 1fr; gap: 36px; align-items: center; }
+  .h .sheet-box .art { height: 169px; border-radius: 12px; }
+  .h .sheet-box h3 { font-size: 40px; font-weight: 800; }
+  .h .sheet-box p { font-size: 24px; color: var(--text-2); margin-top: 6px; }
+  .h .sheet-acts { grid-column: 1 / -1; display: grid; gap: 12px; }
+  .h .sheet-acts a { height: 72px; border-radius: 16px; display: flex; align-items: center; padding: 0 30px; font-size: 28px; font-weight: 600; background: var(--surface-2); color: var(--text); }
+  .h .sheet-acts a.is-f { background: #f5f5f7; color: #0a0a0c; transform: scale(1.02); }
+
+  /* 加载占位：纯色块，不做闪光动画（老盒子上动画本身就是负担） */
+  .h .sk { background: var(--surface); border-radius: 10px; }
+  .h.loading .row h2 { color: transparent; }
+  .h.loading .row h2::before { content: ""; display: inline-block; width: 140px; height: 30px; border-radius: 8px; background: var(--surface); vertical-align: middle; }
+</style>
+</head>
+<body>
+<div class="tv h" id="tv">
+  <div class="amb"></div>
+  <div class="bd" id="bd"><div class="art" id="bdArt"></div></div>
+
+  <header class="top">
+    <div class="brand"><span class="brand-m">M</span>Moovie</div>
+    <nav class="nav" data-row="nav">
+      <a data-f data-nav="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>搜索</a>
+      <a data-f data-nav="home" data-home class="cur">首页</a>
+      <a data-f data-nav="me">我的</a>
+    </nav>
+    <span class="offline" id="off" hidden><i></i>Moovie 正在升级 · 显示的是 21:40 缓存的内容，可以照常播放</span>
+    <div class="clock"></div>
+  </header>
+
+  <section class="info" id="info"></section>
+  <div class="sheet" id="sheet" data-modal hidden>
+    <div class="sheet-box">
+      <div class="art" id="sheetArt"></div>
+      <div><h3 id="sheetT"></h3><p id="sheetM"></p></div>
+      <div class="sheet-acts"><a data-f data-act="remove">从继续观看移除</a><a data-f data-act="cancel">取消</a></div>
+    </div>
+  </div>
+  <div class="rows-vp"><div class="rows" id="rows" data-vtrack="0"></div></div>
+</div>
+<script src="tv-kit.js"></script>
+<script>
+  const { F, CONTINUE, MOVIE_RANK, TV_RANK, LISTS, poster, still } = TV;
+  const state = new URLSearchParams(location.search).get('state') || 'normal';
+  const tv = document.getElementById('tv'), rows = document.getElementById('rows');
+  const info = document.getElementById('info'), bd = document.getElementById('bd'), bdArt = document.getElementById('bdArt');
+  const FEATURED = '雾港';
+  const BROKEN = '夜游'; // 演示：这张海报加载失败
+
+  const row = (title, sub, items) => `<section class="row" data-row><h2>${title}${sub ? `<span>${sub}</span>` : ''}</h2><div class="vp"><div class="track" data-track="96">${items}</div></div></section>`;
+  const posterArt = t => t === BROKEN ? `<div class="art" data-initial="${t[0]}"><span class="cap">${t}</span></div>` : `<div class="art">${poster(t)}</div>`;
+  const cont = CONTINUE.map((c, i) => `<div class="card wide ring" data-f data-kind="cont" data-i="${i}"><div class="art">${still(c.t, 1)}${c.t === '山海' ? '<span class="badge">已更新</span>' : ''}<div class="over"><b>${c.t}</b><span>${c.ep} · ${c.left}</span></div><div class="pg" style="--p:${c.p}%"><i></i></div></div></div>`).join('');
+  const hotTv = TV_RANK.map((t, i) => `<div class="card poster ring" data-f data-kind="tv" data-i="${i}">${posterArt(t)}</div>`).join('');
+  const hotMv = MOVIE_RANK.map((t, i) => `<div class="card poster ring" data-f data-kind="movie" data-i="${i}">${posterArt(t)}</div>`).join('');
+  const lists = LISTS.map((l, i) => `<div class="card banner ring" data-f data-kind="list" data-i="${i}"><div class="art">${l.films.map((t, j) => `<div>${still(t, j)}</div>`).join('')}<div class="over"><b>${l.name}</b><span>${l.n} 部</span></div></div></div>`).join('');
+
+  if (state === 'offline') document.getElementById('off').hidden = false;
+  if (state === 'loading') {
+    tv.classList.add('loading');
+    const sk = (w, h, n) => Array.from({ length: n }, () => `<div class="card sk" style="width:${w}px;height:${h}px"></div>`).join('');
+    rows.innerHTML = row('', '', sk(400, 225, 5)) + row('', '', sk(200, 300, 9));
+    info.innerHTML = `<div class="sk" style="width:180px;height:28px"></div><div class="sk" style="width:420px;height:92px"></div><div class="sk" style="width:560px;height:28px"></div><div class="sk" style="width:760px;height:28px"></div>`;
+  } else {
+    rows.innerHTML = (state === 'new' ? '' : row('继续观看', '', cont)) + row('热门剧集', '本周', hotTv) + row('热门电影', '本周', hotMv) + row('精选片单', '', lists);
+  }
+
+  // 舞台：文字立即换，剧照等焦点停稳 300ms 再换（连按时不解码大图）
+  let shown = '', timer = 0;
+  const meta = f => `${f.y}<i class="dot"></i>${f.type}<i class="dot"></i>${f.genre}<i class="dot"></i>豆瓣 <span class="score">${f.score}</span>`;
+  function stage(t, html) {
+    info.innerHTML = html;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      tv.style.setProperty('--amb', F[t].c1);
+      if (shown === t) return;
+      shown = t; bd.classList.add('fade');
+      setTimeout(() => { bdArt.innerHTML = still(t); bd.classList.remove('fade'); }, 140);
+    }, shown ? 300 : 0);
+  }
+  function onFocus(el) {
+    const k = el.dataset.kind, i = +el.dataset.i;
+    if (el.dataset.nav) {
+      const f = F[FEATURED];
+      return stage(FEATURED, `<div class="kicker"><b>今晚推荐</b></div><h1>${f.t}</h1><div class="meta">${meta(f)}</div><p class="sum">${f.sum}</p><div class="hint">按 <span class="key">↓</span> 浏览内容</div>`);
+    }
+    if (k === 'cont') {
+      const c = CONTINUE[i], f = F[c.t];
+      const upd = c.t === '山海' ? '<span class="new">第 9 集已更新</span>' : '';
+      return stage(c.t, `<div class="kicker"><b>继续观看</b>${c.ep}${upd}</div><h1>${f.t}</h1><div class="meta">${meta(f)}</div><p class="sum">${f.sum}</p><div class="hint"><span class="key">OK</span> 继续播放 · ${c.left}<span class="pgbar" style="--p:${c.p}%"><i></i></span></div>`);
+    }
+    if (k === 'tv' || k === 'movie') {
+      const t = (k === 'tv' ? TV_RANK : MOVIE_RANK)[i], f = F[t];
+      return stage(t, `<div class="kicker"><b>热门${k === 'tv' ? '剧集' : '电影'} 第 ${i + 1} 名</b></div><h1>${f.t}</h1><div class="meta">${meta(f)}</div><p class="sum">${f.sum}</p><div class="hint"><span class="key">OK</span> 查看详情${f.type === '剧集' ? '与选集' : ''}</div>`);
+    }
+    if (k === 'list') {
+      const l = LISTS[i];
+      return stage(l.films[0], `<div class="kicker"><b>精选片单</b>${l.n} 部</div><h1>${l.name}</h1><p class="sum">${l.films.map(t => `《${t}》`).join('')}等 ${l.n} 部</p><div class="hint"><span class="key">OK</span> 打开片单</div>`);
+    }
+  }
+  // 离开首页前记住焦点在哪一行、第几张，回来时放回原位
+  function go(url, el) {
+    const all = [...rows.querySelectorAll('[data-row]')], r = el.closest('#rows [data-row]');
+    if (r) TV.store('homeFocus', { row: all.indexOf(r), item: [...r.querySelectorAll('[data-f]')].indexOf(el), state });
+    else TV.store('homeFocus', { nav: el.dataset.nav, state });
+    location.href = url;
+  }
+  function onOk(el) {
+    if (!el) return;
+    if (el.dataset.act) return sheetAct(el.dataset.act);
+    if (el.dataset.nav === 'search') return go('search.html', el);
+    if (el.dataset.nav === 'me') return go('me.html', el);
+    if (el.dataset.nav) return;
+    const k = el.dataset.kind, i = +el.dataset.i;
+    if (k === 'cont') return go('player.html?t=' + encodeURIComponent(CONTINUE[i].t), el);
+    if (k === 'tv' || k === 'movie') return go('detail.html?t=' + encodeURIComponent((k === 'tv' ? TV_RANK : MOVIE_RANK)[i]), el);
+    if (k === 'list') return go('list.html?i=' + i, el);
+  }
+  // 长按 OK：只有继续观看卡有操作（从继续观看移除，对接 DELETE /api/positions/:media_id）
+  let sheetFor = null;
+  const sheet = document.getElementById('sheet');
+  function onLongOk(el) {
+    if (!el || el.dataset.kind !== 'cont') return false;
+    const c = CONTINUE[+el.dataset.i];
+    sheetFor = el;
+    document.getElementById('sheetArt').innerHTML = still(c.t, 1);
+    document.getElementById('sheetT').textContent = c.t;
+    document.getElementById('sheetM').textContent = `${c.ep} · ${c.left}`;
+    sheet.hidden = false;
+    TV.focus(sheet.querySelector('[data-act="remove"]'), true);
+    return true;
+  }
+  function closeSheet() { sheet.hidden = true; TV.focus(sheetFor, true); }
+  function sheetAct(act) {
+    if (act === 'cancel') return closeSheet();
+    const el = sheetFor, track = el.parentElement, t = CONTINUE[+el.dataset.i].t;
+    const next = el.nextElementSibling || el.previousElementSibling;
+    sheet.hidden = true;
+    el.remove();
+    if (next) TV.focus(next); else { track.closest('[data-row]').remove(); TV.focus(rows.querySelector('[data-f]')); }
+    TV.toast(`已把《${t}》从继续观看移除`);
+  }
+  // 返回键：内容区下面几行 → 回到第一行；第一行 → 回到顶栏「首页」；顶栏 → 2 秒内再按一次退出
+  let exitArmed = 0;
+  function onBack(el) {
+    if (!sheet.hidden) return closeSheet();
+    const all = [...rows.querySelectorAll('[data-row]')];
+    const r = el && el.closest('#rows [data-row]');
+    if (r && r !== all[0]) { const first = all[0]; return TV.focus(first._last || first.querySelector('[data-f]')); }
+    if (r) return TV.focus(document.querySelector('[data-home]'));
+    if (Date.now() - exitArmed < 2000) return TV.toast('退出 Moovie（演示）');
+    exitArmed = Date.now(); TV.toast('再按一次返回键退出');
+  }
+  if (state === 'loading') TV.start({ first: '[data-home]', onFocus() {}, onOk() {}, onBack() {} });
+  else {
+    // 从详情页、播放器返回：焦点回到离开时那张卡
+    let first = document.querySelector(state === 'new' ? '[data-kind="tv"]' : '[data-kind="cont"]');
+    const saved = TV.store('homeFocus');
+    if (saved && saved.state === state) {
+      const all = [...rows.querySelectorAll('[data-row]')];
+      if (saved.nav) first = document.querySelector(`[data-nav="${saved.nav}"]`) || first;
+      else if (all[saved.row]) {
+        // 先把这一行之前停过的位置也补上，上下移动时才能回到对的卡
+        const it = all[saved.row].querySelectorAll('[data-f]')[saved.item];
+        if (it) first = it;
+      }
+      TV.store('homeFocus', null);
+    }
+    document.querySelectorAll('[data-track],[data-vtrack]').forEach(t => t.style.transition = 'none');
+    TV.start({ first, onFocus, onOk, onBack, onLongOk });
+    void document.body.offsetHeight;
+    document.querySelectorAll('[data-track],[data-vtrack]').forEach(t => t.style.transition = '');
+  }
+</script>
+</body>
+</html>

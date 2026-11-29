@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moovie TV 首页方向稿（存档）</title>
+<style>
+  /* 版式：一列阅读宽度，三个方向各占一段「可操作的电视画面 + 方向卡」，最后是备选缩略图和要拍板的问题。
+     沿用 Moovie 网页端的深色令牌，只做深色。 */
+  :root {
+    color-scheme: dark;
+    --bg: #0a0a0c;
+    --surface: #16161b;
+    --surface-2: #202027;
+    --line: rgba(255, 255, 255, .09);
+    --text: #f5f5f7;
+    --text-2: rgba(245, 245, 247, .7);
+    --text-3: rgba(245, 245, 247, .5);
+    --gold: #ffcc4d;
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.7 var(--font); -webkit-font-smoothing: antialiased; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 48px 80px; display: grid; gap: 72px; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: clamp(30px, 3vw + 14px, 48px); line-height: 1.1; letter-spacing: -.02em; font-weight: 800; text-wrap: balance; }
+  h2 { font-size: clamp(22px, 1.2vw + 16px, 30px); letter-spacing: -.01em; font-weight: 800; text-wrap: balance; }
+  h3 { font-size: 16px; font-weight: 700; }
+  .lead { color: var(--text-2); max-width: 66ch; font-size: 16px; }
+  .head { display: grid; gap: 18px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; letter-spacing: -.03em; }
+  .brand-m { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(145deg, #fff, #bdbdc7); color: #0a0a0c; font-size: 16px; }
+  .how { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--text-2); font-size: 14px; }
+  kbd { display: inline-grid; place-items: center; min-width: 26px; height: 24px; padding: 0 7px; margin: 0 2px; border-radius: 6px; background: var(--surface-2); color: var(--text); font: 600 12px/1 var(--font); box-shadow: inset 0 -1px 0 rgba(255,255,255,.08); }
+
+  /* 规矩 */
+  .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 1px; background: var(--line); border-radius: 16px; overflow: hidden; }
+  .rule { background: var(--surface); padding: 20px 22px; display: grid; gap: 6px; align-content: start; min-width: 0; }
+  .rule .why { color: var(--text-3); font-size: 13px; }
+  .rule p { color: var(--text-2); font-size: 14px; }
+  .sec { display: grid; gap: 22px; }
+
+  /* 方向 */
+  .dir { display: grid; gap: 20px; }
+  .dir-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+  .dir-top .tag { font-size: 13px; color: var(--text-3); }
+  .screen { position: relative; width: 100%; max-width: 100%; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #000; box-shadow: 0 0 0 1px var(--line); }
+  .screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  .screen:focus-within { box-shadow: 0 0 0 2px var(--text); }
+  .card { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 14px 40px; }
+  .kv { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 4px 14px; align-content: start; }
+  .kv dt { color: var(--text-3); font-size: 13px; padding-top: 2px; }
+  .kv dd { margin: 0; color: var(--text-2); font-size: 14px; min-width: 0; }
+  .kv dd b { color: var(--text); font-weight: 600; }
+  .cost { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text); }
+  .cost i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+
+  /* 备选 */
+  .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 22px 18px; }
+  .thumb { display: grid; gap: 8px; min-width: 0; }
+  .thumb .screen { border-radius: 10px; }
+  .thumb p { color: var(--text-2); font-size: 13px; }
+  .thumb h3 { display: flex; gap: 10px; align-items: baseline; }
+  .thumb h3 span { font-size: 12px; font-weight: 600; color: var(--text-3); }
+
+  /* 结论 */
+  .pick { background: var(--surface); border-radius: 18px; padding: clamp(20px, 3vw, 36px); display: grid; gap: 18px; }
+  .pick ol { margin: 0; padding-left: 20px; display: grid; gap: 10px; color: var(--text-2); }
+  .pick ol b { color: var(--text); }
+  .note { color: var(--text-3); font-size: 13px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+
+<div class="wrap">
+  <header class="head">
+    <div class="brand"><span class="brand-m">M</span>Moovie TV</div>
+    <p class="note"><a href="index.html" style="color:var(--text);text-decoration:underline;text-underline-offset:3px">← 回到首页定稿</a>　这一页是选方向时的存档，已选方向一。</p>
+    <h1>电视首页：三个方向</h1>
+    <p class="lead">三个方向用的是同一份内容（继续观看、热门剧集榜、热门电影榜、精选片单），也沿用网页端那一套：深底、白色主按钮、金色评分、跟着作品主色走的氛围光、系统字体。区别只在骨架：焦点放在哪，一屏放多少，按几下能到想看的东西。</p>
+    <div class="how"><span>先点一下画面，然后用 <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> 移动焦点</span><span><kbd>Enter</kbd> 相当于遥控器的 OK</span><span><kbd>Esc</kbd> 相当于返回键</span></div>
+    <p class="note">片名、简介都是虚构的；海报和剧照是程序画的占位图，做实机版时换成豆瓣图。画布按 1920×1080 设计，也就是 960×540dp 的电视屏。</p>
+  </header>
+
+  <section class="sec">
+    <h2>先定下来的六条规矩</h2>
+    <p class="lead">这六条从 README 里的四个硬约束推出来（老盒子、只有遥控器、旧证书库、家庭宽带），三个方向都遵守。</p>
+    <div class="rules">
+      <div class="rule"><h3>3 米外看得清</h3><p>正文不小于 26px（13sp），标签不小于 22px，片名标题 72px 以上。网页端的 13px 小字在电视上都要放大一倍。</p><span class="why">观看距离</span></div>
+      <div class="rule"><h3>四周留 5% 安全区</h3><p>左右 96px、上下 54px 内不放文字和按钮。不少老电视会过扫描，边缘会被裁掉。</p><span class="why">老电视过扫描</span></div>
+      <div class="rule"><h3>全屏只有一个焦点</h3><p>焦点 = 白色 4px 描边 + 放大 1.06。不靠颜色区分焦点，色弱用户和发灰的老屏幕上都看得出来。</p><span class="why">只有方向键</span></div>
+      <div class="rule"><h3>返回时焦点回到原位</h3><p>上下换行时回到这一行上次停的那张卡；从导航回内容区，也回到离开前那一项。试的时候可以留意一下。</p><span class="why">README 验收指标</span></div>
+      <div class="rule"><h3>不用模糊和大阴影</h3><p>网页端底栏用的毛玻璃在 Android 6 的 GPU 上画不动。这里只用纯色、渐变和透明度，动画只改位移、缩放和透明度。</p><span class="why">弱 GPU</span></div>
+      <div class="rule"><h3>限制一屏里的图片数量</h3><p>海报按缩略图尺寸解码（RGB_565），一屏同时在内存里的大图不超过 1 张。这是三个方向成本差异的主要来源。</p><span class="why">1～2 GB 内存</span></div>
+    </div>
+  </section>
+
+  <section class="dir">
+    <div class="dir-top"><h2>方向一 · 焦点舞台</h2><span class="tag">现实参照：tvOS 的 Apple TV App、Google TV 首页</span></div>
+    <div class="screen"><iframe src="dir-1.html" title="方向一：焦点舞台" loading="lazy"></iframe></div>
+    <div class="card">
+      <dl class="kv">
+        <dt>骨架</dt><dd>上半屏是舞台，下半屏是横向内容行。焦点移到哪张卡，舞台就换成那部的剧照、主色、简介和名次。</dd>
+        <dt>借的是什么</dt><dd>大图在右、文字在左的舞台；剧照向左、向下渐隐进背景色。这和网页端首页 Hero 是同一个做法，用户换到电视上不用重新认识。</dd>
+        <dt>胆量花在</dt><dd>不用进详情页就能看到简介和评分，「要不要看」在首页就能决定。</dd>
+        <dt>形式的来源</dt><dd>网页端已经有「氛围色跟着作品走」，电视上把它放大成整块舞台。</dd>
+      </dl>
+      <dl class="kv">
+        <dt>老盒子成本</dt><dd><span class="cost" style="--c:#ffcc4d"><i></i>中</span>　舞台背景是一张 1300×731 的大图，每次换焦点都要解码。需要防抖：焦点停 300ms 以上才换图，连按时不换。</dd>
+        <dt>原生做法</dt><dd>Leanback 的 BrowseSupportFragment 本来就是这个结构，两个 ImageView 交叉淡入淡出。</dd>
+        <dt>代价</dt><dd>下半屏只露出 1.5 行内容，看榜单要往下翻。</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="dir">
+    <div class="dir-top"><h2>方向二 · 一屏到底</h2><span class="tag">最佳设计师：Dieter Rams，「少，但是更好」</span></div>
+    <div class="screen"><iframe src="dir-2.html" title="方向二：一屏到底" loading="lazy"></iframe></div>
+    <div class="card">
+      <dl class="kv">
+        <dt>骨架</dt><dd>首页不滚动。左边一张大卡「继续播放」，中间三张也在看，右边是文字榜单，底下四个片单。</dd>
+        <dt>借的是什么</dt><dd>遥控器本身的设计思路：最常用的那个键最大、最顺手。开机焦点就停在「继续播放」上，按一下 OK 就接着看。</dd>
+        <dt>胆量花在</dt><dd>榜单不用海报行，用文字列表；焦点在榜单上时，左边大卡变成这部片的海报和简介。剧集榜和电影榜之间，焦点停到标签上就切换，不用按 OK。</dd>
+        <dt>形式的来源</dt><dd>电视上最常做的事是「接着看昨天那集」，所以它占最大的一块。</dd>
+      </dl>
+      <dl class="kv">
+        <dt>老盒子成本</dt><dd><span class="cost" style="--c:#30d158"><i></i>低</span>　一屏固定 8 张小图 + 1 张中图，没有滚动列表，不怕掉帧。</dd>
+        <dt>原生做法</dt><dd>一个 ConstraintLayout 固定布局，榜单是一个 8 行的 RecyclerView。</dd>
+        <dt>代价</dt><dd>能放的内容是定死的：只放得下前 8 名和 4 个片单。以后加「今日更新」这类新入口，就要挤掉一块。</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="dir">
+    <div class="dir-top"><h2>方向三 · 海报墙与名次</h2><span class="tag">现实参照：Netflix 电视端的左侧导航和前十榜</span></div>
+    <div class="screen"><iframe src="dir-3.html" title="方向三：海报墙与名次" loading="lazy"></iframe></div>
+    <div class="card">
+      <dl class="kv">
+        <dt>骨架</dt><dd>左边一条图标导航（按 ← 进去时展开出文字），右边全是内容行，没有大图舞台。</dd>
+        <dt>借的是什么</dt><dd>榜单行在海报背后压一个大号描边名次。只有焦点那张海报下面显示片名和评分，其他海报只露图。</dd>
+        <dt>胆量花在</dt><dd>名次数字。排名本来就是一个顺序，数字就是信息，不是装饰。</dd>
+        <dt>形式的来源</dt><dd>README 里首页的主角就是「热门电影 / 剧集榜」。</dd>
+      </dl>
+      <dl class="kv">
+        <dt>老盒子成本</dt><dd><span class="cost" style="--c:#ffcc4d"><i></i>中</span>　一屏能看到的海报最多（约 12 张），内存压力最大。描边数字要自定义 View 来画，或者用矢量图。</dd>
+        <dt>原生做法</dt><dd>左边导航是一个自定义的 LinearLayout，展开时用平移动画；右边是纵向 RecyclerView 套横向 RecyclerView。</dd>
+        <dt>代价</dt><dd>没有简介，判断要不要看得进详情页。左侧导航多了「电影 / 剧集 / 片单」，要另外设计这三页。</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>六张初稿</h2>
+    <p class="lead">一共试了六个方向，上面三个做成了完整版，下面三个是备选。如果你看中其中一张，我可以把它做成完整版。</p>
+    <div class="thumbs">
+      <div class="thumb"><div class="screen"><iframe src="dir-1.html" title="方向一缩略图" loading="lazy" tabindex="-1"></iframe></div><h3>一 · 焦点舞台 <span>已做完整版</span></h3></div>
+      <div class="thumb"><div class="screen"><iframe src="dir-2.html" title="方向二缩略图" loading="lazy" tabindex="-1"></iframe></div><h3>二 · 一屏到底 <span>已做完整版</span></h3></div>
+      <div class="thumb"><div class="screen"><iframe src="dir-3.html" title="方向三缩略图" loading="lazy" tabindex="-1"></iframe></div><h3>三 · 海报墙与名次 <span>已做完整版</span></h3></div>
+      <div class="thumb"><div class="screen"><iframe src="alt-4.html" title="备选四缩略图" loading="lazy"></iframe></div><h3>四 · 传统色 <span>备选，随机抽到的风格</span></h3><p>整屏是一块纯色，颜色取自焦点作品，再给它起一个传统色的名字。很有记忆点，但换一次焦点整屏变一次色，晚上看会晃眼，而且和网页端的深色体系断开了。</p></div>
+      <div class="thumb"><div class="screen"><iframe src="alt-5.html" title="备选五缩略图" loading="lazy"></iframe></div><h3>五 · 瀑布流 <span>备选，随机抽到的风格</span></h3><p>海报和剧照高低错落地混排。手机上好用，到电视上方向键的下一步落在哪里猜不到，按 ↓ 可能跳到旁边一列。不推荐，放在这里作对照。</p></div>
+      <div class="thumb"><div class="screen"><iframe src="alt-6.html" title="备选六缩略图" loading="lazy"></iframe></div><h3>六 · 今晚一部 <span>备选，原研哉式留白</span></h3><p>首页只放一部，用 ← → 换。最安静，内存也最省；但「继续观看」和榜单都被藏到了 ↓ 下面，常用路径反而多按几下。</p></div>
+    </div>
+  </section>
+
+  <section class="pick">
+    <h2>我的建议，和需要你拍板的事</h2>
+    <p class="lead">我倾向于<b style="color:var(--text)">以方向一为骨架</b>：它和网页端是一家人，Leanback 也现成支持。再借两个东西进来：方向二的「开机焦点停在继续播放上，按 OK 直接起播」，以及方向三的「榜单行压名次」。</p>
+    <ol>
+      <li><b>首页要不要滚动？</b>方向二一屏放完、最省按键，代价是内容定死；方向一和三能往下加行。</li>
+      <li><b>导航放顶部还是左侧？</b>顶部只有搜索 / 首页 / 我的三项，最简单；左侧适合以后加「电影 / 剧集 / 片单」分类页。</li>
+      <li><b>首页要不要显示简介？</b>显示的话（方向一、二），首页就能决定看不看；不显示的话（方向三），一屏能多放海报。</li>
+    </ol>
+    <p class="note">回答这三个问题，或者直接说「一的骨架加二的焦点」这种组合，我就照着做首页定稿，再往下做详情页和播放器。</p>
+  </section>
+</div>
+
+</body>
+</html>

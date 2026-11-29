@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>出错了 · 焦点舞台</title>
+<link rel="stylesheet" href="tv-kit.css">
+<style>
+  /* 出错页：每种错误只说三件事：出了什么事、你能做什么（按钮）、还能不能先看点什么。
+     ?type=offline（没网）| clock（时间不对导致证书错误）| server（Moovie 连不上 / 维护）| upgrade（版本太旧） */
+  .e { background: radial-gradient(55% 60% at 80% 30%, color-mix(in srgb, var(--tone) 16%, transparent), transparent 70%), var(--bg); }
+  .e .top { position: absolute; left: var(--safe-x); right: var(--safe-x); top: var(--safe-y); height: 64px; display: flex; align-items: center; }
+  .e .top .clock { margin-left: auto; }
+  .e .body { position: absolute; left: var(--safe-x); top: 230px; width: 1060px; display: grid; gap: 30px; justify-items: start; }
+  .e .tag { display: inline-flex; align-items: center; gap: 12px; font-size: 24px; font-weight: 600; color: var(--tone); }
+  .e .tag i { width: 14px; height: 14px; border-radius: 50%; background: var(--tone); }
+  .e h1 { font-size: 84px; line-height: 1.08; font-weight: 800; letter-spacing: -.02em; }
+  .e p { font-size: 28px; color: var(--text-2); max-width: 32em; line-height: 1.55; }
+  .e p b { color: var(--text); font-weight: 600; }
+  .e .big { font-size: 40px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+  .e .acts { display: flex; gap: 18px; margin-top: 8px; }
+  .e .btn { display: inline-flex; align-items: center; height: 76px; padding: 0 40px; border-radius: 999px; background: rgba(255,255,255,.14); font-size: 28px; font-weight: 700; }
+  .e .btn.is-f { background: #f5f5f7; color: #0a0a0c; transform: scale(1.05); }
+  .e .auto { font-size: 24px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .e .code { position: absolute; left: var(--safe-x); bottom: var(--safe-y); font-size: 22px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .e .art { position: absolute; right: 200px; top: 300px; width: 420px; height: 420px; background: transparent; }
+  .e .art svg { width: 100%; height: 100%; }
+  .e .dl { width: 640px; height: 12px; border-radius: 6px; background: rgba(255,255,255,.15); overflow: hidden; }
+  .e .dl i { display: block; height: 100%; width: 0; background: #fff; transition: width 300ms linear; }
+</style>
+</head>
+<body>
+<div class="tv e" id="tv">
+  <header class="top"><div class="brand"><span class="brand-m">M</span>Moovie</div><div class="clock"></div></header>
+  <section class="body" id="body"></section>
+  <div class="art" id="art"></div>
+  <div class="code" id="code"></div>
+</div>
+<script src="tv-kit.js"></script>
+<script>
+  const type = TV.q('type') || 'offline';
+  const tv = document.getElementById('tv'), body = document.getElementById('body');
+  const G = 'fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"';
+  const T = {
+    offline: {
+      tone: '#ff9f0a', tag: '没有网络',
+      h: '盒子没有连上网',
+      p: '检查网线有没有插好，或者 Wi-Fi 是不是断了。路由器重启后，大约要等一分钟才能连上。',
+      acts: [['retry', '重试'], ['net', '打开网络设置']],
+      auto: 10,
+      code: 'NET-OFFLINE · 网口未连接 · Wi-Fi 未连接',
+      art: `<svg viewBox="0 0 200 200" style="color:rgba(255,255,255,.22)"><path ${G} d="M30 80a100 100 0 0 1 140 0M55 108a64 64 0 0 1 90 0M80 136a28 28 0 0 1 40 0"/><circle cx="100" cy="164" r="9" fill="currentColor"/><path d="M40 40l120 120" stroke="#ff9f0a" stroke-width="10" stroke-linecap="round"/></svg>`
+    },
+    clock: {
+      tone: '#ffcc4d', tag: '安全连接失败',
+      h: '盒子的时间不对',
+      p: '盒子现在显示的是 <b>2016 年 1 月 1 日 08:00</b>。时间不对时，所有加密连接都会失败。很多盒子断电后时间会被重置，在设置里打开「自动确定日期和时间」就好了。',
+      acts: [['time', '打开日期和时间设置'], ['retry', '重试']],
+      code: 'TLS-CLOCK · 证书有效期从 2026-09-01 开始，盒子时间早于它',
+      art: `<svg viewBox="0 0 200 200" style="color:rgba(255,255,255,.22)"><circle cx="100" cy="100" r="76" ${G}/><path ${G} d="M100 56v48l30 18"/><path d="M150 40l18-18" stroke="#ffcc4d" stroke-width="10" stroke-linecap="round"/></svg>`
+    },
+    server: {
+      tone: '#6aa8ff', tag: 'Moovie 正在升级',
+      h: '预计 22:30 恢复',
+      p: '这段时间不能搜索，也不能同步进度。<b>播放不受影响</b>：片源是盒子直接连资源站的，首页显示的是上次缓存的内容，看到哪的进度会先存在盒子上，恢复后再同步。',
+      acts: [['cache', '先看缓存的首页'], ['retry', '重试']],
+      auto: 60,
+      code: 'HTTP 503 · 服务端说明：数据库升级，预计 22:30 恢复',
+      art: `<svg viewBox="0 0 200 200" style="color:rgba(255,255,255,.22)"><rect x="34" y="40" width="132" height="44" rx="10" ${G}/><rect x="34" y="116" width="132" height="44" rx="10" ${G}/><circle cx="62" cy="62" r="6" fill="currentColor"/><circle cx="62" cy="138" r="6" fill="#6aa8ff"/></svg>`
+    },
+    upgrade: {
+      tone: '#30d158', tag: '需要更新',
+      h: '这个版本太旧了',
+      p: '服务器已经不支持 1.0.0，需要更新到 <b>1.2.0</b>（10.2 MB）才能继续用。更新后播放源和观看记录都还在。',
+      acts: [['dl', '下载并安装']],
+      code: '当前 1.0.0 (100) · 最低要求 1.1.0 (110) · 最新 1.2.0 (120)',
+      art: `<svg viewBox="0 0 200 200" style="color:rgba(255,255,255,.22)"><path ${G} d="M100 36v96M62 96l38 38 38-38"/><path ${G} d="M44 160h112" style="color:#30d158" stroke="#30d158"/></svg>`
+    }
+  }[type];
+  tv.style.setProperty('--tone', T.tone);
+  body.innerHTML = `<div class="tag"><i></i>${T.tag}</div><h1>${T.h}</h1><p>${T.p}</p>
+    ${type === 'upgrade' ? '<div class="dl" id="dl" hidden><i></i></div>' : ''}
+    <div class="acts" data-row>${T.acts.map(a => `<a class="btn" data-f data-act="${a[0]}">${a[1]}</a>`).join('')}</div>
+    ${T.auto ? `<div class="auto" id="auto"></div>` : ''}`;
+  document.getElementById('art').innerHTML = T.art;
+  document.getElementById('code').textContent = T.code + ' · Android 6.0.1 · Moovie TV 1.0.0';
+
+  // 自动重试：没网每 10 秒，服务器维护每 60 秒
+  let left = T.auto || 0;
+  if (T.auto) setInterval(() => { left--; if (left <= 0) { left = T.auto; TV.toast('重试中…还是连不上'); } document.getElementById('auto').textContent = `${left} 秒后自动重试`; }, 1000);
+  function onOk(el) {
+    if (!el) return;
+    const a = el.dataset.act;
+    if (a === 'retry') { left = T.auto || 0; return TV.toast('重试中…还是连不上'); }
+    if (a === 'net') return TV.toast('打开系统的网络设置（回来后自动重试）');
+    if (a === 'time') return TV.toast('打开系统的日期和时间设置（回来后自动重试）');
+    if (a === 'cache') return (location.href = 'home.html?state=offline');
+    if (a === 'dl') {
+      const dl = document.getElementById('dl'), i = dl.querySelector('i'); dl.hidden = false; el.textContent = '正在下载…';
+      let p = 0; const h = setInterval(() => { p += 10; i.style.width = Math.min(100, p) + '%'; if (p >= 100) { clearInterval(h); el.textContent = '下载并安装'; TV.toast('下载完成，校验通过，正在打开系统安装器'); } }, 300);
+    }
+  }
+  TV.start({ first: '[data-f]', onOk, onBack() { TV.toast('再按一次返回键退出'); } });
+</script>
+</body>
+</html>

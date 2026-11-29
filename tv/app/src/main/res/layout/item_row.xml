@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:orientation="vertical"
+    android:paddingBottom="@dimen/row_gap">
+    <TextView android:id="@+id/rowTitle" style="@style/Text.Row" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingStart="@dimen/safe_x" />
+    <androidx.leanback.widget.HorizontalGridView
+        android:id="@+id/grid"
+        android:layout_width="match_parent"
+        android:layout_height="166dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:paddingStart="@dimen/safe_x"
+        android:paddingTop="8dp"
+        android:paddingEnd="@dimen/safe_x"
+        android:paddingBottom="8dp" />
+</LinearLayout>

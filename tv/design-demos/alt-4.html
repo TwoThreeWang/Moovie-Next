@@ -1,0 +1,27 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>备选四 · 传统色</title>
+<link rel="stylesheet" href="tv-kit.css"><style>
+/* 备选四（轮盘·中国传统色）：整屏是一块纯色，颜色取自焦点作品，并给它一个传统色的名字 */
+.a4 { background: var(--field); transition: background 500ms var(--ease); }
+.a4 .top { position: absolute; left: 96px; right: 96px; top: 54px; display: flex; align-items: center; gap: 40px; }
+.a4 .top a { font-size: 26px; font-weight: 600; color: rgba(255,255,255,.7); } .a4 .top a.cur { color: #fff; }
+.a4 .clock { margin-left: auto; color: rgba(255,255,255,.75); }
+.a4 .big { position: absolute; left: 96px; top: 170px; width: 400px; height: 600px; border-radius: 10px; overflow: hidden; box-shadow: 0 30px 60px rgba(0,0,0,.35); }
+.a4 .cn { position: absolute; left: 560px; top: 170px; writing-mode: vertical-rl; font-size: 150px; font-weight: 800; line-height: 1; letter-spacing: .08em; color: rgba(255,255,255,.92); }
+.a4 .pin { position: absolute; left: 740px; top: 178px; font-size: 24px; color: rgba(255,255,255,.72); letter-spacing: .12em; }
+.a4 .ti { position: absolute; left: 740px; top: 560px; display: grid; gap: 12px; }
+.a4 .ti h1 { font-size: 84px; font-weight: 800; line-height: 1; } .a4 .ti p { font-size: 26px; color: rgba(255,255,255,.8); max-width: 26em; }
+.a4 .strip { position: absolute; left: 96px; right: 0; bottom: 54px; display: flex; gap: 22px; }
+.a4 .strip .art { width: 120px; height: 180px; border-radius: 8px; flex: none; }
+.a4 .strip .is-f { outline: 4px solid #fff; outline-offset: 5px; transform: scale(1.06); }
+</style></head><body>
+<div class="tv a4"><header class="top"><div class="brand"><span class="brand-m">M</span></div><a>搜索</a><a class="cur">首页</a><a>我的</a><div class="clock"></div></header>
+<div class="big" id="big"></div><div class="cn" id="cn"></div><div class="pin" id="pin"></div><div class="ti" id="ti"></div><div class="strip" id="strip" data-row></div></div>
+<script src="tv-kit.js"></script><script>
+const C = { 雾港: ['黛蓝', 'DAI LAN', '#3d5566'], 风筝: ['檀色', 'TAN SE', '#7d3b2f'], 星云: ['青莲', 'QING LIAN', '#3c3470'], 山海: ['苍绿', 'CANG LV', '#36594a'], 梦境: ['酡颜', 'TUO YAN', '#b3685a'], 沉默: ['墨灰', 'MO HUI', '#4a4a4f'], 极光: ['碧色', 'BI SE', '#2b6a66'], 白夜: ['月白', 'YUE BAI', '#7e8d99'], 暗线: ['苍黄', 'CANG HUANG', '#55573a'], 栖霞: ['赭石', 'ZHE SHI', '#94523a'] };
+const ids = Object.keys(C);
+document.getElementById('strip').innerHTML = ids.map(t => `<div class="art" data-f data-t="${t}">${TV.poster(t)}</div>`).join('');
+TV.start({ first: '[data-t]', onFocus(el) { const t = el.dataset.t, c = C[t], f = TV.F[t];
+  document.querySelector('.tv').style.setProperty('--field', c[2]);
+  big.innerHTML = TV.poster(t); cn.textContent = c[0]; pin.textContent = c[1] + ' · ' + c[2].toUpperCase();
+  ti.innerHTML = `<h1>${t}</h1><p>${f.y} · ${f.genre} · 豆瓣 ${f.score}</p><p>${f.sum}</p>`; }, onOk() {} });
+</script></body></html>

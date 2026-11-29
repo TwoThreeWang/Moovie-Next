@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 和网页端 app.css、设计稿 tv-kit.css 同一套令牌 -->
+<resources>
+    <color name="bg">#FF0A0A0C</color>
+    <color name="surface">#FF1A1A1F</color>
+    <color name="surface2">#FF24242B</color>
+    <color name="text">#FFF5F5F7</color>
+    <color name="text2">#ADF5F5F7</color>
+    <color name="text3">#75F5F5F7</color>
+    <color name="gold">#FFFFCC4D</color>
+    <color name="newRed">#FFFF453A</color>
+    <color name="ok">#FF30D158</color>
+    <color name="pill">#24FFFFFF</color>
+    <color name="scrim">#C7000000</color>
+</resources>

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>片单 · 焦点舞台</title>
+<link rel="stylesheet" href="tv-kit.css">
+<style>
+  /* 片单页：和首页同一个舞台。顶栏换成片单名，下面是海报墙（每行 7 张，按行滚动）。
+     焦点在哪部，舞台就显示哪部；OK 进详情。?i=片单序号 */
+  .l .amb { position: absolute; inset: 0; background: radial-gradient(70% 80% at 72% 18%, color-mix(in srgb, var(--amb) 55%, transparent), transparent 70%); }
+  .l .bd { position: absolute; right: 0; top: 0; width: 1300px; height: 731px; transition: opacity 260ms var(--ease); }
+  .l .bd .art { position: absolute; inset: 0; background: transparent; }
+  .l .bd::after { content: ""; position: absolute; inset: 0; background:
+      linear-gradient(to right, var(--bg) 0%, rgba(10,10,12,.7) 18%, transparent 48%),
+      linear-gradient(to top, var(--bg) 0%, rgba(10,10,12,.5) 20%, transparent 50%); }
+  .l .bd.fade { opacity: 0; transition-duration: 140ms; }
+
+  .l .top { position: absolute; left: var(--safe-x); right: var(--safe-x); top: var(--safe-y); height: 64px; display: flex; align-items: baseline; gap: 20px; z-index: 3; }
+  .l .top h1 { font-size: 36px; font-weight: 800; letter-spacing: -.01em; }
+  .l .top span { font-size: 24px; color: var(--text-2); }
+  .l .top .clock { margin-left: auto; align-self: center; }
+
+  .l .info { position: absolute; left: var(--safe-x); top: 170px; width: 860px; z-index: 2; display: grid; gap: 16px; justify-items: start; }
+  .l .kicker { font-size: 24px; font-weight: 600; color: var(--text-2); }
+  .l .kicker b { color: var(--text); }
+  .l .info h2 { font-size: 88px; line-height: 1.04; font-weight: 800; letter-spacing: -.02em; }
+  .l .meta { font-size: 26px; color: var(--text-2); }
+  .l .sum { font-size: 26px; color: var(--text-2); max-width: 30em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.9em; }
+  .l .why { font-size: 24px; color: var(--text); border-left: 4px solid var(--amb); padding-left: 16px; max-width: 32em; }
+
+  .l .vp { position: absolute; left: 0; right: 0; top: 600px; bottom: 0; overflow: hidden; z-index: 2; }
+  .l .wall { position: relative; display: grid; gap: 30px; padding: 18px var(--safe-x) 0; transition: transform 320ms var(--ease); }
+  .l .wrow { display: grid; grid-template-columns: repeat(7, 200px); gap: 28px; }
+  .l .card { border-radius: 14px; }
+  .l .card .art { height: 300px; border-radius: 14px; }
+  .l .card.is-f { transform: scale(1.07); z-index: 2; }
+  .l .card:not(.is-f) { opacity: .86; }
+  .l .card .seen { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; height: 6px; background: rgba(255,255,255,.22); }
+  .l .card .seen i { display: block; height: 100%; background: #fff; width: var(--p); }
+  .l .count { position: absolute; right: var(--safe-x); top: 556px; z-index: 2; font-size: 22px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="tv l" id="tv">
+  <div class="amb"></div>
+  <div class="bd" id="bd"><div class="art" id="bdArt"></div></div>
+  <header class="top"><h1 id="name"></h1><span id="sub"></span><div class="clock"></div></header>
+  <section class="info" id="info"></section>
+  <div class="count" id="count"></div>
+  <div class="vp"><div class="wall" id="wall" data-vtrack="18"></div></div>
+</div>
+<script src="tv-kit.js"></script>
+<script>
+  const { F, LISTS, CONTINUE, poster, still } = TV;
+  const L = LISTS[+TV.q('i') || 0];
+  // 片单内容：演示数据只有 4 部封面，其余从片库补齐到片单的部数
+  const all = Object.keys(F);
+  const films = [...L.films, ...all.filter(t => !L.films.includes(t))].slice(0, L.n);
+  // 整理者写的一句推荐语（网页端片单里每部可以写一句）
+  const WHY = { 0: '第一集的开场就值得看', 1: '一个人看，不会被打断', 2: '小孩和老人都能看懂' };
+  document.getElementById('name').textContent = L.name;
+  document.getElementById('sub').textContent = `${L.n} 部 · 林间 整理 · 11 月 20 日更新`;
+  const wall = document.getElementById('wall');
+  let h = '';
+  for (let r = 0; r * 7 < films.length; r++) {
+    h += '<div class="wrow" data-row>' + films.slice(r * 7, r * 7 + 7).map((t, k) => {
+      const c = CONTINUE.find(x => x.t === t);
+      return `<a class="card ring" data-f data-i="${r * 7 + k}"><div class="art">${poster(t)}${c ? `<div class="seen" style="--p:${c.p}%"><i></i></div>` : ''}</div></a>`;
+    }).join('') + '</div>';
+  }
+  wall.innerHTML = h;
+
+  const tv = document.getElementById('tv'), info = document.getElementById('info'), bd = document.getElementById('bd'), bdArt = document.getElementById('bdArt');
+  let shown = '', timer = 0;
+  function onFocus(el) {
+    const i = +el.dataset.i, t = films[i], f = F[t], c = CONTINUE.find(x => x.t === t);
+    document.getElementById('count').textContent = `${i + 1} / ${films.length}`;
+    info.innerHTML = `<div class="kicker"><b>第 ${i + 1} 部</b>${c ? ` · 看到 ${c.ep.replace('电影', '')} ${c.left}` : ''}</div><h2>${t}</h2>
+      <div class="meta">${f.y}<i class="dot"></i>${f.type}<i class="dot"></i>${f.genre}<i class="dot"></i>豆瓣 <span class="score">${f.score}</span></div>
+      ${WHY[i] ? `<p class="why">「${WHY[i]}」</p>` : `<p class="sum">${f.sum}</p>`}`;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      tv.style.setProperty('--amb', f.c1);
+      if (shown === t) return;
+      shown = t; bd.classList.add('fade');
+      setTimeout(() => { bdArt.innerHTML = still(t); bd.classList.remove('fade'); }, 140);
+    }, shown ? 300 : 0);
+  }
+  function onOk(el) { if (el) location.href = 'detail.html?t=' + encodeURIComponent(films[+el.dataset.i]); }
+  function onBack() { if (history.length > 1) history.back(); else location.href = 'home.html'; }
+  TV.start({ first: '[data-i="0"]', onFocus, onOk, onBack });
+</script>
+</body>
+</html>

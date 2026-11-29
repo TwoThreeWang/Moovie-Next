@@ -1,0 +1,419 @@
+<title>Moovie TV 首页方向稿</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  /* 版式：上面是可操作的首页定稿（带状态切换），下面是给安卓开发看的标注：操作规则、尺寸图、令牌、图片预算、接口草案。
+     沿用 Moovie 网页端的深色令牌，只做深色。 */
+  :root {
+    color-scheme: dark;
+    --bg: #0a0a0c;
+    --surface: #16161b;
+    --surface-2: #202027;
+    --line: rgba(255, 255, 255, .09);
+    --text: #f5f5f7;
+    --text-2: rgba(245, 245, 247, .7);
+    --text-3: rgba(245, 245, 247, .5);
+    --gold: #ffcc4d;
+    --new: #ff453a;
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  body { background: var(--bg); color: var(--text); font: 15px/1.7 var(--font); -webkit-font-smoothing: antialiased; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 48px 80px; display: grid; gap: 64px; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: clamp(30px, 3vw + 14px, 48px); line-height: 1.1; letter-spacing: -.02em; font-weight: 800; text-wrap: balance; }
+  h2 { font-size: clamp(21px, 1.2vw + 15px, 28px); letter-spacing: -.01em; font-weight: 800; text-wrap: balance; }
+  h3 { font-size: 16px; font-weight: 700; }
+  a { color: var(--text); text-underline-offset: 3px; }
+  .lead { color: var(--text-2); max-width: 68ch; font-size: 16px; }
+  .note { color: var(--text-3); font-size: 13px; }
+  .head, .sec { display: grid; gap: 18px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; letter-spacing: -.03em; }
+  .brand-m { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(145deg, #fff, #bdbdc7); color: #0a0a0c; font-size: 16px; }
+  .how { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--text-2); font-size: 14px; }
+  kbd { display: inline-grid; place-items: center; min-width: 26px; height: 24px; padding: 0 7px; margin: 0 2px; border-radius: 6px; background: var(--surface-2); color: var(--text); font: 600 12px/1 var(--font); box-shadow: inset 0 -1px 0 rgba(255,255,255,.08); }
+
+  .states { display: flex; flex-wrap: wrap; gap: 8px; }
+  .states button { height: 38px; padding: 0 18px; border-radius: 999px; border: 0; background: var(--surface-2); color: var(--text-2); font: 600 14px/1 var(--font); cursor: pointer; }
+  .states button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+  .states button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  .states.sub button { height: 32px; padding: 0 14px; font-size: 13px; background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+  .states.sub button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1px rgba(255,255,255,.3); }
+  .screen { position: relative; width: 100%; max-width: 100%; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #000; box-shadow: 0 0 0 1px var(--line); }
+  .screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  .screen:focus-within { box-shadow: 0 0 0 2px var(--text); }
+
+  .tbl { overflow-x: auto; border-radius: 14px; background: var(--surface); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 620px; }
+  th, td { text-align: left; vertical-align: top; padding: 11px 16px; border-bottom: 1px solid var(--line); }
+  th { color: var(--text-3); font-weight: 600; font-size: 13px; }
+  tr:last-child td { border-bottom: 0; }
+  td { color: var(--text-2); }
+  td:first-child { color: var(--text); font-weight: 600; white-space: nowrap; }
+  td.num, th.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .sw { display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: -2px; margin-right: 8px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); }
+  code { font: 13px/1.5 var(--mono); color: var(--text); }
+
+  .fig { overflow-x: auto; border-radius: 14px; background: var(--surface); padding: 16px; }
+  .fig svg { display: block; width: 100%; min-width: 920px; height: auto; }
+  .fig text { font-family: var(--font); }
+
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 18px; }
+  .two > * { min-width: 0; }
+  pre { margin: 0; padding: 18px 20px; border-radius: 14px; background: var(--surface); overflow-x: auto; font: 13px/1.6 var(--mono); color: var(--text-2); }
+  pre b { color: var(--text); font-weight: 600; }
+  ul.plain { margin: 0; padding-left: 20px; display: grid; gap: 8px; color: var(--text-2); }
+  ul.plain b { color: var(--text); }
+
+  .next { background: var(--surface); border-radius: 18px; padding: clamp(20px, 3vw, 36px); display: grid; gap: 16px; }
+  .next ol { margin: 0; padding-left: 20px; display: grid; gap: 8px; color: var(--text-2); }
+  .next ol b { color: var(--text); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+  <header class="head">
+    <div class="brand"><span class="brand-m">M</span>Moovie TV</div>
+    <h1>电视版界面稿</h1>
+    <p class="lead">首页按选定的方向一（焦点舞台）定稿，其余七页沿用同一套：深底、白色焦点、金色评分、跟着作品走的氛围光，一屏只有一个焦点。页面之间可以直接跳：在首页按 OK 进详情，详情里按 OK 进播放器，按返回一路退回来，焦点会回到离开时的位置。</p>
+    <div class="how"><span>先点一下画面，再用 <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> 移动</span><span><kbd>Enter</kbd> = OK，按住 = 长按</span><span><kbd>Esc</kbd> = 返回</span><span>鼠标右键 = 长按 OK</span></div>
+    <div class="states" role="group" aria-label="切换页面" id="pages">
+      <button type="button" id="pg-home" data-page="home" aria-pressed="true">首页</button>
+      <button type="button" id="pg-detail" data-page="detail" aria-pressed="false">详情与选集</button>
+      <button type="button" id="pg-player" data-page="player" aria-pressed="false">播放器</button>
+      <button type="button" id="pg-list" data-page="list" aria-pressed="false">片单</button>
+      <button type="button" id="pg-search" data-page="search" aria-pressed="false">搜索</button>
+      <button type="button" id="pg-pair" data-page="pair" aria-pressed="false">扫码登录</button>
+      <button type="button" id="pg-me" data-page="me" aria-pressed="false">我的</button>
+      <button type="button" id="pg-error" data-page="error" aria-pressed="false">出错</button>
+    </div>
+    <div class="states sub" role="group" aria-label="切换状态" id="states"></div>
+    <div class="screen"><iframe id="home" src="home.html" title="Moovie TV 界面稿"></iframe></div>
+    <p class="note" id="pageNote"></p>
+  </header>
+
+  <section class="sec">
+    <h2>首页：遥控器操作</h2>
+    <div class="tbl"><table>
+      <thead><tr><th>按键</th><th>焦点在哪</th><th>结果</th></tr></thead>
+      <tbody>
+        <tr><td>打开 App</td><td>—</td><td>焦点停在「继续观看」第一张，按一下 OK 就接着看。没有观看记录时停在「热门剧集」第一张。</td></tr>
+        <tr><td>← →</td><td>行内</td><td>移一张。焦点卡固定停在左边距处（48dp），内容往左滚；到了行尾，最后一张停在右边距内，不贴屏幕边。</td></tr>
+        <tr><td>↑ ↓</td><td>行与行之间</td><td>回到这一行上次停的那张；这一行没去过，就落在屏幕上同一位置的那张。焦点行滚到内容区顶部。</td></tr>
+        <tr><td>↑</td><td>第一行</td><td>进入顶栏，落在「首页」。舞台换成「今晚推荐」。</td></tr>
+        <tr><td>OK</td><td>继续观看卡</td><td>直接起播，从记录的进度继续，不经过详情页。</td></tr>
+        <tr><td>OK</td><td>海报 / 片单</td><td>进入详情页 / 片单页。</td></tr>
+        <tr><td>长按 OK</td><td>继续观看卡</td><td>弹出「从继续观看移除 / 取消」，焦点默认在移除上。移除后焦点落到右边那张卡（没有就落到左边），对接已有的 <code>DELETE /api/positions/:media_id</code>。其他卡长按没有反应。</td></tr>
+        <tr><td>返回</td><td>第二行及以下</td><td>回到第一行，落在之前停的那张。</td></tr>
+        <tr><td>返回</td><td>第一行</td><td>回到顶栏「首页」。</td></tr>
+        <tr><td>返回</td><td>顶栏</td><td>提示「再按一次返回键退出」，2 秒内再按一次就退出。</td></tr>
+        <tr><td>连按方向键</td><td>任意</td><td>文字立即跟着换；剧照等焦点停稳 300ms 才换，连按时不解码大图。</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="sec">
+    <h2>首页：尺寸标注</h2>
+    <p class="lead">单位是 dp，画布 960×540dp（1080p 电视上 1dp = 2px）。设计稿 HTML 里的 px 除以 2 就是这里的 dp。</p>
+    <div class="fig">
+      <svg viewBox="0 0 1190 600" role="img" aria-label="首页尺寸标注图">
+        <defs>
+          <clipPath id="frame"><rect x="20" y="20" width="960" height="540"/></clipPath>
+          <linearGradient id="bdL" x1="0" x2="1"><stop offset="0" stop-color="#0a0a0c"/><stop offset=".5" stop-color="#1f3a46" stop-opacity=".9"/><stop offset="1" stop-color="#2f5363"/></linearGradient>
+          <linearGradient id="bdB" x1="0" y1="0" x2="0" y2="1"><stop offset=".5" stop-color="#0a0a0c" stop-opacity="0"/><stop offset="1" stop-color="#0a0a0c"/></linearGradient>
+        </defs>
+        <rect x="20" y="20" width="960" height="540" fill="#0a0a0c" stroke="rgba(255,255,255,.25)"/>
+        <g clip-path="url(#frame)">
+          <rect x="330" y="20" width="650" height="366" fill="url(#bdL)"/>
+          <rect x="330" y="20" width="650" height="366" fill="url(#bdB)"/>
+          <!-- 顶栏 -->
+          <rect x="68" y="48" width="24" height="24" rx="7" fill="#e8e8ee"/>
+          <text x="99" y="65" font-size="15" font-weight="800" fill="#f5f5f7">Moovie</text>
+          <rect x="176" y="45" width="62" height="30" rx="15" fill="rgba(255,255,255,.06)"/><text x="192" y="65" font-size="13" fill="rgba(245,245,247,.7)">搜索</text>
+          <rect x="242" y="45" width="56" height="30" rx="15" fill="rgba(255,255,255,.12)"/><text x="256" y="65" font-size="13" fill="#f5f5f7">首页</text>
+          <rect x="302" y="45" width="56" height="30" rx="15" fill="rgba(255,255,255,.06)"/><text x="316" y="65" font-size="13" fill="rgba(245,245,247,.7)">我的</text>
+          <text x="932" y="65" font-size="14" fill="rgba(245,245,247,.7)" text-anchor="end">21:40</text>
+          <!-- 舞台文字 -->
+          <text x="68" y="125" font-size="12" font-weight="600" fill="rgba(245,245,247,.7)">继续观看 · 第 2 季 · 第 5 集</text>
+          <text x="66" y="178" font-size="46" font-weight="800" fill="#f5f5f7">雾港</text>
+          <text x="68" y="207" font-size="13" fill="rgba(245,245,247,.7)">2025 · 剧集 · 悬疑 / 犯罪 · 豆瓣 <tspan fill="#ffcc4d" font-weight="700">8.7</tspan></text>
+          <rect x="68" y="218" width="400" height="8" rx="4" fill="rgba(255,255,255,.14)"/>
+          <rect x="68" y="234" width="300" height="8" rx="4" fill="rgba(255,255,255,.14)"/>
+          <rect x="68" y="256" width="22" height="22" rx="11" fill="#f5f5f7"/>
+          <text x="98" y="272" font-size="12" fill="rgba(245,245,247,.7)">继续播放 · 剩 18 分钟</text>
+          <!-- 第一行 -->
+          <text x="68" y="342" font-size="15" font-weight="700" fill="#f5f5f7">继续观看</text>
+          <g fill="#1d2f38">
+            <rect x="68" y="356" width="200" height="112" rx="7" fill="#2f5363"/>
+            <rect x="282" y="356" width="200" height="112" rx="7" fill="#5a2620"/>
+            <rect x="496" y="356" width="200" height="112" rx="7" fill="#2a2457"/>
+            <rect x="710" y="356" width="200" height="112" rx="7" fill="#2f5a47"/>
+            <rect x="924" y="356" width="200" height="112" rx="7" fill="#8a6a2a"/>
+          </g>
+          <rect x="61" y="352" width="214" height="120" rx="10" fill="none" stroke="#fff" stroke-width="2"/>
+          <!-- 第二行 -->
+          <text x="68" y="495" font-size="15" font-weight="700" fill="#f5f5f7">热门剧集</text>
+          <g>
+            <rect x="68" y="507" width="100" height="150" rx="7" fill="#5a2620"/>
+            <rect x="182" y="507" width="100" height="150" rx="7" fill="#2f5363"/>
+            <rect x="296" y="507" width="100" height="150" rx="7" fill="#2f5a47"/>
+            <rect x="410" y="507" width="100" height="150" rx="7" fill="#3b3f2a"/>
+            <rect x="524" y="507" width="100" height="150" rx="7" fill="#94523a"/>
+            <rect x="638" y="507" width="100" height="150" rx="7" fill="#8c2d3a"/>
+            <rect x="752" y="507" width="100" height="150" rx="7" fill="#24324a"/>
+            <rect x="866" y="507" width="100" height="150" rx="7" fill="#b07a2a"/>
+          </g>
+        </g>
+        <!-- 安全区 -->
+        <rect x="68" y="47" width="864" height="486" fill="none" stroke="#ffcc4d" stroke-dasharray="5 5" stroke-width="1.2"/>
+        <!-- 内容区起点 -->
+        <line x1="20" y1="324" x2="980" y2="324" stroke="#ffcc4d" stroke-dasharray="2 4"/>
+        <!-- 标注 -->
+        <g fill="#ffcc4d" font-size="12" font-weight="600">
+          <text x="44" y="40">48</text>
+          <line x1="20" y1="44" x2="68" y2="44" stroke="#ffcc4d"/>
+          <text x="993" y="38">安全区：左右 48，上下 27</text>
+          <text x="993" y="56" fill="rgba(245,245,247,.7)" font-weight="400">文字和按钮都在虚线内</text>
+          <text x="993" y="90">舞台剧照 650×366</text>
+          <text x="993" y="108" fill="rgba(245,245,247,.7)" font-weight="400">贴右上角，向左、向下渐隐</text>
+          <text x="993" y="150">文字区 宽 430，顶 93</text>
+          <text x="993" y="168" fill="rgba(245,245,247,.7)" font-weight="400">标题 46sp，正文 13sp</text>
+          <text x="993" y="186" fill="rgba(245,245,247,.7)" font-weight="400">简介最多 2 行</text>
+          <text x="993" y="328">内容区从 304 开始</text>
+          <text x="993" y="346" fill="rgba(245,245,247,.7)" font-weight="400">焦点行滚到这条线</text>
+          <text x="993" y="400">剧照卡 200×112</text>
+          <text x="993" y="418" fill="rgba(245,245,247,.7)" font-weight="400">间距 14，圆角 7</text>
+          <text x="993" y="436" fill="rgba(245,245,247,.7)" font-weight="400">焦点：放大 1.07</text>
+          <text x="993" y="454" fill="rgba(245,245,247,.7)" font-weight="400">白描边 2，外扩 3</text>
+          <text x="993" y="520">海报卡 100×150</text>
+          <text x="993" y="538" fill="rgba(245,245,247,.7)" font-weight="400">第二行露出一半</text>
+          <line x1="68" y1="482" x2="268" y2="482" stroke="#ffcc4d"/><line x1="68" y1="478" x2="68" y2="486" stroke="#ffcc4d"/><line x1="268" y1="478" x2="268" y2="486" stroke="#ffcc4d"/>
+          <text x="168" y="480" text-anchor="middle" font-size="11" dy="-3">200</text>
+          <line x1="268" y1="420" x2="282" y2="420" stroke="#ffcc4d"/><text x="275" y="414" text-anchor="middle" font-size="11">14</text>
+        </g>
+        <text x="20" y="588" font-size="12" fill="rgba(245,245,247,.5)">片单卡 260×124（四张剧照拼一张）；行标题 15sp；行与行间距 17；剧照卡和海报卡下面不放文字，信息都在舞台上。</text>
+      </svg>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>令牌</h2>
+    <div class="two">
+      <div class="tbl"><table>
+        <thead><tr><th>颜色</th><th>值</th><th>用在哪</th></tr></thead>
+        <tbody>
+          <tr><td><span class="sw" style="background:#0a0a0c"></span>背景</td><td class="num"><code>#0A0A0C</code></td><td>整屏底色，剧照渐隐到这个颜色</td></tr>
+          <tr><td><span class="sw" style="background:#1a1a1f"></span>占位</td><td class="num"><code>#1A1A1F</code></td><td>加载占位块、图片还没出来时的卡片底</td></tr>
+          <tr><td><span class="sw" style="background:#f5f5f7"></span>文字 / 焦点</td><td class="num"><code>#F5F5F7</code></td><td>标题；焦点描边；获得焦点的顶栏按钮底色</td></tr>
+          <tr><td><span class="sw" style="background:rgba(245,245,247,.68)"></span>次要文字</td><td class="num"><code>#F5F5F7</code> 68%</td><td>元信息、简介、提示</td></tr>
+          <tr><td><span class="sw" style="background:rgba(245,245,247,.46)"></span>弱文字</td><td class="num"><code>#F5F5F7</code> 46%</td><td>行标题旁的「本周」</td></tr>
+          <tr><td><span class="sw" style="background:#ffcc4d"></span>评分</td><td class="num"><code>#FFCC4D</code></td><td>只用在评分数字上</td></tr>
+          <tr><td><span class="sw" style="background:#ff453a"></span>更新</td><td class="num"><code>#FF453A</code></td><td>「已更新」角标</td></tr>
+          <tr><td><span class="sw" style="background:linear-gradient(135deg,#2f5363,#8c2d3a)"></span>氛围色</td><td>随作品变</td><td>舞台右上角的一团光，55% 透明度；500ms 过渡</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tbl"><table>
+        <thead><tr><th>文字</th><th class="num">sp</th><th>字重</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td>舞台标题</td><td class="num">46</td><td>800</td><td>一行，行高 1.04</td></tr>
+          <tr><td>行标题</td><td class="num">15</td><td>700</td><td></td></tr>
+          <tr><td>片单名（卡上）</td><td class="num">15</td><td>800</td><td></td></tr>
+          <tr><td>剧照卡片名</td><td class="num">14</td><td>700</td><td>压在剧照底部渐变上</td></tr>
+          <tr><td>正文 / 元信息 / 顶栏</td><td class="num">13</td><td>400–600</td><td>电视上的最小正文</td></tr>
+          <tr><td>标签 / 提示</td><td class="num">11–12</td><td>600</td><td>不再往下小</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <div class="tbl"><table>
+      <thead><tr><th>动效</th><th class="num">时长</th><th>做法</th></tr></thead>
+      <tbody>
+        <tr><td>焦点放大 / 描边</td><td class="num">200ms</td><td><code>ViewPropertyAnimator</code> 改 scale；描边是一张 9-patch 前景，只改透明度</td></tr>
+        <tr><td>行内滚动</td><td class="num">280ms</td><td>RecyclerView 的 smoothScroll，焦点对齐到左边距（Leanback 的 windowAlignment）</td></tr>
+        <tr><td>换行滚动</td><td class="num">320ms</td><td>纵向列表把焦点行对齐到内容区顶部</td></tr>
+        <tr><td>换剧照</td><td class="num">140 + 260ms</td><td>两个 ImageView 交叉淡化；焦点停稳 300ms 后才开始加载</td></tr>
+        <tr><td>缓动曲线</td><td class="num">—</td><td>和网页端一样：<code>cubic-bezier(.2, .8, .2, 1)</code></td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">非焦点卡片透明度 86%，焦点卡片 100%，让焦点在发灰的老屏幕上也足够跳出来。不使用模糊、投影和闪光动画。</p>
+  </section>
+
+  <section class="sec">
+    <h2>图片和内存</h2>
+    <p class="lead">现有的图片代理已经有 card / thumb / hero 几档尺寸，电视端直接用，不需要新加接口。图片都按控件尺寸解码成 RGB_565。</p>
+    <div class="tbl"><table>
+      <thead><tr><th>位置</th><th class="num">显示尺寸（px）</th><th>代理规格</th><th class="num">单张解码后</th><th class="num">一屏最多</th></tr></thead>
+      <tbody>
+        <tr><td>舞台剧照</td><td class="num">1300×731</td><td><code>hero</code>（长边 1080）</td><td class="num">≈ 1.9 MB</td><td class="num">2 张（交叉淡化时）</td></tr>
+        <tr><td>继续观看剧照卡</td><td class="num">400×225</td><td><code>thumb</code>（长边 480）</td><td class="num">≈ 180 KB</td><td class="num">5</td></tr>
+        <tr><td>海报卡</td><td class="num">200×300</td><td><code>card</code>（长边 360）</td><td class="num">≈ 120 KB</td><td class="num">10</td></tr>
+        <tr><td>片单拼图</td><td class="num">4 × 130×248</td><td><code>thumb</code></td><td class="num">≈ 260 KB</td><td class="num">4</td></tr>
+      </tbody>
+    </table></div>
+    <ul class="plain">
+      <li>一屏图片合计约 <b>7–8 MB</b>。Glide 内存缓存建议上限 16 MB，磁盘缓存 100 MB。</li>
+      <li><b>氛围色</b>：服务端现在没有算主色。电视端用 AndroidX Palette 从已经加载好的海报缩略图里取，按作品 id 缓存，不多下载图片。以后服务端预先算好，接口里直接给 <code>color</code>。</li>
+      <li><b>评分</b>：沿用网页端的规则，优先豆瓣，没有就用 TMDB。评分前的「豆瓣」两个字要跟着来源改。</li>
+      <li><b>首页缓存</b>：启动时先显示上次缓存的首页，后台刷新后再替换。所以加载占位只在第一次安装时出现。</li>
+    </ul>
+  </section>
+
+  <section class="sec">
+    <h2>接口草案：<code>GET /api/tv/home</code></h2>
+    <p class="lead">按首页实际要显示的东西反推出来的字段，供服务端补接口时参考。字段名先这么叫，和服务端对齐时可以改。</p>
+    <div class="two">
+<pre>{
+  <b>"featured"</b>: Media,        <span>// 焦点在顶栏、或没有观看记录时舞台显示的那部</span>
+  <b>"continue"</b>: [{
+    "media": Media,
+    "season": 2, "episode": 5,
+    "episode_label": "第 2 季 · 第 5 集",
+    "position_seconds": 1762,
+    "duration_seconds": 2842,
+    "new_episode_label": "第 9 集已更新"   <span>// 没有就是空字符串</span>
+  }],
+  <b>"rows"</b>: [
+    { "key": "hot_tv",    "title": "热门剧集", "subtitle": "本周", "items": [Media] },
+    { "key": "hot_movie", "title": "热门电影", "subtitle": "本周", "items": [Media] }
+  ],
+  <b>"lists"</b>: [{ "id": 12, "name": "雨天适合看的悬疑", "count": 12, "covers": [url × 4] }],
+  "generated_at": "2026-11-28T21:40:00+08:00"
+}</pre>
+<pre><b>Media</b> = {
+  "id": 1024,
+  "title": "雾港",
+  "year": 2025,
+  "kind": "tv",                  <span>// tv | movie</span>
+  "genres": ["悬疑", "犯罪"],
+  "rating": 8.7,
+  "rating_source": "douban",     <span>// douban | tmdb</span>
+  "summary": "常年起雾的港口城市……",  <span>// 服务端截到 80 字</span>
+  "poster": "…/card/…",          <span>// 代理 card 规格</span>
+  "still":  "…/thumb/…",         <span>// 继续观看卡用</span>
+  "backdrop": "…/hero/…",        <span>// 舞台用</span>
+  "color": null                  <span>// 以后服务端算好再填</span>
+}
+
+<span>继续观看按 activity_at 倒序，最多 10 条；
+已经看完的剧集，换成下一集再放进来。</span></pre>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>其他页面的规则</h2>
+    <p class="lead">令牌、焦点样式、动效和首页完全一样，这里只写每页自己的规则和需要服务端配合的地方。</p>
+    <div class="two">
+      <div class="tbl"><table>
+        <thead><tr><th colspan="2">详情与选集</th></tr></thead>
+        <tbody>
+          <tr><td>打开时</td><td>焦点在主按钮。看过的剧集显示「继续播放 · 第 2 季 第 5 集 · 剩 18 分钟」；没看过显示「从第 1 集播放」；电影显示「继续播放」或「播放」。</td></tr>
+          <tr><td>↓ 进选集</td><td>落在看到的那一集（带进度条）。看完的集变暗并打勾，没播出的下一集显示播出日期。</td></tr>
+          <tr><td>季 / 分段标签</td><td>焦点停上去就切换，不用按 OK。超过 30 集按 1–30、31–60 分段。</td></tr>
+          <tr><td>分集用数字</td><td>资源站只给集号，豆瓣也没有分集剧照，所以不放每集的图，只放集号。</td></tr>
+          <tr><td>找片源</td><td>一进页面就按片名、原名、别名去资源站里找。找到之前按钮变灰；没找到时只留「重新查找」。</td></tr>
+          <tr><td>需要的接口</td><td><code>GET /api/tv/media/:id</code>：分季分集数、已播集数、下一集播出日、每集的观看进度、搜资源用的关键词。</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tbl"><table>
+        <thead><tr><th colspan="2">播放器</th></tr></thead>
+        <tbody>
+          <tr><td>控件隐藏时</td><td>OK 暂停 / 继续；← → 快退快进 10 秒，按住加速；↑ 撤销刚才的广告跳过；↓ 呼出控制栏；返回两次退出。</td></tr>
+          <tr><td>控件出现时</td><td>焦点在进度条上，← → 拖进度；↓ 到按钮行；5 秒没操作自动隐藏（暂停时不隐藏）；返回收起控件。</td></tr>
+          <tr><td>广告跳过</td><td>按指纹库命中的片段自动跳过，底部提示 6 秒，期间按 ↑ 撤销；控制栏打开时，撤销变成按钮行里的一个按钮。进度条上用金色标出广告段。</td></tr>
+          <tr><td>下一集</td><td>结束前 20 秒在右下角出卡片，5 秒倒计时后自动播；OK 立即播，返回留在这一集。</td></tr>
+          <tr><td>线路</td><td>按测速排序，默认最快的那条。起播 8 秒没出画面或报错，自动换下一条并提示。</td></tr>
+          <tr><td>进度同步</td><td>每 15 秒、暂停和退出时写一次 <code>/api/positions</code>。</td></tr>
+          <tr><td>待确认</td><td>撤销广告跳过要不要回报给指纹库，现有接口里我没找到对应的上报，需要和服务端确认。</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tbl"><table>
+        <thead><tr><th colspan="2">搜索</th></tr></thead>
+        <tbody>
+          <tr><td>输入方式</td><td>只输拼音首字母：6×6 的字母数字键盘，加删除和清空。「雾港」输 W G，「风筝」输 F Z。</td></tr>
+          <tr><td>结果</td><td>每按一个键就更新，请求做 300ms 防抖。输入为空时显示「大家在搜」。</td></tr>
+          <tr><td>焦点</td><td>键盘和结果各自记住上次停的位置，左右切换时回到原位；结果变了，结果区的记忆清掉。</td></tr>
+          <tr><td>需要服务端改</td><td>现有搜索不支持拼音首字母。<code>GET /api/tv/search</code> 需要给片名、别名预先算好首字母存一列，再按前缀匹配。</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tbl"><table>
+        <thead><tr><th colspan="2">扫码登录</th></tr></thead>
+        <tbody>
+          <tr><td>流程</td><td>二维码 + 6 位短码 → 手机确认 → 同步账号、观看进度、播放源 → 进首页。电视上不输入任何密码或订阅地址。</td></tr>
+          <tr><td>有效期</td><td>5 分钟，过期自动换码；电视每 2 秒问一次配对状态。</td></tr>
+          <tr><td>播放源</td><td>手机端解密后，用电视生成的临时公钥加密再传过来，服务器看不到明文（README 第 4.2 节）。</td></tr>
+          <tr><td>需要网页端加</td><td>手机上的「我的 → 连接电视」页：扫码打开或手动输短码，确认后把加密的源配置发出去。</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tbl"><table>
+        <thead><tr><th colspan="2">我的 / 设置</th></tr></thead>
+        <tbody>
+          <tr><td>只放这台电视的事</td><td>播放源状态与测速、三个播放开关、版本更新、退出登录。想看 / 看过、片单编辑、豆瓣同步都留在网页端。豆瓣采集按 README 不设开关，这里也不出现。</td></tr>
+          <tr><td>左右两栏</td><td>焦点停在左边的分类上，右边就换内容；→ 进右边，返回回到左边。</td></tr>
+          <tr><td>版本更新</td><td><code>GET /api/tv/version</code>；下载完先校验 SHA-256，再调起系统安装器。</td></tr>
+          <tr><td>退出登录</td><td>3 秒内按两次 OK 才退出，退出后删掉本机的播放源和记录，回到扫码页。</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tbl"><table>
+        <thead><tr><th colspan="2">片单</th></tr></thead>
+        <tbody>
+          <tr><td>结构</td><td>和首页同一个舞台：顶栏换成片单名、部数、整理者；下面是每行 7 张的海报墙，按行滚动。</td></tr>
+          <tr><td>舞台</td><td>焦点在哪部就显示哪部。整理者写了推荐语（网页端片单已有的 <code>note</code> 字段）就显示推荐语，没写就显示简介。</td></tr>
+          <tr><td>看过的</td><td>在继续观看里的片子，海报底部显示进度条。</td></tr>
+          <tr><td>需要的接口</td><td><code>GET /api/tv/lists/:id</code>：片单名、整理者、更新时间、每部的 Media 和推荐语。</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tbl"><table>
+        <thead><tr><th colspan="2">出错</th></tr></thead>
+        <tbody>
+          <tr><td>写法</td><td>每种错误只说三件事：出了什么事、能做什么（按钮）、还能不能先看点什么。左下角一行小字写错误代码和版本，方便用户拍照给你。</td></tr>
+          <tr><td>没有网络</td><td>「重试」和「打开网络设置」，每 10 秒自动重试。</td></tr>
+          <tr><td>时间不对</td><td>内置了新根证书以后，老盒子上证书错误最常见的原因是断电后时间被重置（比如回到 2016 年）。检测到证书「还没生效」时，直接告诉用户盒子显示的时间，并给「打开日期和时间设置」。</td></tr>
+          <tr><td>Moovie 在维护</td><td>服务端返回 503 时带上说明和预计恢复时间。片源是盒子直连资源站的，所以还能「先看缓存的首页」照常播放，进度先存在本机，恢复后再同步。首页顶栏会显示一个蓝色提示。</td></tr>
+          <tr><td>版本太旧</td><td><code>/api/tv/version</code> 里加一个最低版本号；低于它就只能更新，不能跳过。</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section class="next">
+    <h2>下一步</h2>
+    <p class="lead">电视上的八页都有了：首页、详情与选集、播放器、片单、搜索、扫码登录、我的、出错。</p>
+    <ol>
+      <li><b>手机上的「连接电视」页</b>：扫码后在手机上确认登录、把加密的播放源发给电视。这一页属于网页端，按网页端现有的样式做。</li>
+      <li><b>P0 实机验证包</b>（README 3.1）：先把列表、详情、播放器三页做成原生版本，在两台 Android 6 盒子上测起播时间、焦点响应、返回时焦点归位和 30 分钟内存曲线。界面按这里的标注做。</li>
+      <li><b>服务端接口</b>：<code>/api/tv/home</code>、<code>/api/tv/media/:id</code>、<code>/api/tv/lists/:id</code>、<code>/api/tv/search</code>（拼音首字母）、扫码配对三个接口、<code>/api/tv/version</code>。</li>
+    </ol>
+    <p class="note">选方向时的六张稿子在<a href="directions.html">方向稿存档</a>里。</p>
+  </section>
+</div>
+
+<script>
+  const PAGES = {
+    home: { src: 'home.html', states: [['有观看记录', ''], ['没有观看记录', '?state=new'], ['第一次启动（加载中）', '?state=loading'], ['服务器维护，看缓存', '?state=offline']],
+      note: '《夜游》演示海报加载失败，《山海》演示有新一集。长按 OK（或鼠标右键）继续观看卡，可以从继续观看移除。' },
+    detail: { src: 'detail.html', states: [['剧集 · 两季', '?t=雾港'], ['剧集 · 46 集分段', '?t=风筝'], ['没看过的剧集', '?t=暗线'], ['电影', '?t=星云'], ['正在找片源', '?t=雾港&src=searching'], ['没找到片源', '?t=栖霞&src=none']],
+      note: '按 ↓ 进选集，焦点会落在看到的那一集；季标签和分段标签停上去就切换。' },
+    player: { src: 'player.html', states: [['接着看', '?t=雾港'], ['刚跳过广告', '?t=雾港&demo=ad'], ['快结束：下一集', '?t=雾港&demo=next'], ['缓冲中', '?t=雾港&demo=buffer'], ['线路失败自动换', '?t=雾港&demo=fail'], ['电影', '?t=星云']],
+      note: '平时画面上什么都没有。按 ↓ 呼出控制栏；在「刚跳过广告」里 6 秒内按 ↑ 撤销。画面是静止的占位图。' },
+    list: { src: 'list.html', states: [['雨天适合看的悬疑', '?i=0'], ['一个人的周末长片', '?i=1'], ['全家能一起看的', '?i=2']],
+      note: '焦点在哪部，舞台就显示哪部；前三部演示了整理者写的推荐语，看过的海报底部有进度条。' },
+    search: { src: 'search.html', states: [['还没输入', ''], ['输了 W', '?q=W'], ['没有结果', '?q=QQ']],
+      note: '演示时也可以直接在键盘上打字母。' },
+    pair: { src: 'pair.html', states: [['等扫码', ''], ['已扫码，等确认', '?step=scanned'], ['同步中', '?step=syncing'], ['完成', '?step=done']],
+      note: '二维码是画出来的样子，不能真的扫。' },
+    me: { src: 'me.html', states: [['播放源', '?p=src'], ['播放', '?p=play'], ['版本更新', '?p=update'], ['账号', '?p=acct']],
+      note: '在「版本更新」里按 → 再按 OK，可以看下载进度。' },
+    error: { src: 'error.html', states: [['没有网络', '?type=offline'], ['时间不对（证书错误）', '?type=clock'], ['Moovie 在维护', '?type=server'], ['版本太旧', '?type=upgrade']],
+      note: '在「Moovie 在维护」里按 OK「先看缓存的首页」，会进到首页的离线状态。' }
+  };
+  const frame = document.getElementById('home'), statesEl = document.getElementById('states'), noteEl = document.getElementById('pageNote');
+  function load(page, qs) { frame.src = PAGES[page].src + (qs || ''); frame.focus(); }
+  function pick(page) {
+    document.querySelectorAll('#pages button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.page === page)));
+    const P = PAGES[page];
+    statesEl.innerHTML = P.states.map((st, i) => `<button type="button" id="st-${page}-${i}" data-qs="${st[1]}" aria-pressed="${i === 0}">${st[0]}</button>`).join('');
+    noteEl.textContent = P.note + ' 片名、简介、账号名都是虚构的，海报是程序画的占位图。';
+    load(page, P.states[0][1]);
+    statesEl.onclick = e => { const b = e.target.closest('button'); if (!b) return; statesEl.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); load(page, b.dataset.qs); };
+  }
+  document.querySelectorAll('#pages button').forEach(b => b.addEventListener('click', () => pick(b.dataset.page)));
+  pick('home');
+</script>
