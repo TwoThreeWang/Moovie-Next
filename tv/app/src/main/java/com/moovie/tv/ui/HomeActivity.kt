@@ -1,6 +1,8 @@
 package com.moovie.tv.ui
 
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.os.Handler
@@ -15,10 +17,12 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.core.graphics.ColorUtils
 import androidx.leanback.widget.BaseGridView
 import androidx.leanback.widget.HorizontalGridView
 import androidx.leanback.widget.VerticalGridView
 import androidx.lifecycle.lifecycleScope
+import androidx.palette.graphics.Palette
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.request.target.CustomViewTarget
@@ -61,6 +65,8 @@ class HomeActivity : BaseActivity() {
     private lateinit var clock: TextView
     private lateinit var debug: TextView
     private lateinit var backdrop: Backdrop
+    private lateinit var root: View
+    private lateinit var stageScrim: View
 
     private val data = mutableListOf<Row>()
     private val ui = Handler(Looper.getMainLooper())
@@ -78,6 +84,8 @@ class HomeActivity : BaseActivity() {
             return
         }
         setContentView(R.layout.activity_home)
+        root = findViewById(R.id.root)
+        stageScrim = findViewById(R.id.stageScrim)
         rows = findViewById(R.id.rows)
         kicker = findViewById(R.id.kicker)
         title = findViewById(R.id.title)
@@ -147,6 +155,7 @@ class HomeActivity : BaseActivity() {
             } else {
                 status.visibility = View.GONE
                 if (errors.isNotEmpty()) toast(errors.toString().trim())
+                previewFirstCard()
                 rows.requestFocus()
             }
         }
@@ -184,30 +193,32 @@ class HomeActivity : BaseActivity() {
             if (home.lists.isNotEmpty()) data += Row("片单", true, home.lists.toMutableList(), "lists")
             rows.adapter?.notifyDataSetChanged()
             status.visibility = View.GONE
-            if (resume.isEmpty() && firstVisit()) showGuide() else rows.requestFocus()
+            if (resume.isEmpty() && firstVisit()) {
+                showGuide()
+            } else {
+                previewFirstCard()
+                rows.requestFocus()
+            }
         }
     }
 
     // ---------------- 氛围色 ----------------
     private var ambientColor = 0
-    private var ambientAnimator: android.animation.ValueAnimator? = null
+    private var ambientSample = 0
 
-    /** 从剧照里取一个低饱和的深色，背景往它淡淡地过渡（只混 22%，文字对比度不受影响）。 */
+    /** 从已解码的剧照取色，背景和遮罩同时换色。 */
     private fun ambient(drawable: Drawable) {
-        val bitmap = (drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return
-        androidx.palette.graphics.Palette.from(bitmap).maximumColorCount(12).generate { palette ->
-            val swatch = palette?.darkMutedSwatch ?: palette?.mutedSwatch ?: palette?.darkVibrantSwatch ?: return@generate
-            val base = resources.getColor(R.color.bg, theme)
-            val target = androidx.core.graphics.ColorUtils.blendARGB(base, swatch.rgb, 0.22f)
-            val root = findViewById<View>(R.id.root)
-            val from = if (ambientColor == 0) base else ambientColor
-            ambientAnimator?.cancel()
-            ambientAnimator = android.animation.ValueAnimator.ofObject(android.animation.ArgbEvaluator(), from, target).apply {
-                duration = 400
-                addUpdateListener { root.setBackgroundColor(it.animatedValue as Int) }
-                start()
-            }
-            ambientColor = target
+        val sample = ++ambientSample
+        val bitmap = (drawable as? BitmapDrawable)?.bitmap ?: return
+        Palette.from(bitmap).resizeBitmapArea(4096).maximumColorCount(8).generate { palette ->
+            if (isDestroyed || sample != ambientSample) return@generate
+            val swatch = palette?.darkMutedSwatch ?: palette?.mutedSwatch ?: palette?.darkVibrantSwatch
+            val base = getColor(R.color.bg)
+            val color = if (swatch != null) ColorUtils.blendARGB(base, swatch.rgb, 0.22f) else base
+            if (color == ambientColor) return@generate
+            ambientColor = color
+            root.setBackgroundColor(color)
+            stageScrim.backgroundTintList = ColorStateList.valueOf(color)
         }
     }
 
@@ -220,9 +231,10 @@ class HomeActivity : BaseActivity() {
     }
 
     private fun showGuide() {
+        val picture = data.firstOrNull { it.items.isNotEmpty() }?.items?.first()?.let(::stagePicture).orEmpty()
         stage("guide", "第一次用 Moovie 电视版", "欢迎，${Account.userName.ifEmpty { "你好" }}",
             "↑ ↓ ← → 浏览　OK 打开　返回键 回上一页",
-            "按 ↓ 看推荐和热门；「搜索」可以用手机扫码输入片名；「我的」里能改播放设置。看到一半的片子会出现在最上面的「继续观看」，手机、网页上接着看。", "")
+            "按 ↓ 看推荐和热门；「搜索」可以用手机扫码输入片名；「我的」里能改播放设置。看到一半的片子会出现在最上面的「继续观看」，手机、网页上接着看。", picture)
         findViewById<View>(R.id.btnSearch).requestFocus()
     }
 
@@ -324,12 +336,40 @@ class HomeActivity : BaseActivity() {
 
     private fun stage(key: String, k: String, t: String, m: String, s: String, pic: String) {
         if (key == stageKey) return
+        val firstPreview = stageKey.isEmpty()
         stageKey = key
         kicker.text = k; title.text = t; meta.text = m; summary.text = s
-        // 文字立即换；剧照等焦点停稳 300ms 再换，连按时不解码大图
+        if (pic == pendingPic) return
+        // 首张图立即加载，后续等焦点停稳。连按时取消还没显示的旧图。
         pendingPic = pic
         ui.removeCallbacks(swap)
-        ui.postDelayed(swap, if (backdrop.empty) 0 else 300)
+        backdrop.cancelPending()
+        if (pic.isNotEmpty()) ui.postDelayed(swap, if (firstPreview) 0L else 300L)
+    }
+
+    private fun previewFirstCard() {
+        if (stageKey.isNotEmpty()) return
+        val row = data.firstOrNull { it.items.isNotEmpty() } ?: return
+        previewCard(row.items.first(), row.title)
+    }
+
+    private fun previewCard(item: Any, rowTitle: String) {
+        when (item) {
+            is Vod -> onVodFocused(item)
+            is Card -> onCardFocused(item, rowTitle)
+            is RemoteResume -> onRemoteResumeFocused(item)
+            is ListSummary -> onListFocused(item)
+            is Resume -> onResumeFocused(item)
+        }
+    }
+
+    private fun stagePicture(item: Any): String = when (item) {
+        is Vod -> item.pic
+        is Card -> item.backdrop.ifEmpty { item.poster }
+        is RemoteResume -> item.card.backdrop.ifEmpty { item.still.ifEmpty { item.card.poster } }
+        is ListSummary -> item.covers.firstOrNull().orEmpty()
+        is Resume -> item.pic
+        else -> ""
     }
 
     private fun onVodFocused(v: Vod) {
@@ -338,7 +378,7 @@ class HomeActivity : BaseActivity() {
             v.year.takeIf { it > 0 }?.toString(), v.typeName.ifEmpty { null },
             if (v.isSeries) "$eps 集" else null, "${v.lines.size} 条线路",
         ).joinToString(" · ")
-        stage(v.key, "${v.source.name}${if (v.remarks.isNotEmpty()) " · ${v.remarks}" else ""}", v.name, m, v.summary, v.pic)
+        stage(v.key, "${v.source.name}${if (v.remarks.isNotEmpty()) " · ${v.remarks}" else ""}", v.name, m, v.summary, stagePicture(v))
     }
 
     private fun onCardFocused(c: Card, row: String) {
@@ -346,20 +386,20 @@ class HomeActivity : BaseActivity() {
             c.year.takeIf { it > 0 }?.toString(), c.typeLabel.ifEmpty { null }, c.genres.take(2).joinToString(" / ").ifEmpty { null },
             if (c.episodes > 0 && c.type != "movie") "${c.episodes} 集" else null, if (c.rating > 0) "%.1f 分".format(c.rating) else null,
         ).joinToString(" · ")
-        stage("c:${c.id}", listOf(row, c.sub).filter { it.isNotEmpty() }.joinToString(" · "), c.title, m, c.summary, c.backdrop.ifEmpty { c.poster })
+        stage("c:${c.id}", listOf(row, c.sub).filter { it.isNotEmpty() }.joinToString(" · "), c.title, m, c.summary, stagePicture(c))
     }
 
     private fun onRemoteResumeFocused(r: RemoteResume) {
-        stage("r:${r.card.id}", "继续观看 · ${r.episodeLabel}", r.card.title, "剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%", r.card.summary, r.card.backdrop.ifEmpty { r.still })
+        stage("r:${r.card.id}", "继续观看 · ${r.episodeLabel}", r.card.title, "剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%", r.card.summary, stagePicture(r))
     }
 
     private fun onListFocused(l: ListSummary) {
-        stage("l:${l.slug}", "片单 · ${l.author}", l.title, "${l.count} 部", "", l.covers.firstOrNull() ?: "")
+        stage("l:${l.slug}", "片单 · ${l.author}", l.title, "${l.count} 部", "", stagePicture(l))
     }
 
     private fun onResumeFocused(r: Resume) {
         val s = Repo.cached(r.key)?.summary ?: ""
-        stage("r:" + r.key, "继续观看 · ${r.episodeLabel}", r.name, "剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%", s, r.pic)
+        stage("r:" + r.key, "继续观看 · ${r.episodeLabel}", r.name, "剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%", s, stagePicture(r))
     }
 
     private fun open(item: Any) {
@@ -454,7 +494,6 @@ class HomeActivity : BaseActivity() {
                 is Vod -> {
                     pic = item.pic
                     holder.initial.text = item.name.take(1)
-                    Focus.card(holder.itemView) { onVodFocused(item) }
                 }
                 is Resume -> {
                     pic = item.pic
@@ -462,7 +501,6 @@ class HomeActivity : BaseActivity() {
                     holder.name.text = item.name
                     holder.sub.text = "${item.episodeLabel} · 剩 ${item.leftMinutes} 分钟"
                     holder.progress.progress = item.percent
-                    Focus.card(holder.itemView) { onResumeFocused(item) }
                 }
                 is Card -> {
                     pic = item.poster
@@ -472,7 +510,6 @@ class HomeActivity : BaseActivity() {
                     holder.badge.visibility = if (item.badge.isNotEmpty()) View.VISIBLE else View.GONE
                     holder.rating.text = if (item.rating > 0) "%.1f".format(item.rating) else ""
                     holder.rating.visibility = if (item.rating > 0) View.VISIBLE else View.GONE
-                    Focus.card(holder.itemView) { onCardFocused(item, row.title) }
                 }
                 is RemoteResume -> {
                     pic = item.still.ifEmpty { item.card.backdrop.ifEmpty { item.card.poster } }
@@ -481,7 +518,6 @@ class HomeActivity : BaseActivity() {
                     holder.sub.text = "${item.episodeLabel} · 剩 ${item.leftMinutes} 分钟"
                     holder.progress.visibility = View.VISIBLE
                     holder.progress.progress = item.percent
-                    Focus.card(holder.itemView) { onRemoteResumeFocused(item) }
                 }
                 is ListSummary -> {
                     pic = item.covers.firstOrNull() ?: ""
@@ -489,10 +525,10 @@ class HomeActivity : BaseActivity() {
                     holder.name.text = item.title
                     holder.sub.text = "${item.author} · ${item.count} 部"
                     holder.progress.visibility = View.GONE
-                    Focus.card(holder.itemView) { onListFocused(item) }
                 }
                 else -> { pic = ""; holder.initial.text = ""; holder.itemView.isFocusable = false } // 骨架占位：不能选
             }
+            if (item !== Placeholder) Focus.card(holder.itemView) { previewCard(item, row.title) }
             holder.itemView.setOnClickListener { open(item) }
             holder.itemView.setOnLongClickListener(if (item is RemoteResume) View.OnLongClickListener { askRemove(item); true } else null)
             holder.itemView.isLongClickable = item is RemoteResume
@@ -508,18 +544,17 @@ class HomeActivity : BaseActivity() {
 
 /** 舞台剧照：两张 ImageView 交叉淡化；同一时间内存里最多两张大图。 */
 class Backdrop(private var front: ImageView, private var back: ImageView) {
-    var empty = true
-        private set
     /** 新剧照显示出来时回调（取氛围色用）。 */
     var onShown: ((Drawable) -> Unit)? = null
     private var frontTarget: CustomViewTarget<ImageView, Drawable>? = null
     private var backTarget: CustomViewTarget<ImageView, Drawable>? = null
 
-    fun show(url: String) {
-        // 后面那张还没显示出来就又换了：直接取消，不解码
+    fun cancelPending() {
         backTarget?.let { Glide.with(back).clear(it) }
         backTarget = null
-        if (url.isEmpty()) return
+    }
+
+    fun show(url: String) {
         val incoming = back
         val target = object : CustomViewTarget<ImageView, Drawable>(incoming) {
             override fun onResourceReady(resource: Drawable, transition: Transition<in Drawable>?) {
@@ -535,7 +570,6 @@ class Backdrop(private var front: ImageView, private var back: ImageView) {
                 back = outgoing
                 frontTarget = this
                 backTarget = null
-                empty = false
             }
 
             override fun onLoadFailed(errorDrawable: Drawable?) {}

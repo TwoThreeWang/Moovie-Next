@@ -13,7 +13,7 @@
         android:layout_gravity="end|top">
         <ImageView android:id="@+id/backA" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:importantForAccessibility="no" />
         <ImageView android:id="@+id/backB" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:alpha="0" android:importantForAccessibility="no" />
-        <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/scrim_stage" />
+        <View android:id="@+id/stageScrim" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/scrim_stage" />
     </FrameLayout>
 
     <LinearLayout
