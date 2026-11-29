@@ -130,8 +130,44 @@ tv/
 └── app/                    # Android 应用模块
     ├── build.gradle.kts    # minSdk = 23, Media3, OkHttp, Glide, Conscrypt, Leanback（只用 GridView）
     └── src/main/
-        ├── java/.../       # P0：列表、详情、播放器、连通性自检、指标记录；之后加扫码配对、搜索、采集、自更新
+        ├── java/.../       # data（找片源、综艺分期、广告、补全资料、更新）、net（TLS、接口）、pair（配对加密）、ui（各个页面）
         └── res/            # TV 横屏布局、D-Pad 焦点框样式（focusable / state_focused）、内置根证书
 ```
 
 P0 验证包怎么编译、安装、测试，见 [p0/README.md](p0/README.md)。
+
+---
+
+## 8. 现状（V1）
+
+除了拼音首字母键盘，第 3.2 节的功能和设计稿里的页面都已经做了，服务端只加接口、不改网站已有的行为：
+
+| 功能 | 电视端 | 服务端 |
+| --- | --- | --- |
+| 扫码登录、播放源同步 | `PairActivity`、`pair/Seal.kt`（ECDH + AES-GCM，和 `web/static/js/lib/tvseal.js` 同一格式） | `internal/tvapi`、`/api/tv/pair*`、手机确认页 `/tv`、设置页「电视」 |
+| 首页、详情、搜索、片单、我的 | `HomeActivity`、`MediaActivity`、`SearchActivity`、`ListActivity`、`MeActivity` | `/api/tv/home`、`/api/tv/media/:id`（含各季）、`/api/tv/search`、`/api/tv/lists/:slug` |
+| 找片源、综艺按期选集 | `data/Finder.kt`、`Match.kt`、`Issue.kt`（移植自网页端 match.js、issue.js，单元测试用同一批例子） | — |
+| 进度同步 | `data/Sync.kt` | `/api/tv/positions`（复用 `/api/positions` 的处理） |
+| 搜索输入 | 盒子输入法、语音（有语音识别才显示）、手机扫码在局域网里直接输入（`net/InputServer.kt`） | — |
+| 广告跳过 | `data/AdSkip.kt`（移植自 m3u8.js、fplist.js），撤销、投票 | 指纹列表本来就公开；投票 `/api/tv/ad-fingerprints/vote` |
+| 补全豆瓣资料 | `data/Collector.kt`（第 5 节的调度和风控） | `/api/tv/ext/tasks`、`/api/tv/ext/douban/subject`（复用插件的处理） |
+| 自动更新 | `data/Updater.kt`、`UpdateActivity`（核对 SHA-256，太旧时必须升级） | `/api/tv/version` |
+
+没做的：拼音首字母键盘（服务端要加字段）、弹幕（不在 V1 范围）。作品库里没有的片子可以在资源站里直接搜来看，进度只记在电视本机（不进网页端的加密历史）。
+
+### 发布新版本
+
+1. GitHub Actions 的「TV 安装包」编译出 APK（versionCode 是运行编号，每次都比上次大）。正式发布前在仓库 Secrets 里配好固定签名（见 [p0/README.md](p0/README.md)），否则电视上没法覆盖安装、自动更新会失败。
+2. 把 APK 放到能用 https 下载的地方，记下 SHA-256（运行页的摘要里有）。
+3. 改服务器上的 `TV_VERSION_FILE`（默认 `data/tv-version.json`），不用重启：
+
+```json
+{"version_code": 12, "version_name": "0.2.12", "apk_url": "https://.../moovie-tv-0.2.12.apk",
+ "sha256": "…64 位十六进制…", "min_version_code": 0, "notes": "这一版改了什么"}
+```
+
+`min_version_code` 填了以后，比它旧的电视打开就会要求升级（接口改了、旧版有严重问题时才用）。
+
+### 开发版
+
+默认编出来的是正式版：没登录时只能扫码，不读 adb 推的 p0.json，也没有右上角的调试信息。要 P0 那套测试工具时用 `-PtvDevTools=true`（或环境变量 `TV_DEV_TOOLS=true`）编译。
