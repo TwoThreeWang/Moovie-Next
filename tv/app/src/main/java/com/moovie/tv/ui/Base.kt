@@ -26,6 +26,7 @@ abstract class BaseActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.keyCode in DPAD_KEYS) Metrics.onKey(event.eventTime)
+        if (event.action == KeyEvent.ACTION_DOWN) com.moovie.tv.data.Collector.touch() // 有人在用：补全资料先停
         return super.dispatchKeyEvent(event)
     }
 

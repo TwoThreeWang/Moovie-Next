@@ -117,7 +117,34 @@ class MediaActivity : BaseActivity() {
         val picture = m.backdrop.ifEmpty { m.poster }
         if (picture.isNotEmpty()) Glide.with(this).load(picture).centerCrop().into(findViewById<ImageView>(R.id.backdrop))
         bindButtons()
+        bindSeasons(m)
         findViewById<View>(R.id.btnPlay).requestFocus()
+    }
+
+    /** 同一部剧的各季：当前这一季是选中的样子，按 OK 换过去（换成那一季的详情页）。 */
+    private fun bindSeasons(m: MediaDetail) {
+        val row = findViewById<LinearLayout>(R.id.seasons)
+        row.removeAllViews()
+        if (m.seasons.size < 2) { row.visibility = View.GONE; return }
+        row.visibility = View.VISIBLE
+        val density = resources.displayMetrics.density
+        for (s in m.seasons) {
+            row.addView(TextView(this).apply {
+                text = if (s.season > 0) "第 ${s.season} 季" else s.title.take(8)
+                textSize = 12f
+                setTextColor(resources.getColorStateList(R.color.pill_text, theme))
+                setBackgroundResource(R.drawable.bg_tab)
+                gravity = android.view.Gravity.CENTER
+                setPadding((12 * density).toInt(), 0, (12 * density).toInt(), 0)
+                isFocusable = true
+                isSelected = s.id == m.id
+                setOnClickListener {
+                    if (s.id == m.id) return@setOnClickListener
+                    startActivity(MediaActivity.intent(this@MediaActivity, s.id))
+                    finish()
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (26 * density).toInt()).apply { marginEnd = (6 * density).toInt() })
+        }
     }
 
     private fun startFinding(m: MediaDetail) {

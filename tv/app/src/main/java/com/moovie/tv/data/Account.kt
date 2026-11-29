@@ -43,6 +43,35 @@ object Account {
         load(context)
     }
 
+    /**
+     * 每 6 小时自己重新读一次订阅地址，网页上改了订阅不用重新扫码（和网页端一样的周期）。
+     * 只认标准的 JSON 订阅；读不到、格式不认识（比如 TVBox 配置）就继续用扫码时手机交来的那份。
+     * force 为 true 时不管上次什么时候读的（「我的 → 播放源 → 立即更新」）。返回是否更新了。
+     */
+    suspend fun refreshSubscription(context: Context, force: Boolean = false): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val url = subscription
+        if (!signedIn || url.isEmpty()) return false
+        if (!force && System.currentTimeMillis() - prefs.getLong("refreshed_at", 0) < 6 * 3600 * 1000L) return false
+        prefs.edit().putLong("refreshed_at", System.currentTimeMillis()).apply()
+        val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val request = okhttp3.Request.Builder().url(url).build()
+                com.moovie.tv.net.Net.client.newCall(request).execute().use { if (it.isSuccessful) it.body?.string() else null }
+            }.getOrNull()
+        } ?: return false
+        val list = Config.parseSources(text)
+        if (list.isEmpty()) return false
+        val json = JSONArray()
+        list.forEach { json.put(JSONObject().put("key", it.key).put("name", it.name).put("api", it.api)) }
+        prefs.edit().putString("sources", json.toString()).apply()
+        sources = list
+        return true
+    }
+
+    /** 上次读订阅的时间（毫秒，没读过为 0）。 */
+    fun refreshedAt(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("refreshed_at", 0)
+
     fun clear(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
         load(context)

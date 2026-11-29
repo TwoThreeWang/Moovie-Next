@@ -2,6 +2,7 @@
 <!-- 首页（P0 列表页）：按设计稿「焦点舞台」——上半屏舞台，下半屏内容行 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg">

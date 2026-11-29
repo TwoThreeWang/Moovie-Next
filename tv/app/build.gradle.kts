@@ -11,8 +11,6 @@ android {
         applicationId = "com.moovie.tv"
         minSdk = 23 // Android 6.0
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0-p0"
         // 老盒子几乎都是 ARM；x86 只在模拟器上用得到，不打进包里，省下 Conscrypt 的两份原生库
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
         // 构建时间：盒子时间早于它，说明盒子时间一定不对（证书错误的头号原因）
@@ -20,6 +18,12 @@ android {
         // 连哪个影牛站点：扫码配对、接口都走它。测试别的站点时用 -PtvSiteUrl=... 或环境变量 TV_SITE_URL 覆盖
         val siteUrl = (project.findProperty("tvSiteUrl") as String?) ?: System.getenv("TV_SITE_URL") ?: "https://mooviebox.c2v2.com"
         buildConfigField("String", "SITE_URL", "\"${siteUrl.trimEnd('/')}\"")
+        // 开发工具：P0 的测试配置（adb 推 p0.json）、右上角的内存和按键响应、指标 CSV。正式版不带，用 -PtvDevTools=true 打开
+        val devTools = ((project.findProperty("tvDevTools") as String?) ?: System.getenv("TV_DEV_TOOLS") ?: "false").toBoolean()
+        buildConfigField("boolean", "DEV_TOOLS", devTools.toString())
+        // 自动更新按 versionCode 比新旧：CI 用运行编号，每次编译都比上一次大
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
+        versionName = "0.2.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
 
     buildFeatures { buildConfig = true }
@@ -89,6 +93,9 @@ dependencies {
 
     // 配对二维码。3.4 起用到 Android 7 才有的 Java 8 接口，老盒子只能用 3.3
     implementation("com.google.zxing:core:3.3.3")
+
+    // 氛围色：从舞台剧照里取一个低饱和的颜色，背景跟着淡淡变
+    implementation("androidx.palette:palette-ktx:1.0.0")
 
     testImplementation("junit:junit:4.13.2")
 }

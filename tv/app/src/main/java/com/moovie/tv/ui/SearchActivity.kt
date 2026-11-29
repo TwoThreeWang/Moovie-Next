@@ -22,6 +22,7 @@ import com.moovie.tv.net.NetError
 import com.moovie.tv.net.SignedOutException
 import com.moovie.tv.net.TvApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -49,6 +50,8 @@ class SearchActivity : BaseActivity() {
     private var job: Job? = null
     private var last = ""
     private var server: InputServer? = null
+    /** 影牛作品库里没有、在资源站里直接搜到的（卡片编号是负数）。 */
+    private val loose = HashMap<Long, com.moovie.tv.data.Vod>()
 
     private val voice = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -63,9 +66,13 @@ class SearchActivity : BaseActivity() {
         tip = findViewById(R.id.tip)
         history = findViewById(R.id.history)
         status.text = HINT
-        grid = PosterGrid(findViewById<VerticalGridView>(R.id.grid), { card, _ -> tip.text = cardLine(card) }) { card ->
+        grid = PosterGrid(findViewById<VerticalGridView>(R.id.grid), { card, _ ->
+            tip.text = if (card.id < 0) "${cardLine(card)} · 资源站「${loose[card.id]?.source?.name ?: ""}」，影牛没有这部的资料，进度只记在这台电视上" else cardLine(card)
+        }) { card ->
             remember(last)
-            startActivity(MediaActivity.intent(this, card.id))
+            val vod = loose[card.id]
+            if (vod != null) startActivity(Intent(this, DetailActivity::class.java).putExtra(DetailActivity.EXTRA_SOURCE, vod.source.key).putExtra(DetailActivity.EXTRA_VOD, vod.id))
+            else startActivity(MediaActivity.intent(this, card.id))
         }
         query.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -133,7 +140,18 @@ class SearchActivity : BaseActivity() {
             try {
                 val items = TvApi.search(q)
                 grid.items = items
-                status.text = if (items.isEmpty()) "没找到「$q」，换个写法试试（原名、别名也能搜）" else "「$q」找到 ${items.size} 部，按 ↓ 选择"
+                status.text = if (items.isEmpty()) "作品库里没有「$q」，正在资源站里直接找…" else "「$q」找到 ${items.size} 部，按 ↓ 选择"
+                // 作品库里很少：再去资源站直接搜（影牛没有资料的片子也能看，进度只记在本机）
+                if (items.size < 3) {
+                    val extra = searchSources(q)
+                    if (last != q) return@launch
+                    grid.items = items + extra
+                    status.text = when {
+                        items.isEmpty() && extra.isEmpty() -> "没找到「$q」，换个写法试试（原名、别名也能搜）"
+                        extra.isEmpty() -> "「$q」找到 ${items.size} 部，按 ↓ 选择"
+                        else -> "「$q」：作品库 ${items.size} 部，资源站里直接搜到 ${extra.size} 部，按 ↓ 选择"
+                    }
+                }
             } catch (e: SignedOutException) {
                 signedOut()
             } catch (e: Exception) {
@@ -142,6 +160,33 @@ class SearchActivity : BaseActivity() {
                 status.text = "搜索失败：${NetError.describe(e).text}"
             }
         }
+    }
+
+    /** 在各个资源站里直接搜片名，每个源最多等 6 秒；同名同年的只留一条。 */
+    private suspend fun searchSources(q: String): List<com.moovie.tv.net.Card> = kotlinx.coroutines.coroutineScope {
+        val sources = com.moovie.tv.data.Config.current?.sources.orEmpty()
+        val found = sources.map { source ->
+            async {
+                runCatching {
+                    kotlinx.coroutines.withTimeout(6_000) {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            val url = com.moovie.tv.data.Cms.searchUrl(source.api, q) ?: return@withContext emptyList()
+                            com.moovie.tv.data.Cms.parse(source, com.moovie.tv.data.Repo.get(url)).onEach { com.moovie.tv.data.Repo.remember(it) }
+                        }
+                    }
+                }.getOrDefault(emptyList())
+            }
+        }.flatMap { it.await() }
+        val seen = HashSet<String>()
+        loose.clear()
+        found.filter { com.moovie.tv.data.Match.incompleteKind(it).isEmpty() && seen.add(com.moovie.tv.data.Match.normalizeTitle(it.name) + "|" + it.year) }
+            .take(21)
+            .mapIndexed { i, vod ->
+                val id = -1L - i
+                loose[id] = vod
+                com.moovie.tv.net.Card(id, if (vod.kind == "movie") "movie" else if (vod.isSeries) "tv" else "", vod.name, vod.year, vod.pic, "", 0.0,
+                    vod.lines.maxOfOrNull { it.episodes.size } ?: 0, vod.summary, emptyList(), "", vod.source.name)
+            }
     }
 
     // ---------------- 搜索记录 ----------------

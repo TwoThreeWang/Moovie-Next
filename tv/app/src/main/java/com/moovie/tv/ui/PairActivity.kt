@@ -52,6 +52,7 @@ class PairActivity : BaseActivity() {
     override fun onStart() {
         super.onStart()
         restart()
+        lifecycleScope.launch { UpdateActivity.checkAndShow(this@PairActivity) } // 太旧的版本要先升级再登录
     }
 
     override fun onStop() {
@@ -108,14 +109,33 @@ class PairActivity : BaseActivity() {
         return false
     }
 
+    /** 配对成功：先显示「正在同步」逐项打勾（设计稿 pair.html?step=syncing），再欢迎、进首页。 */
     private suspend fun finishPairing(done: PairApi.Claim.Done, pairCode: String, keys: KeyPair) {
+        scanned.visibility = View.GONE
+        findViewById<View>(R.id.qrWrap).visibility = View.GONE
+        val title = findViewById<TextView>(R.id.title)
+        val steps = findViewById<TextView>(R.id.steps)
+        title.text = "正在同步"
+        code.text = ""
+        findViewById<TextView>(R.id.manual).text = ""
+        val lines = mutableListOf("✓  账号　${done.userName}")
+        steps.text = lines.joinToString("\n")
+        delay(350)
         val payload = if (done.sealed.isEmpty()) "" else runCatching { Seal.open(keys.private, pairCode, done.sealed) }.getOrElse { "" }
         Account.save(this, done.token, done.userName, payload)
         val problem = Config.load(this)
-        scanned.visibility = View.GONE
-        findViewById<TextView>(R.id.title).text = "欢迎，${done.userName.ifEmpty { "你好" }}"
-        status.text = problem ?: "播放源已经同步：${Account.sources.size} 个资源站"
-        delay(if (problem == null) 1200 else 4000)
+        lines += if (Account.sources.isNotEmpty()) "✓  播放源　${Account.sources.size} 个资源站" else "–  播放源　手机上还没有订阅"
+        steps.text = lines.joinToString("\n")
+        delay(350)
+        // 第一次登录：自动跳广告跟着账号在网页上的设置走
+        runCatching { com.moovie.tv.data.Prefs.setAdSkip(this, com.moovie.tv.net.TvApi.me().optBoolean("ad_skip", true)) }
+        lines += "✓  播放设置"
+        steps.text = lines.joinToString("\n")
+        status.text = "播放源在手机上加密后传给这台电视，影牛的服务器看不到内容。"
+        delay(600)
+        title.text = "欢迎，${done.userName.ifEmpty { "你好" }}"
+        status.text = problem ?: "都同步好了，马上进首页"
+        delay(if (problem == null) 900 else 4000)
         startActivity(Intent(this, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         finish()
     }

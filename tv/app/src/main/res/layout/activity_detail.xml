@@ -27,6 +27,8 @@
             <TextView android:id="@+id/btnPlay" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="38dp" android:paddingLeft="22dp" android:paddingRight="22dp" />
             <TextView android:id="@+id/btnRestart" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="38dp" android:layout_marginStart="10dp" />
         </LinearLayout>
+        <!-- 同一部剧的各季：按 OK 换到那一季 -->
+        <LinearLayout android:id="@+id/seasons" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginTop="10dp" android:gravity="center_vertical" android:orientation="horizontal" android:visibility="gone" />
     </LinearLayout>
 
     <LinearLayout

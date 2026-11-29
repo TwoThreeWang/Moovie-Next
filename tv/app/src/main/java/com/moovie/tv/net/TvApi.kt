@@ -39,6 +39,7 @@ data class ListSummary(val slug: String, val title: String, val author: String, 
 data class HomeData(val resume: List<RemoteResume>, val rows: List<RemoteRow>, val lists: List<ListSummary>)
 
 data class UnitInfo(val episode: Int, val title: String, val upcoming: Boolean)
+data class SeasonInfo(val id: Long, val season: Int, val title: String, val year: Int)
 data class PositionInfo(val season: Int, val episode: Int, val position: Double, val duration: Double, val completed: Boolean, val at: Long)
 
 data class MediaDetail(
@@ -46,7 +47,7 @@ data class MediaDetail(
     val year: Int, val season: Int, val episodeCount: Int, val doubanId: String,
     val poster: String, val backdrop: String, val summary: String, val genres: List<String>, val countries: List<String>,
     val directors: List<String>, val actors: List<String>, val duration: Int, val rating: Double, val ratingSource: String,
-    val units: List<UnitInfo>, val positions: List<PositionInfo>,
+    val units: List<UnitInfo>, val positions: List<PositionInfo>, val seasons: List<SeasonInfo> = emptyList(),
 ) {
     val isMovie get() = type == "movie"
     val wanted get() = Wanted(title, originalTitle, aliases, year, type, season, doubanId)
@@ -109,6 +110,7 @@ object TvApi {
             positions = o.optJSONArray("positions").objects().map {
                 PositionInfo(it.optInt("season"), it.optInt("episode"), it.optDouble("position", 0.0), it.optDouble("duration", 0.0), it.optBoolean("completed"), it.optLong("at"))
             },
+            seasons = o.optJSONArray("seasons").objects().map { SeasonInfo(it.optLong("id"), it.optInt("season"), it.optString("title"), it.optInt("year")) },
         )
     }
 
@@ -138,6 +140,14 @@ object TvApi {
     suspend fun removePosition(mediaId: Long) { call("DELETE", "/api/tv/positions/$mediaId") }
 
     suspend fun logout() { runCatching { call("POST", "/api/tv/logout") } }
+
+    /** 账号的设置（第一次登录时用来定这台电视的默认值）。 */
+    suspend fun me(): JSONObject = JSONObject(call("GET", "/api/tv/me"))
+
+    /** 给一段疑似广告投票：confirm 是广告，reject 不是。失败就算了，不影响播放。 */
+    suspend fun voteAd(hex: String, vote: String) {
+        runCatching { call("POST", "/api/tv/ad-fingerprints/vote", JSONObject().put("fingerprint", hex).put("vote", vote).toString()) }
+    }
 
     private fun card(o: JSONObject) = Card(
         id = o.optLong("id"), type = o.optString("type"), title = o.optString("title"), year = o.optInt("year"),

@@ -3,7 +3,9 @@ package com.moovie.tv.ui
 import android.content.Intent
 import android.os.Bundle
 import android.widget.TextView
+import androidx.lifecycle.lifecycleScope
 import com.moovie.tv.R
+import kotlinx.coroutines.launch
 import com.moovie.tv.data.Account
 import com.moovie.tv.data.Config
 
@@ -35,9 +37,12 @@ class SetupActivity : BaseActivity() {
         findViewById<TextView>(R.id.btnPair).apply {
             text = if (Account.signedIn) "退出并重新扫码" else "扫码登录"
             setOnClickListener {
-                Account.clear(this@SetupActivity)
-                startActivity(Intent(this@SetupActivity, PairActivity::class.java))
-                finish()
+                lifecycleScope.launch {
+                    if (Account.signedIn) com.moovie.tv.net.TvApi.logout() // 服务器上的凭证也删掉
+                    Account.clear(this@SetupActivity)
+                    startActivity(Intent(this@SetupActivity, PairActivity::class.java))
+                    finish()
+                }
             }
         }
         if (Account.signedIn) {

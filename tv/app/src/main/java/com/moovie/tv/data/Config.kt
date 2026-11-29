@@ -27,8 +27,8 @@ object Config {
 
     fun file(context: Context): File? = context.getExternalFilesDir(null)?.let { File(it, FILE_NAME) }
 
-    /** 有没有用 adb 推过 p0.json（测试用）。 */
-    fun hasTestFile(context: Context) = file(context)?.exists() == true
+    /** 有没有用 adb 推过 p0.json（测试用，只有开发版认它）。 */
+    fun hasTestFile(context: Context) = BuildConfig.DEV_TOOLS && file(context)?.exists() == true
 
     /** 读取配置；读不到或内容不对返回错误说明。 */
     fun load(context: Context): String? {
@@ -38,6 +38,7 @@ object Config {
             current = P0Config(BuildConfig.SITE_URL, Account.sources.take(MAX_SOURCES))
             return null
         }
+        if (!BuildConfig.DEV_TOOLS) return "还没有登录"
         val f = file(context) ?: return "存储不可用，读不到配置文件"
         if (!f.exists()) return "还没有配置文件"
         return try {
@@ -49,6 +50,9 @@ object Config {
     }
 
     fun source(key: String): Source? = current?.sources?.firstOrNull { it.key == key }
+
+    /** 解析一份标准订阅（JSON 数组，或者 {"sources": [...]}）里的源；格式不对返回空。 */
+    fun parseSources(text: String): List<Source> = runCatching { parse(text).sources }.getOrDefault(emptyList())
 
     private fun parse(text: String): P0Config {
         val trimmed = text.trim()

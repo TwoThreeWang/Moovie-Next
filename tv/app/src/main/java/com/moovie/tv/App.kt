@@ -1,6 +1,8 @@
 package com.moovie.tv
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import com.bumptech.glide.Glide
 import com.bumptech.glide.GlideBuilder
 import com.bumptech.glide.integration.okhttp3.OkHttpUrlLoader
@@ -9,6 +11,8 @@ import com.bumptech.glide.load.engine.cache.InternalCacheDiskCacheFactory
 import com.bumptech.glide.load.engine.cache.LruResourceCache
 import com.bumptech.glide.load.model.GlideUrl
 import com.bumptech.glide.request.RequestOptions
+import com.moovie.tv.data.Account
+import com.moovie.tv.data.Collector
 import com.moovie.tv.metrics.Metrics
 import com.moovie.tv.net.Net
 import java.io.InputStream
@@ -19,7 +23,20 @@ class App : Application() {
         // 顺序要紧：先装好 TLS（Conscrypt + 内置根证书），再让 Glide 用同一个 OkHttp
         Net.init(this)
         initGlide()
-        Metrics.start(this)
+        // 实机验证用的指标（内存、按键响应写 CSV）：只在开发版里记
+        if (BuildConfig.DEV_TOOLS) Metrics.start(this)
+        // 补全豆瓣资料只在 App 开在前台时做：数一下有几个页面在前台
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) = Collector.onStart()
+            override fun onActivityStopped(activity: Activity) = Collector.onStop()
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityResumed(activity: Activity) {}
+            override fun onActivityPaused(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {}
+        })
+        Account.load(this)
+        Collector.start(this)
     }
 
     private fun initGlide() {

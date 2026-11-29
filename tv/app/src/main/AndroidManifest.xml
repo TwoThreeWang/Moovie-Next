@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 自动更新：下载好的新版本交给系统安装器（Android 8 起还要用户在设置里允许一次） -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- 电视盒子：没有触屏，Leanback 不是必须（有些盒子的启动器不认 Leanback） -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -49,5 +51,15 @@
         <activity android:name=".ui.SearchActivity" android:screenOrientation="landscape" android:windowSoftInputMode="stateHidden|adjustNothing" />
         <activity android:name=".ui.ListActivity" android:screenOrientation="landscape" />
         <activity android:name=".ui.MeActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.UpdateActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.ErrorActivity" android:screenOrientation="landscape" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>

@@ -2,29 +2,102 @@ package com.moovie.tv.ui
 
 import android.content.Intent
 import android.os.Bundle
-import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.lifecycle.lifecycleScope
 import com.moovie.tv.BuildConfig
 import com.moovie.tv.R
 import com.moovie.tv.data.Account
+import com.moovie.tv.data.Collector
+import com.moovie.tv.data.Config
+import com.moovie.tv.data.Prefs
+import com.moovie.tv.data.Updater
 import com.moovie.tv.net.TvApi
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-/** 我的：账号、播放源、版本，连通性自检和退出登录。 */
+/** 我的：账号、播放源、播放设置、关于与更新（设计稿 me.html 的四个分页）。 */
 class MeActivity : BaseActivity() {
+    private lateinit var panel: LinearLayout
+    private lateinit var tabs: LinearLayout
+    private var current = -1
+    private val names = listOf("账号", "播放源", "播放设置", "关于与更新")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_me)
+        panel = findViewById(R.id.panel)
+        tabs = findViewById(R.id.tabs)
         findViewById<TextView>(R.id.name).text = Account.userName.ifEmpty { "已登录" }
-        val sources = Account.sources
-        findViewById<TextView>(R.id.sources).text = if (sources.isEmpty()) "还没有播放源：在手机网页的「设置 → 播放源」添加订阅后，退出并重新扫码"
-        else "播放源 ${sources.size} 个：" + sources.take(8).joinToString("、") { it.name } + if (sources.size > 8) " 等" else ""
-        findViewById<TextView>(R.id.about).text =
-            "站点 ${BuildConfig.SITE_URL.removePrefix("https://")} · 版本 ${BuildConfig.VERSION_NAME}\n" +
-                "播放源在手机上加密后交给这台电视，影牛服务器看不到订阅地址。要更新播放源，在手机上改好后退出并重新扫码。"
-        findViewById<View>(R.id.btnCheck).setOnClickListener { startActivity(Intent(this, CheckActivity::class.java)) }
-        findViewById<View>(R.id.btnLogout).setOnClickListener {
+        val density = resources.displayMetrics.density
+        names.forEachIndexed { i, name ->
+            tabs.addView(TextView(this).apply {
+                text = name
+                setTextAppearance(R.style.Pill)
+                setBackgroundResource(R.drawable.bg_pill)
+                setTextColor(resources.getColorStateList(R.color.pill_text, theme))
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding((18 * density).toInt(), 0, (18 * density).toInt(), 0)
+                isFocusable = true
+                setOnFocusChangeListener { _, has -> if (has) show(i) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (38 * density).toInt()).apply { bottomMargin = (8 * density).toInt() })
+        }
+        tabs.getChildAt(0).requestFocus()
+        show(0)
+    }
+
+    private fun show(index: Int) {
+        if (index == current) return
+        current = index
+        panel.removeAllViews()
+        when (index) {
+            0 -> account()
+            1 -> sources()
+            2 -> playback()
+            else -> about()
+        }
+    }
+
+    // ---------------- 内容 ----------------
+
+    private fun title(text: String) = panel.addView(TextView(this).apply { this.text = text; setTextAppearance(R.style.Text); textSize = 20f; paint.isFakeBoldText = true })
+
+    private fun line(text: String, dim: Boolean = true): TextView {
+        val view = TextView(this).apply {
+            this.text = text
+            setTextAppearance(if (dim) R.style.Text_Dim else R.style.Text)
+            setLineSpacing(4 * resources.displayMetrics.density, 1f)
+        }
+        panel.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = (10 * resources.displayMetrics.density).toInt()
+        })
+        return view
+    }
+
+    private fun button(text: String, onClick: (TextView) -> Unit): TextView {
+        val density = resources.displayMetrics.density
+        val view = TextView(this).apply {
+            this.text = text
+            setTextAppearance(R.style.Pill)
+            setBackgroundResource(R.drawable.bg_pill)
+            setTextColor(resources.getColorStateList(R.color.pill_text, theme))
+            gravity = android.view.Gravity.CENTER
+            setPadding((20 * density).toInt(), 0, (20 * density).toInt(), 0)
+            isFocusable = true
+            setOnClickListener { onClick(this) }
+        }
+        panel.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (38 * density).toInt()).apply { topMargin = (16 * density).toInt() })
+        return view
+    }
+
+    private fun account() {
+        title("账号")
+        line("已登录：${Account.userName}", dim = false)
+        line("这台电视用的是扫码时手机交给它的一个单独凭证，不是你的密码。改密码、在网页「设置 → 电视」里退出所有电视，都会让它失效。")
+        button("退出登录") {
             lifecycleScope.launch {
                 TvApi.logout()
                 Account.clear(this@MeActivity)
@@ -32,6 +105,70 @@ class MeActivity : BaseActivity() {
                 finish()
             }
         }
-        findViewById<View>(R.id.btnCheck).requestFocus()
     }
+
+    private fun sources() {
+        title("播放源")
+        val list = Account.sources
+        if (list.isEmpty()) {
+            line("还没有播放源：在手机网页的「设置 → 播放源」添加订阅后，在「账号」里退出，再重新扫码。", dim = false)
+            return
+        }
+        line("共 ${list.size} 个资源站，找片时用前 ${minOf(list.size, 8)} 个：", dim = false)
+        line(list.take(12).joinToString("、") { it.name } + if (list.size > 12) " 等" else "")
+        val at = Account.refreshedAt(this)
+        val status = line(if (at > 0) "上次从订阅地址更新：" + SimpleDateFormat("M 月 d 日 HH:mm", Locale.CHINA).format(Date(at)) else "扫码时从手机同步过来的。")
+        line("网页上改了订阅，电视每 6 小时会自己更新一次（只认标准 JSON 订阅；TVBox 之类的格式要重新扫码）。播放源在手机上加密后交给电视，影牛服务器看不到订阅地址。")
+        button("立即更新") { b ->
+            b.isEnabled = false
+            status.text = "正在读取订阅…"
+            lifecycleScope.launch {
+                val ok = Account.refreshSubscription(this@MeActivity, force = true)
+                if (ok) Config.load(this@MeActivity)
+                status.text = if (ok) "已更新：现在有 ${Account.sources.size} 个资源站" else "没更新成功：订阅地址打不开，或者不是标准 JSON 格式。继续用原来的。"
+                b.isEnabled = true
+            }
+        }
+    }
+
+    private fun toggle(label: String, get: () -> Boolean, set: (Boolean) -> Unit, note: String) {
+        button("$label：${if (get()) "开" else "关"}") { b ->
+            set(!get())
+            b.text = "$label：${if (get()) "开" else "关"}"
+        }
+        line(note)
+    }
+
+    private fun playback() {
+        title("播放设置")
+        toggle("自动跳过广告", { Prefs.adSkip(this) }, { Prefs.setAdSkip(this, it) },
+            "大家确认过的广告片段自动跳过，按 OK 可以撤销。还没人确认的会问你一句。")
+        toggle("自动播放下一集", { Prefs.autoNext(this) }, { Prefs.setAutoNext(this, it) },
+            "一集播完倒数 5 秒播下一集，按 ← 取消。")
+        val (today, total) = Collector.stats(this)
+        toggle("空闲时帮影牛补全资料", { Prefs.contribute(this) }, { Prefs.setContribute(this, it) },
+            "电视开着、没在播放、遥控器 2 分钟没动时，慢慢从豆瓣取几部作品的资料交给影牛（每天最多 60 部，豆瓣一拒绝就停）。今天 $today 部，一共 $total 部。")
+    }
+
+    private fun about() {
+        title("关于与更新")
+        line("Moovie 电视版 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）", dim = false)
+        line("连接的站点：${BuildConfig.SITE_URL.removePrefix("https://")}")
+        val status = line("")
+        button("检查更新") { b ->
+            b.isEnabled = false
+            status.text = "正在检查…"
+            lifecycleScope.launch {
+                val release = Updater.check()
+                b.isEnabled = true
+                when {
+                    release == null -> status.text = "没查到更新信息（网络不通，或者服务器没发布安装包）"
+                    !release.newer -> status.text = "已经是最新版"
+                    else -> { status.text = "有新版本 ${release.versionName}"; startActivity(UpdateActivity.intent(this@MeActivity, release)) }
+                }
+            }
+        }
+        button("连通性自检") { startActivity(Intent(this, CheckActivity::class.java)) }
+    }
+
 }
