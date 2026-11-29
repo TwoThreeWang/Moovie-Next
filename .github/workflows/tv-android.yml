@@ -1,27 +1,13 @@
 # 编译电视版安装包（tv/）。本机不需要装 JDK、Android SDK 和 Gradle。
 # 触发：
-#   - 推送改了 tv/ 下代码的提交：编译、跑单元测试，APK 在运行页底部的 Artifacts 里（测试用，保存 14 天）；
-#   - 推送 tv-v 开头的标签（比如 tv-v0.2.0）：用固定签名编译，发布成 GitHub Release，附上 APK（正式发布）；
-#   - 也可以在 Actions 页面手动运行。
+#   - 推送 tv-v 开头的标签（比如 tv-v0.2.0）：跑单元测试、用固定签名编译，并发布成 GitHub Release，附上 APK（正式发布）；
+#   - 在 Actions 页面手动运行（workflow_dispatch）：跑单元测试并编译测试包，APK 留在运行页底部的 Artifacts 里（保存 14 天）。
 # 发布步骤见 tv/README.md 第 8 节。
 name: TV 安装包
 
 on:
   push:
-    # 只写 tags 的话分支推送就不触发了，所以分支也要列上。路径过滤对标签推送不生效
-    branches: ["**"]
     tags: ["tv-v*"]
-    paths:
-      - "tv/**"
-      - "!tv/design-demos/**"
-      - "!tv/**/*.md"
-      - ".github/workflows/tv-android.yml"
-  pull_request:
-    paths:
-      - "tv/**"
-      - "!tv/design-demos/**"
-      - "!tv/**/*.md"
-      - ".github/workflows/tv-android.yml"
   workflow_dispatch:
 
 permissions:
