@@ -1,0 +1,275 @@
+package app
+
+// 电视版的只读数据接口（tv/README.md 第 6 节）：首页、作品详情、搜索、片单，都是网页同名页面的精简 JSON 版。
+// 图片地址是站内路径（/img/...）或者原图的 https 地址，电视用自己连着的站点地址拼成完整链接。
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/errgroup"
+
+	"moovie/internal/auth"
+	"moovie/internal/collections"
+	"moovie/internal/httpx"
+	"moovie/internal/media"
+	"moovie/internal/playback"
+)
+
+// tvCard 是电视上一张海报卡片和焦点舞台要用的资料。
+type tvCard struct {
+	ID       int64    `json:"id"`
+	Type     string   `json:"type"`
+	Title    string   `json:"title"`
+	Year     int      `json:"year,omitempty"`
+	Poster   string   `json:"poster,omitempty"`
+	Backdrop string   `json:"backdrop,omitempty"`
+	Rating   float64  `json:"rating,omitempty"`
+	Episodes int      `json:"episodes,omitempty"`
+	Summary  string   `json:"summary,omitempty"`
+	Genres   []string `json:"genres,omitempty"`
+	Badge    string   `json:"badge,omitempty"` // 角标：新
+	Sub      string   `json:"sub,omitempty"`   // 卡片下的一行说明：更新第 21 集
+}
+
+// 电视上的图片尺寸：海报 100dp 宽，1080p 盒子上约 200 像素，card（360）够用；舞台剧照约 1300 像素宽，用 hero。
+func (a *App) tvCard(card media.Card) tvCard {
+	view := tvCard{
+		ID: card.ID, Type: card.Type, Title: card.Title, Year: card.Year, Rating: card.Rating, Episodes: card.EpisodeCount,
+		Poster:   a.images.URL(card.Poster, "card", card.Title, "poster"),
+		Backdrop: a.images.URL(card.Backdrop, "hero", card.Title, "still"),
+		Summary:  clip(card.Summary, 120),
+	}
+	if len(card.Genres) > 0 {
+		view.Genres = firstN(card.Genres, 3)
+	}
+	return view
+}
+
+func (a *App) tvCards(cards []media.Card) []tvCard {
+	list := make([]tvCard, 0, len(cards))
+	for _, card := range cards {
+		list = append(list, a.tvCard(card))
+	}
+	return list
+}
+
+type tvResume struct {
+	tvCard
+	Season   int     `json:"season"`
+	Episode  int     `json:"episode"`
+	Position float64 `json:"position"`
+	Duration float64 `json:"duration"`
+	At       int64   `json:"at"`
+	Still    string  `json:"still,omitempty"` // 继续观看是横版卡片，用剧照
+}
+
+type tvRow struct {
+	Key   string   `json:"key"`
+	Title string   `json:"title"`
+	Items []tvCard `json:"items"`
+}
+
+type tvList struct {
+	Slug   string   `json:"slug"`
+	Title  string   `json:"title"`
+	Author string   `json:"author"`
+	Count  int      `json:"count"`
+	Covers []string `json:"covers"`
+}
+
+func (a *App) tvList(list collections.Collection) tvList {
+	covers := []string{}
+	for _, cover := range firstN(list.Covers, 4) {
+		if url := a.images.URL(cover.URL, "card", cover.Title, "poster"); url != "" {
+			covers = append(covers, url)
+		}
+	}
+	return tvList{Slug: list.Slug, Title: list.Title, Author: list.AuthorName, Count: list.Count, Covers: covers}
+}
+
+// tvDataRoutes 注册电视用凭证访问的数据接口。
+func (a *App) tvDataRoutes(authed gin.IRouter) {
+	authed.GET("/home", a.tvHome)
+	authed.GET("/media/:id", a.tvMedia)
+	authed.GET("/search", a.tvSearch)
+	authed.GET("/lists/:slug", a.tvListDetail)
+	playback.NewHandler(a.Positions).Routes(authed.Group("/positions"))
+}
+
+// tvHome 是电视首页：继续观看、今日更新、为你推荐、各类热门、新片单。
+func (a *App) tvHome(c *gin.Context) {
+	user := auth.Current(c)
+	ctx := c.Request.Context()
+	var (
+		recent                     []playback.Recent
+		airing                     []media.Airing
+		movies, shows, anime, show []media.Card
+		forYou                     []media.Card
+		lists                      []collections.Collection
+	)
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.Go(func() (err error) { recent, err = a.Positions.Recent(groupCtx, user.ID, 20, 0); return })
+	group.Go(func() (err error) { airing, err = a.Media.AiringOn(groupCtx, user.ID, time.Now(), 20); return })
+	group.Go(func() (err error) { movies, err = a.chart(groupCtx, media.TypeMovie, chartCacheSize); return })
+	group.Go(func() (err error) { shows, err = a.chart(groupCtx, media.TypeTV, chartCacheSize); return })
+	group.Go(func() (err error) { anime, err = a.chart(groupCtx, media.TypeAnime, chartCacheSize); return })
+	group.Go(func() (err error) { show, err = a.chart(groupCtx, media.TypeShow, chartCacheSize); return })
+	group.Go(func() error {
+		// 推荐算得慢就先不放，下次打开首页再有
+		var err error
+		if forYou, _, err = a.Recommend.ForUserWithin(groupCtx, user.ID, 20, time.Second); err != nil {
+			a.Log.Warn("电视首页的为你推荐没有算出来", "error", err)
+		}
+		return nil
+	})
+	group.Go(func() error {
+		var err error
+		if lists, err = a.Collections.Browse(groupCtx, "new", 10, 0); err != nil {
+			a.Log.Warn("电视首页的片单没有读出来", "error", err)
+		}
+		return nil
+	})
+	if err := group.Wait(); err != nil {
+		a.fail(c, err)
+		return
+	}
+
+	resume := make([]tvResume, 0, len(recent))
+	for _, r := range recent {
+		item := tvResume{tvCard: a.tvCard(r.Card), Season: r.Season, Episode: r.Episode, Position: r.Position, Duration: r.Duration, At: r.At.UnixMilli()}
+		item.Still = a.images.URL(r.Card.Backdrop, "thumb", r.Card.Title, "still")
+		resume = append(resume, item)
+	}
+	rows := []tvRow{}
+	if len(airing) > 0 {
+		today := make([]tvCard, 0, len(airing))
+		for _, item := range airing {
+			card := a.tvCard(item.Card)
+			card.Badge, card.Sub = "新", item.Label()
+			today = append(today, card)
+		}
+		rows = append(rows, tvRow{Key: "today", Title: "今日更新", Items: today})
+	}
+	for _, row := range []tvRow{
+		{Key: "foryou", Title: "为你推荐", Items: a.tvCards(forYou)},
+		{Key: "movie", Title: "热门电影", Items: a.tvCards(movies)},
+		{Key: "tv", Title: "热门剧集", Items: a.tvCards(shows)},
+		{Key: "anime", Title: "热门动漫", Items: a.tvCards(anime)},
+		{Key: "show", Title: "热门综艺", Items: a.tvCards(show)},
+	} {
+		if len(row.Items) > 0 {
+			rows = append(rows, row)
+		}
+	}
+	listViews := make([]tvList, 0, len(lists))
+	for _, list := range lists {
+		listViews = append(listViews, a.tvList(list))
+	}
+	c.JSON(http.StatusOK, gin.H{"continue": resume, "rows": rows, "lists": listViews})
+}
+
+// tvMedia 是作品详情：资料、分集、这个用户各集的进度，以及在资源站里找片用的片名和别名。
+func (a *App) tvMedia(c *gin.Context) {
+	m, ok := a.loadMedia(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	user := auth.Current(c)
+	var (
+		aliases   []string
+		units     []media.Unit
+		positions []playback.Position
+	)
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.Go(func() (err error) { aliases, err = a.Media.Aliases(groupCtx, m.ID, 6); return })
+	group.Go(func() (err error) { units, err = a.Media.Units(groupCtx, m.ID); return })
+	group.Go(func() (err error) { positions, err = a.Positions.ForMedia(groupCtx, user.ID, m.ID); return })
+	if err := group.Wait(); err != nil {
+		a.fail(c, err)
+		return
+	}
+	rating, ratingSource := m.RatingDouban, "豆瓣"
+	if rating == 0 && m.RatingTMDB > 0 {
+		rating, ratingSource = m.RatingTMDB, "TMDB"
+	}
+	backdrop := ""
+	if len(m.Backdrops) > 0 {
+		backdrop = a.images.URL(m.Backdrops[0], "display", m.Title, "still")
+	}
+	type unit struct {
+		Episode  int    `json:"episode"`
+		Title    string `json:"title,omitempty"`
+		Upcoming bool   `json:"upcoming,omitempty"`
+	}
+	list := []unit{}
+	today := media.Today()
+	for _, u := range units {
+		if u.Season == m.Season {
+			list = append(list, unit{Episode: u.Episode, Title: u.Title, Upcoming: u.AirDate != nil && u.AirDate.After(today)})
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"id": m.ID, "type": m.Type, "title": m.Title, "original_title": m.OriginalTitle, "aliases": aliases,
+		"year": m.Year, "season": m.Season, "episode_count": m.EpisodeCount, "douban_id": m.DoubanID,
+		"poster": a.images.URL(m.Poster, "display", m.Title, "poster"), "backdrop": backdrop,
+		"summary": m.Summary, "genres": m.Genres, "countries": m.Countries, "directors": firstN(m.Directors, 3), "actors": firstN(m.Actors, 6),
+		"duration": m.DurationMinutes, "rating": rating, "rating_source": ratingSource,
+		"units": list, "positions": positions,
+	})
+}
+
+// tvSearch 按片名、原名、别名搜作品库。库里没有时和网页一样去外部来源找一下（有频率限制）。
+func (a *App) tvSearch(c *gin.Context) {
+	query := strings.TrimSpace(c.Query("q"))
+	if query == "" || len([]rune(query)) > 60 {
+		c.JSON(http.StatusOK, gin.H{"items": []tvCard{}})
+		return
+	}
+	ctx := c.Request.Context()
+	cards, err := a.Media.Search(ctx, query, 36)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	if len(cards) < 3 && len([]rune(query)) >= 2 && a.discover.Allow(visitorKey(c)) {
+		probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		if err := a.Ingest.Discover(probeCtx, query); err == nil {
+			if again, err := a.Media.Search(ctx, query, 36); err == nil {
+				cards = again
+			}
+		}
+		cancel()
+	}
+	c.JSON(http.StatusOK, gin.H{"items": a.tvCards(cards)})
+}
+
+// tvListDetail 是一个公开片单的内容。
+func (a *App) tvListDetail(c *gin.Context) {
+	list, items, err := a.Collections.VisibleDetail(c.Request.Context(), c.Param("slug"))
+	if errors.Is(err, collections.ErrNotFound) {
+		httpx.Error(c, http.StatusNotFound, "片单不存在或已经下架")
+		return
+	}
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	type entry struct {
+		tvCard
+		Note string `json:"note,omitempty"`
+	}
+	entries := make([]entry, 0, len(items))
+	for _, item := range items {
+		if item.Hidden {
+			continue
+		}
+		entries = append(entries, entry{tvCard: a.tvCard(item.Card), Note: item.Note})
+	}
+	c.JSON(http.StatusOK, gin.H{"list": a.tvList(list), "description": list.Description, "items": entries})
+}

@@ -1,0 +1,113 @@
+package app_test
+
+import (
+	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"moovie/internal/media"
+)
+
+// TestTVPairingAndData 走一遍完整流程：电视开会话 → 手机（登录的浏览器）确认 → 电视拿凭证 → 用凭证读首页、详情、搜索、存进度。
+func TestTVPairingAndData(t *testing.T) {
+	s := newSite(t)
+	s.register("alice")
+	tv := s.browser() // 电视：没有 Cookie
+	id := s.seedMedia("35000001", "雾港", "tv", media.Patch{"episode_count": 12})
+
+	key, _ := ecdh.P256().GenerateKey(rand.Reader)
+	der, _ := x509.MarshalPKIXPublicKey(key.PublicKey())
+	body, _ := json.Marshal(map[string]string{"key": base64.StdEncoding.EncodeToString(der), "device": "客厅的盒子"})
+	r := s.do(tv, http.MethodPost, "/api/tv/pair", bytes.NewReader(body), map[string]string{"Content-Type": "application/json"})
+	var started struct{ Code, Poll, Path string }
+	if r.status != http.StatusOK || json.Unmarshal([]byte(r.body), &started) != nil || len(started.Code) != 6 {
+		t.Fatalf("开配对会话: %d %s", r.status, r.body)
+	}
+	claim := func() reply {
+		return s.do(tv, http.MethodPost, "/api/tv/pair/claim", nil, map[string]string{"Authorization": "Bearer " + started.Poll})
+	}
+	if r := claim(); r.status != http.StatusAccepted || !strings.Contains(r.body, "pending") {
+		t.Fatalf("没扫码时应该是 pending: %d %s", r.status, r.body)
+	}
+	// 没登录的浏览器不能查配对码
+	if r := s.do(s.browser(), http.MethodGet, "/api/tv/pair/"+started.Code, nil, map[string]string{"Accept": "application/json"}); r.status == http.StatusOK {
+		t.Fatalf("没登录也能查到配对会话: %d", r.status)
+	}
+	if r := s.get(started.Path); r.status != http.StatusOK || !strings.Contains(r.body, "连接电视") {
+		t.Fatalf("确认页: %d", r.status)
+	}
+	if r := s.do(s.client, http.MethodGet, "/api/tv/pair/"+started.Code, nil, map[string]string{"Accept": "application/json"}); r.status != http.StatusOK || !strings.Contains(r.body, "客厅的盒子") {
+		t.Fatalf("手机查配对会话: %d %s", r.status, r.body)
+	}
+	if r := claim(); r.status != http.StatusAccepted || !strings.Contains(r.body, "scanned") {
+		t.Fatalf("扫码后应该是 scanned: %d %s", r.status, r.body)
+	}
+	confirm := []byte(`{"sealed":"v1.AAA.BBB.CCC"}`)
+	if r := s.do(s.client, http.MethodPost, "/api/tv/pair/"+started.Code+"/confirm", bytes.NewReader(confirm),
+		map[string]string{"Content-Type": "application/json", "X-CSRF-Token": s.csrf(s.client)}); r.status != http.StatusOK {
+		t.Fatalf("手机确认: %d %s", r.status, r.body)
+	}
+	r = claim()
+	var done struct {
+		Token, Sealed string
+		User          struct{ Name string }
+	}
+	if r.status != http.StatusOK || json.Unmarshal([]byte(r.body), &done) != nil || done.Token == "" || done.Sealed != "v1.AAA.BBB.CCC" || done.User.Name != "alice" {
+		t.Fatalf("电视拿凭证: %d %s", r.status, r.body)
+	}
+	if r := claim(); r.status != http.StatusGone {
+		t.Fatalf("凭证只能领一次: %d", r.status)
+	}
+
+	auth := map[string]string{"Authorization": "Bearer " + done.Token, "Content-Type": "application/json"}
+	call := func(method, path string, body []byte) reply {
+		var reader io.Reader
+		if body != nil {
+			reader = bytes.NewReader(body)
+		}
+		return s.do(tv, method, path, reader, auth)
+	}
+	if r := s.do(tv, http.MethodGet, "/api/tv/home", nil, nil); r.status != http.StatusUnauthorized {
+		t.Fatalf("没有凭证应该 401: %d", r.status)
+	}
+	if r := call(http.MethodGet, "/api/tv/me", nil); r.status != http.StatusOK || !strings.Contains(r.body, "alice") {
+		t.Fatalf("/api/tv/me: %d %s", r.status, r.body)
+	}
+	position := []byte(fmt.Sprintf(`{"items":[{"media_id":%d,"season":1,"episode":3,"position":600,"duration":2700,"at":%d}]}`, id, time.Now().UnixMilli()))
+	if r := call(http.MethodPost, "/api/tv/positions", position); r.status != http.StatusOK {
+		t.Fatalf("存进度: %d %s", r.status, r.body)
+	}
+	r = call(http.MethodGet, "/api/tv/home", nil)
+	if r.status != http.StatusOK || !strings.Contains(r.body, `"continue":[{`) || !strings.Contains(r.body, "雾港") || !strings.Contains(r.body, `"episode":3`) {
+		t.Fatalf("首页应该有继续观看: %d %.600s", r.status, r.body)
+	}
+	r = call(http.MethodGet, fmt.Sprintf("/api/tv/media/%d", id), nil)
+	if r.status != http.StatusOK || !strings.Contains(r.body, `"episode_count":12`) || !strings.Contains(r.body, `"position":600`) || !strings.Contains(r.body, `"douban_id":"35000001"`) {
+		t.Fatalf("详情: %d %.600s", r.status, r.body)
+	}
+	if r := call(http.MethodGet, "/api/tv/search?q="+url.QueryEscape("雾港"), nil); r.status != http.StatusOK || !strings.Contains(r.body, "雾港") {
+		t.Fatalf("搜索: %d %.300s", r.status, r.body)
+	}
+	if r := call(http.MethodDelete, fmt.Sprintf("/api/tv/positions/%d", id), nil); r.status != http.StatusNoContent {
+		t.Fatalf("删除进度: %d %s", r.status, r.body)
+	}
+	if r := s.get("/settings"); !strings.Contains(r.body, "客厅的盒子") {
+		t.Error("设置页应该列出登录着的电视")
+	}
+	if r := call(http.MethodPost, "/api/tv/logout", nil); r.status != http.StatusOK {
+		t.Fatalf("退出: %d", r.status)
+	}
+	if r := call(http.MethodGet, "/api/tv/me", nil); r.status != http.StatusUnauthorized {
+		t.Fatalf("退出后凭证应该失效: %d", r.status)
+	}
+}

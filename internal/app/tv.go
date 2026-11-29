@@ -38,6 +38,7 @@ func (a *App) tvRoutes(router *gin.Engine, member gin.IRouter) {
 	authed := api.Group("", a.tvAuth, httpx.RateLimit(a.tvCalls))
 	authed.GET("/me", a.tvMe)
 	authed.POST("/logout", a.tvLogout)
+	a.tvDataRoutes(authed)
 }
 
 func noStore(c *gin.Context) { c.Header("Cache-Control", "no-store"); c.Next() }
