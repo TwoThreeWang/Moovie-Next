@@ -27,6 +27,7 @@ const tvMaxBody = 64 << 10
 // tvRoutes 注册电视相关的路由。member 是要求登录、带 CSRF 的页面组（手机确认页用）。
 func (a *App) tvRoutes(router *gin.Engine, member gin.IRouter) {
 	member.GET("/tv", a.tvPairPage)
+	member.POST("/settings/tv/revoke", a.tvRevokeAll)
 	codes := member.Group("", httpx.RateLimit(a.tvCodes))
 	codes.GET("/api/tv/pair/:code", a.tvPairInfo)
 	codes.POST("/api/tv/pair/:code/confirm", a.tvPairConfirm)
@@ -207,4 +208,14 @@ func (a *App) tvLogout(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// tvRevokeAll 设置页「退出所有电视」：删掉这个账号的全部电视凭证，电视下次开机要重新扫码。
+func (a *App) tvRevokeAll(c *gin.Context) {
+	if err := a.TV.RevokeAll(c.Request.Context(), auth.Current(c).ID); err != nil {
+		c.Error(err)
+		settingsDone(c, "tv", "failed")
+		return
+	}
+	settingsDone(c, "tv", "")
 }
