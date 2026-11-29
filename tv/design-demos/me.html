@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>我的 · 焦点舞台</title>
+<link rel="stylesheet" href="tv-kit.css">
+<style>
+  /* 我的 / 设置：左边分类，焦点停上去右边就换；按 → 进右边操作。
+     电视上只放「这台电视自己的事」：播放源状态、播放习惯、版本更新、退出登录。
+     想看/看过、片单编辑、豆瓣同步这些留在手机和网页上。 */
+  .m .top { position: absolute; left: var(--safe-x); right: var(--safe-x); top: var(--safe-y); height: 64px; display: flex; align-items: center; }
+  .m .top .clock { margin-left: auto; }
+  .m .who { position: absolute; left: var(--safe-x); top: 160px; width: 520px; display: flex; gap: 24px; align-items: center; }
+  .m .av { width: 104px; height: 104px; border-radius: 50%; background: var(--surface-2); display: grid; place-items: center; font-size: 56px; flex: none; }
+  .m .who b { display: block; font-size: 40px; font-weight: 800; }
+  .m .who span { font-size: 24px; color: var(--text-2); }
+  .m .menu { position: absolute; left: var(--safe-x); top: 330px; width: 520px; display: grid; gap: 10px; }
+  .m .mi { height: 84px; border-radius: 18px; display: flex; align-items: center; justify-content: space-between; padding: 0 30px; font-size: 30px; font-weight: 600; color: var(--text-2); }
+  .m .mi small { font-size: 22px; font-weight: 600; }
+  .m .mi small.warn { color: var(--gold); }
+  .m .mi small.new { color: #fff; background: var(--new); border-radius: 8px; padding: 2px 10px; }
+  .m .mi.on { color: var(--text); background: rgba(255,255,255,.08); }
+  .m .mi.is-f { background: #f5f5f7; color: #0a0a0c; }
+  .m .mi.is-f small.warn { color: #a66a00; }
+
+  .m .pane { position: absolute; left: 720px; right: var(--safe-x); top: 160px; bottom: var(--safe-y); padding: 48px 56px; border-radius: 28px; background: var(--surface); display: grid; align-content: start; gap: 26px; }
+  .m .pane h2 { font-size: 40px; font-weight: 800; }
+  .m .pane p { font-size: 26px; color: var(--text-2); max-width: 36em; }
+  .m .rows { display: grid; gap: 12px; }
+  .m .r { display: grid; grid-template-columns: 1fr auto; gap: 24px; align-items: center; min-height: 84px; padding: 14px 28px; border-radius: 16px; background: var(--surface-2); font-size: 28px; }
+  .m .r small { display: block; font-size: 22px; color: var(--text-2); }
+  .m .r em { font-style: normal; font-size: 24px; font-weight: 600; }
+  .m .r em.ok { color: var(--ok); } .m .r em.bad { color: var(--new); }
+  .m .r.is-f { background: #f5f5f7; color: #0a0a0c; }
+  .m .r.is-f small { color: rgba(10,10,12,.6); }
+  .m .r.is-f em.ok { color: #12822f; } .m .r.is-f em.bad { color: #c4271d; }
+  .m .sw { width: 72px; height: 42px; border-radius: 21px; background: rgba(255,255,255,.2); position: relative; transition: background var(--t); }
+  .m .sw::after { content: ""; position: absolute; top: 5px; left: 5px; width: 32px; height: 32px; border-radius: 50%; background: #fff; transition: transform var(--t) var(--ease); }
+  .m .sw.on { background: var(--ok); }
+  .m .sw.on::after { transform: translateX(30px); }
+  .m .r.is-f .sw:not(.on) { background: rgba(10,10,12,.25); }
+  .m .acts { display: flex; gap: 16px; }
+  .m .btn { display: inline-flex; align-items: center; height: 72px; padding: 0 36px; border-radius: 999px; background: var(--surface-2); font-size: 26px; font-weight: 600; }
+  .m .btn.is-f { background: #f5f5f7; color: #0a0a0c; transform: scale(1.05); }
+  .m .btn.danger { color: #ff6b61; }
+  .m .btn.danger.is-f { color: #c4271d; }
+  .m ul { margin: 0; padding-left: 30px; font-size: 26px; color: var(--text-2); display: grid; gap: 8px; }
+  .m .dl { height: 12px; border-radius: 6px; background: rgba(255,255,255,.15); overflow: hidden; }
+  .m .dl i { display: block; height: 100%; background: #fff; width: 0; transition: width 300ms linear; }
+</style>
+</head>
+<body>
+<div class="tv m">
+  <header class="top"><div class="brand"><img class="brand-m" src="logo.png" alt="">Moovie</div><div class="clock"></div></header>
+  <div class="who"><div class="av">🦊</div><div><b>林间</b><span>客厅的电视 · 11 月 28 日登录</span></div></div>
+  <nav class="menu" data-zone="menu">
+    <a class="mi" data-f data-p="src">播放源<small class="warn">1 个连不上</small></a>
+    <a class="mi" data-f data-p="play">播放</a>
+    <a class="mi" data-f data-p="update">版本更新<small class="new">新版本</small></a>
+    <a class="mi" data-f data-p="acct">账号</a>
+  </nav>
+  <section class="pane" id="pane" data-zone="pane"></section>
+</div>
+<script src="tv-kit.js"></script>
+<script>
+  const pane = document.getElementById('pane');
+  const set = { ad: true, danmu: true, next: true };
+  const P = {
+    src: () => `<h2>播放源</h2><p>从网页端同步来的 3 个资源站。增删资源站请在网页端「设置 → 播放源」里改，电视下次打开时会自动同步。</p>
+      <div class="rows"><a class="r" data-f><span>资源站 A<small>上次测速 2 分钟前</small></span><em class="ok">正常 · 120 毫秒</em></a>
+      <a class="r" data-f><span>资源站 B<small>上次测速 2 分钟前</small></span><em class="ok">正常 · 510 毫秒</em></a>
+      <a class="r" data-f><span>资源站 C<small>可能是这台盒子连不上它的证书，换个资源站或在网页端删掉它</small></span><em class="bad">连不上</em></a></div>
+      <div class="acts"><a class="btn" data-f data-act="sync">重新同步</a><a class="btn" data-f data-act="speed">重新测速</a></div>`,
+    play: () => `<h2>播放</h2><div class="rows">
+      <a class="r" data-f data-sw="ad"><span>自动跳过片头片尾广告<small>根据大家标记的广告片段；跳错了可以按 ↑ 撤销</small></span><span class="sw${set.ad ? ' on' : ''}"></span></a>
+      <a class="r" data-f data-sw="danmu"><span>弹幕<small>盒子比较卡时建议关掉</small></span><span class="sw${set.danmu ? ' on' : ''}"></span></a>
+      <a class="r" data-f data-sw="next"><span>自动播放下一集<small>一集结束前 20 秒提示，5 秒后开始播</small></span><span class="sw${set.next ? ' on' : ''}"></span></a></div>`,
+    update: () => `<h2>版本更新</h2><p>当前 1.0.0，有新版本 <b style="color:var(--text)">1.0.1</b>（9.6 MB）</p>
+      <ul><li>修复部分盒子从详情页返回后焦点丢失</li><li>选集面板支持一次翻 30 集</li><li>弹幕在 720P 盒子上更省电</li></ul>
+      <div class="dl" id="dl" hidden><i></i></div>
+      <div class="acts"><a class="btn" data-f data-act="dl">下载并安装</a><a class="btn" data-f data-act="check">检查更新</a></div>`,
+    acct: () => `<h2>账号</h2><p>退出后这台电视上的播放源和观看记录会删掉，需要重新扫码登录。手机和网页上的数据不受影响。</p>
+      <div class="acts"><a class="btn danger" data-f data-act="logout">退出登录</a></div>`
+  };
+  let curP = '';
+  function show(k) { if (curP === k) return; curP = k; pane.innerHTML = P[k](); pane._last = null; document.querySelectorAll('.mi').forEach(m => m.classList.toggle('on', m.dataset.p === k)); }
+  function onFocus(el) { if (el.dataset.p) show(el.dataset.p); }
+  let logoutArmed = 0;
+  function onOk(el) {
+    if (!el) return;
+    if (el.dataset.p) return TV.focus(pane.querySelector('[data-f]'));
+    if (el.dataset.sw) { set[el.dataset.sw] = !set[el.dataset.sw]; el.querySelector('.sw').classList.toggle('on', set[el.dataset.sw]); return; }
+    const a = el.dataset.act;
+    if (a === 'sync') return TV.toast('已同步，没有变化');
+    if (a === 'speed') return TV.toast('测速完成：资源站 A 最快');
+    if (a === 'check') return TV.toast('已经检查过，1.0.1 是最新版本');
+    if (a === 'dl') {
+      const dl = document.getElementById('dl'), i = dl.querySelector('i'); dl.hidden = false; el.textContent = '正在下载…';
+      let p = 0; const h = setInterval(() => { p += 12; i.style.width = Math.min(100, p) + '%'; if (p >= 100) { clearInterval(h); el.textContent = '下载并安装'; TV.toast('下载完成，校验通过，正在打开系统安装器'); } }, 300);
+      return;
+    }
+    if (a === 'logout') {
+      if (Date.now() - logoutArmed < 3000) return (location.href = 'pair.html');
+      logoutArmed = Date.now(); TV.toast('再按一次 OK 确认退出');
+    }
+  }
+  function onBack(el) {
+    if (el && el.closest('.pane')) return TV.focus(document.querySelector(`.mi[data-p="${curP}"]`));
+    if (history.length > 1) history.back(); else location.href = 'home.html';
+  }
+  const start = TV.q('p') || 'src';
+  TV.start({ first: `.mi[data-p="${start}"]`, onFocus, onOk, onBack });
+</script>
+</body>
+</html>

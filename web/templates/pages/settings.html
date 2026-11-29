@@ -64,7 +64,16 @@
 <form class="form" method="post" action="/settings/extension/revoke"><input type="hidden" name="_csrf" value="{{.CSRF}}"><div class="form-actions"><button class="btn btn-glass danger">断开全部插件</button><a class="btn btn-glass" href="/extension">插件说明</a></div></form>
 </section>
 
-{{end}}<section class="card-panel" id="account">
+{{end}}<section class="card-panel" id="tv">
+<h2>电视</h2>
+{{if .TVDevices}}<p>登录着的电视：</p>
+<ul class="doc-list">{{range .TVDevices}}<li>{{or .Name "未命名的电视"}}，最近一次使用是{{timeago .LastUsed}}</li>{{end}}</ul>
+<form class="form" method="post" action="/settings/tv/revoke"><input type="hidden" name="_csrf" value="{{.CSRF}}"><div class="form-actions"><a class="btn btn-primary" href="/tv">连接电视</a><button class="btn btn-glass danger">退出所有电视</button><a class="btn btn-glass" href="/tv/app">电视版说明</a></div></form>
+{{else}}<p class="hint">在电视盒子上装好影牛电视版（<a href="/tv/app">下载和安装教程</a>），打开后用这台手机扫屏幕上的二维码，或者在这里输入电视上的 6 位配对码。播放源订阅会加密后一起交给电视。</p>
+<div class="form-actions"><a class="btn btn-primary" href="/tv">连接电视</a><a class="btn btn-glass" href="/tv/app">电视版说明</a></div>{{end}}
+</section>
+
+<section class="card-panel" id="account">
 <h2>账号</h2>
 <form class="form" method="post" action="/settings/avatar"><input type="hidden" name="_csrf" value="{{.CSRF}}">
 <fieldset class="avatars"><legend>头像</legend>{{range .Avatars}}<label><input type="radio" name="avatar" value="{{.}}"{{if eq $.User.Avatar .}} checked{{end}}><span class="avatar avatar-emoji">{{.}}</span></label>{{end}}<label class="avatar-custom"><input type="radio" name="avatar" value="{{.CustomAvatar}}" id="avatar-custom-radio"{{if .CustomAvatar}} checked{{end}}><input class="avatar avatar-emoji" id="avatar-custom" value="{{.CustomAvatar}}" placeholder="+" maxlength="16" autocomplete="off" aria-label="自定义头像：输入一个 emoji"></label></fieldset>

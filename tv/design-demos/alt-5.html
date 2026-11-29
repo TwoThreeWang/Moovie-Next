@@ -1,0 +1,18 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>备选五 · 瀑布流</title>
+<link rel="stylesheet" href="tv-kit.css"><style>
+/* 备选五（轮盘·双列瀑布流，放大到电视）：海报和剧照混排、高低错落 */
+.a5 .top { position: absolute; left: 96px; right: 96px; top: 54px; display: flex; align-items: center; gap: 40px; z-index: 2; }
+.a5 .top a { font-size: 26px; font-weight: 600; color: var(--text-2); } .a5 .top a.cur { color: #fff; }
+.a5 .clock { margin-left: auto; }
+.a5 .wall { position: absolute; left: 96px; right: 96px; top: 150px; columns: 6; column-gap: 24px; }
+.a5 .it { break-inside: avoid; margin-bottom: 24px; border-radius: 12px; overflow: hidden; }
+.a5 .it.p .art { aspect-ratio: 2/3; } .a5 .it.s .art { aspect-ratio: 16/10; }
+.a5 .it .t { padding: 10px 2px 0; font-size: 24px; font-weight: 600; } .a5 .it .t span { color: var(--gold); margin-left: 10px; }
+.a5 .it.is-f .art { outline: 4px solid #fff; outline-offset: 4px; }
+</style></head><body>
+<div class="tv a5"><header class="top"><div class="brand"><img class="brand-m" src="logo.png" alt="">Moovie</div><a>搜索</a><a class="cur">首页</a><a>我的</a><div class="clock"></div></header><div class="wall" id="wall"></div></div>
+<script src="tv-kit.js"></script><script>
+const ts = Object.keys(TV.F);
+wall.innerHTML = ts.map((t, i) => { const s = i % 3 === 1; return `<div class="it ${s ? 's' : 'p'}" data-f><div class="art">${s ? TV.still(t) : TV.poster(t)}</div><div class="t">${t}<span>${TV.F[t].score}</span></div></div>`; }).join('');
+TV.start({ first: '.it', onFocus() {}, onOk() {} });
+</script></body></html>

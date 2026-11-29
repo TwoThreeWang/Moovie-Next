@@ -154,7 +154,11 @@ func NewHandler(store *Store) *Handler {
 
 // Register 挂载路由。
 func (h *Handler) Register(router gin.IRouter) {
-	api := router.Group("/api/positions", auth.Require())
+	h.Routes(router.Group("/api/positions", auth.Require()))
+}
+
+// Routes 把保存、删除进度注册到一个已经验过身份的组上。电视版用它挂在 /api/tv/positions 下（凭证不是 Cookie）。
+func (h *Handler) Routes(api gin.IRouter) {
 	api.POST("", h.upsert)
 	api.DELETE("/:media_id", h.remove)
 }

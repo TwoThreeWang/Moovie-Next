@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>备选六 · 今晚一部</title>
+<link rel="stylesheet" href="tv-kit.css"><style>
+/* 备选六（最佳设计师·原研哉式的「空」）：首页只放一部，左右换一部，大面积留空 */
+.a6 { background: #0b0b0d; }
+.a6 .top { position: absolute; left: 96px; right: 96px; top: 54px; display: flex; align-items: center; gap: 40px; }
+.a6 .top a { font-size: 24px; color: var(--text-3); } .a6 .clock { margin-left: auto; color: var(--text-3); }
+.a6 .p { position: absolute; left: 300px; top: 200px; width: 420px; height: 630px; border-radius: 6px; overflow: hidden; }
+.a6 .r { position: absolute; left: 820px; top: 200px; width: 860px; height: 630px; display: grid; align-content: space-between; }
+.a6 .r .q { font-size: 48px; line-height: 1.5; font-weight: 300; color: #ececef; }
+.a6 .r .m { font-size: 26px; color: var(--text-2); display: grid; gap: 10px; }
+.a6 .r .m b { font-size: 36px; color: #fff; }
+.a6 .nx { position: absolute; left: 300px; bottom: 120px; display: flex; gap: 14px; }
+.a6 .nx i { width: 10px; height: 10px; border-radius: 50%; background: rgba(255,255,255,.25); } .a6 .nx i.on { background: #fff; width: 34px; border-radius: 5px; }
+.a6 .hint { position: absolute; right: 240px; bottom: 112px; font-size: 24px; color: var(--text-3); }
+</style></head><body>
+<div class="tv a6"><header class="top"><div class="brand"><img class="brand-m" src="logo.png" alt=""></div><div class="clock"></div><a>搜索</a><a>我的</a></header>
+<div class="p" id="p"></div><div class="r"><div class="q" id="q"></div><div class="m" id="m"></div></div>
+<div class="nx" id="nx"></div><div class="hint">← → 换一部　OK 播放　↓ 全部内容</div></div>
+<script src="tv-kit.js"></script><script>
+const list = ['雾港', '星云', '沉默', '梦境', '远行']; let k = 0;
+function draw() { const t = list[k], f = TV.F[t]; p.innerHTML = TV.poster(t); q.textContent = f.sum;
+  m.innerHTML = `<b>${t}</b>${f.y} · ${f.type} · ${f.genre} · 豆瓣 <span class="score">${f.score}</span>`; nx.innerHTML = list.map((_, i) => `<i class="${i === k ? 'on' : ''}"></i>`).join(''); }
+draw(); document.addEventListener('keydown', e => { if (e.key === 'ArrowRight') { k = (k + 1) % list.length; draw(); } if (e.key === 'ArrowLeft') { k = (k + list.length - 1) % list.length; draw(); } });
+TV.start({ first: '#none', onFocus() {}, onOk() {} });
+</script></body></html>

@@ -1,0 +1,22 @@
+{{define "content"}}<main class="narrow tv-pair">
+<header class="page-head"><h1 class="page-title">连接电视</h1>
+<p class="hint">在电视上打开影牛，屏幕上会显示二维码和 6 位配对码。用这台手机扫码，或者在下面输入配对码。还没装电视版？看<a href="/tv/app">下载和安装教程</a>。</p></header>
+<section class="card-panel">
+<form class="form" id="tv-pair-form" data-code="{{.Code}}" novalidate>
+<label>配对码<input name="code" id="tv-pair-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*" placeholder="电视上的 6 位数字" value="{{.Code}}" required></label>
+<div class="form-actions"><button class="btn btn-primary" id="tv-pair-find">下一步</button></div>
+</form>
+<div id="tv-pair-confirm" hidden>
+<h2>允许 <span id="tv-pair-device">这台电视</span> 登录你的账号？</h2>
+<p>连接以后，电视可以：</p>
+<ul class="doc-list">
+<li>用你的账号看继续观看、片单和播放进度，在电视上看到一半的，手机上接着看；</li>
+<li>拿到这个浏览器里的播放源订阅，直接在电视上搜索和播放。</li>
+</ul>
+<p class="hint" id="tv-pair-sources"></p>
+<p class="hint">播放源订阅由这台手机加密后交给电视，影牛服务器只转交密文，看不到订阅地址。电视拿到的是一个单独的凭证，不是你的密码；改密码会让它失效。</p>
+<div class="form-actions"><button class="btn btn-primary" id="tv-pair-allow">允许连接</button><button class="btn btn-glass" type="button" id="tv-pair-cancel">取消</button></div>
+</div>
+<p class="flash" id="tv-pair-status" role="status" hidden></p>
+</section>
+</main>{{end}}

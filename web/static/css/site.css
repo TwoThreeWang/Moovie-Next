@@ -712,3 +712,5 @@ main:not(.narrow, .detail) .comments { max-width: none; }
 .ad > a .ad-text { color: var(--text); }
 .ad-tag { position: absolute; top: 4px; right: 4px; padding: 1px 5px; border-radius: 4px; font-size: 10px; line-height: 1.4; background: rgba(0, 0, 0, .55); color: rgba(255, 255, 255, .78); pointer-events: none; }
 @media (hover: hover) and (pointer: fine) { .ad > a:hover .ad-text { color: var(--text); background: var(--surface-2); } }
+/* 电视版下载区的 SHA-256 很长：允许在任意位置换行，手机上不撑出横向滚动 */
+.tv-download .key { display: inline; white-space: normal; word-break: break-all; }

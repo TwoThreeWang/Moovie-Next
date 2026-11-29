@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>详情页 · 焦点舞台</title>
+<link rel="stylesheet" href="tv-kit.css">
+<style>
+  /* 详情页：首页舞台的放大版。一屏放完，不滚动：上面是片子本身，下面是选集。
+     开页焦点在主按钮上，按 OK 直接播放；按 ↓ 进选集。
+     ?t=片名  ?src=searching（正在找片源）| none（没找到片源） */
+  .d .amb { position: absolute; inset: 0; background: radial-gradient(70% 80% at 75% 15%, color-mix(in srgb, var(--amb) 55%, transparent), transparent 70%); }
+  .d .bd { position: absolute; right: 0; top: 0; width: 1440px; height: 810px; }
+  .d .bd .art { position: absolute; inset: 0; background: transparent; }
+  .d .bd::after { content: ""; position: absolute; inset: 0; background:
+      linear-gradient(to right, var(--bg) 0%, rgba(10,10,12,.75) 22%, transparent 55%),
+      linear-gradient(to top, var(--bg) 0%, rgba(10,10,12,.6) 25%, transparent 55%); }
+  .d .clock { position: absolute; right: var(--safe-x); top: var(--safe-y); line-height: 64px; z-index: 3; }
+
+  .d .info { position: absolute; left: var(--safe-x); top: 150px; width: 900px; z-index: 2; display: grid; gap: 18px; justify-items: start; }
+  .d .info h1 { font-size: 104px; line-height: 1.02; font-weight: 800; letter-spacing: -.02em; }
+  .d .meta { font-size: 26px; color: var(--text-2); }
+  .d .sum { font-size: 26px; color: var(--text-2); max-width: 30em; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .d .src { display: flex; align-items: center; gap: 12px; font-size: 24px; color: var(--text-2); min-height: 36px; }
+  .d .src i { width: 12px; height: 12px; border-radius: 50%; background: var(--ok); flex: none; }
+  .d .src.wait i { background: var(--text-3); animation: blink 1.2s steps(2) infinite; }
+  .d .src.none i { background: var(--new); }
+  @keyframes blink { 50% { opacity: .3; } }
+
+  .d .acts { display: flex; gap: 20px; margin-top: 10px; }
+  .d .btn { display: inline-flex; align-items: center; gap: 14px; height: 76px; padding: 0 40px; border-radius: 999px; background: rgba(255,255,255,.14); font-size: 28px; font-weight: 700; white-space: nowrap; }
+  .d .btn svg { width: 28px; height: 28px; fill: currentColor; }
+  .d .btn small { font-size: 24px; font-weight: 500; opacity: .7; }
+  .d .btn.is-f { background: #f5f5f7; color: #0a0a0c; transform: scale(1.05); }
+  .d .btn.off { opacity: .5; }
+
+  /* 选集 */
+  .d .eps { position: absolute; left: 0; right: 0; top: 742px; z-index: 2; }
+  .d .eps-head { display: flex; align-items: center; gap: 10px; padding: 0 var(--safe-x); height: 60px; }
+  .d .eps-head h2 { font-size: 30px; font-weight: 700; margin-right: 22px; }
+  .d .tab { height: 52px; padding: 0 24px; border-radius: 999px; display: flex; align-items: center; font-size: 24px; font-weight: 600; color: var(--text-3); }
+  .d .tab.on { color: var(--text); background: rgba(255,255,255,.1); }
+  .d .tab.is-f { color: #0a0a0c; background: #f5f5f7; }
+  .d .eps-head .sep { width: 2px; height: 30px; background: var(--line); margin: 0 12px; }
+  .d .vp { overflow: hidden; padding: 22px 0 16px; }
+  .d .track { position: relative; display: flex; gap: 16px; padding: 0 var(--safe-x); transition: transform 280ms var(--ease); }
+  .d .ep { position: relative; flex: none; width: 116px; height: 88px; border-radius: 14px; background: var(--surface-2); display: grid; place-items: center; font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; overflow: hidden; }
+  .d .ep.done { color: var(--text-3); background: var(--surface); }
+  .d .ep.done::before { content: ""; position: absolute; top: 10px; right: 12px; width: 12px; height: 7px; border-left: 3px solid var(--text-3); border-bottom: 3px solid var(--text-3); transform: rotate(-45deg); }
+  .d .ep .pg { height: 6px; }
+  .d .ep.cur { background: #34343d; }
+  .d .ep.is-f { background: #f5f5f7; color: #0a0a0c; transform: scale(1.08); }
+  .d .ep.is-f::before { border-color: rgba(10,10,12,.5); }
+  .d .ep.is-f .pg { background: rgba(10,10,12,.2); }
+  .d .ep.is-f .pg i { background: #0a0a0c; }
+  .d .ep.soon { width: 260px; background: transparent; box-shadow: inset 0 0 0 2px var(--line); color: var(--text-3); font-size: 22px; font-weight: 600; text-align: center; line-height: 1.3; }
+  .d .ep.soon.is-f { background: transparent; color: var(--text); box-shadow: inset 0 0 0 2px #f5f5f7; }
+  .d .ep-tip { padding: 0 var(--safe-x); font-size: 24px; color: var(--text-2); height: 36px; }
+</style>
+</head>
+<body>
+<div class="tv d" id="tv">
+  <div class="amb"></div>
+  <div class="bd"><div class="art" id="bd"></div></div>
+  <div class="clock"></div>
+  <section class="info" id="info"></section>
+  <section class="eps" id="eps" hidden>
+    <div class="eps-head" data-row="tabs" id="tabs"></div>
+    <div class="vp"><div class="track" id="track" data-track="96" data-row="eps"></div></div>
+    <div class="ep-tip" id="tip"></div>
+  </section>
+</div>
+<script src="tv-kit.js"></script>
+<script>
+  const { F, CONTINUE, EPISODES, still } = TV;
+  const t = TV.q('t') || '雾港', f = F[t], src = TV.q('src') || 'ok';
+  const tv = document.getElementById('tv');
+  tv.style.setProperty('--amb', f.c1);
+  document.getElementById('bd').innerHTML = still(t);
+
+  const cont = CONTINUE.find(c => c.t === t);
+  const isTv = f.type === '剧集';
+  const seasons = EPISODES[t] || (isTv ? [{ n: 1, eps: 24, aired: 24, done: 0 }] : null);
+  // 当前该看哪一集：有记录就是记录那集，否则第一季第一集
+  let curS = seasons ? (seasons.find(s => s.cur) || seasons[0]) : null;
+  const playLabel = () => {
+    if (!isTv) return cont ? `继续播放<small>剩 ${cont.left.replace('剩 ', '')}</small>` : '播放';
+    const s = seasons.find(x => x.cur);
+    if (s) return `继续播放<small>${seasons.length > 1 ? `第 ${s.n} 季 ` : ''}第 ${s.cur} 集 · ${cont ? cont.left.replace('剩 ', '剩 ') : ''}</small>`;
+    return '从第 1 集播放';
+  };
+  const play = '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg>';
+  const srcLine = { ok: '<div class="src"><i></i>找到 3 条线路，默认用最快的那条</div>', searching: '<div class="src wait"><i></i>正在资源站里找这部片…</div>', none: '<div class="src none"><i></i>你配置的资源站里没有找到这部片</div>' }[src];
+  const resumable = isTv ? seasons.some(s => s.cur) : !!cont;
+  let acts;
+  if (src === 'none') acts = `<a class="btn" data-f data-act="retry">重新查找</a>`;
+  else acts = `<a class="btn${src === 'searching' ? ' off' : ''}" data-f data-act="play">${play}${playLabel()}</a>` +
+    (resumable ? `<a class="btn${src === 'searching' ? ' off' : ''}" data-f data-act="restart">${isTv ? '从第 1 集看' : '从头播放'}</a>` : '');
+  document.getElementById('info').innerHTML = `<h1>${t}</h1>
+    <div class="meta">${f.y}<i class="dot"></i>${f.type}<i class="dot"></i>${f.genre}${isTv ? `<i class="dot"></i>${seasons.length > 1 ? seasons.length + ' 季' : seasons[0].eps + ' 集'}` : ''}<i class="dot"></i>豆瓣 <span class="score">${f.score}</span></div>
+    <p class="sum">${f.sum}</p>${srcLine}<div class="acts" data-row="acts">${acts}</div>`;
+
+  // ---------- 选集 ----------
+  const PAGE = 30; // 超过 30 集按 1–30、31–60 分段
+  let page = 0;
+  function renderTabs() {
+    let h = '<h2>选集</h2>';
+    if (seasons.length > 1) h += seasons.map(s => `<a class="tab${s === curS ? ' on' : ''}" data-f data-season="${s.n}">第 ${s.n} 季</a>`).join('');
+    if (curS.eps > PAGE) {
+      if (seasons.length > 1) h += '<span class="sep"></span>';
+      for (let i = 0; i * PAGE < curS.eps; i++) h += `<a class="tab${i === page ? ' on' : ''}" data-f data-page="${i}">${i * PAGE + 1}–${Math.min(curS.eps, (i + 1) * PAGE)}</a>`;
+    }
+    document.getElementById('tabs').innerHTML = h;
+  }
+  function renderEps() {
+    const from = page * PAGE + 1, to = Math.min(curS.eps, (page + 1) * PAGE);
+    let h = '';
+    for (let n = from; n <= to; n++) {
+      if (n > curS.aired) { h += `<a class="ep soon" data-f data-soon>第 ${n} 集<br>${curS.next || '待播出'}</a>`; break; }
+      const done = n <= curS.done, cur = n === curS.cur;
+      h += `<a class="ep${done ? ' done' : ''}${cur ? ' cur' : ''}" data-f data-ep="${n}">${n}${cur ? `<div class="pg" style="--p:${curS.p}%"><i></i></div>` : ''}</a>`;
+    }
+    const tr = document.getElementById('track'); tr.innerHTML = h; tr.style.transform = ''; tr._last = null;
+  }
+  if (isTv) {
+    document.getElementById('eps').hidden = false;
+    if (curS.cur) page = Math.floor((curS.cur - 1) / PAGE);
+    renderTabs(); renderEps();
+    // 选集行的焦点默认落在「看到的那一集」
+    const c = document.querySelector('.ep.cur'); if (c) document.getElementById('track')._last = c;
+  }
+  const tip = document.getElementById('tip');
+  function onFocus(el) {
+    if (el.dataset.season && +el.dataset.season !== curS.n) { // 焦点停在季标签上就切换
+      curS = seasons.find(s => s.n === +el.dataset.season); page = 0; renderTabs(); renderEps();
+      TV.focus(document.querySelector(`[data-season="${curS.n}"]`), true);
+    }
+    if (el.dataset.page && +el.dataset.page !== page) {
+      page = +el.dataset.page; renderTabs(); renderEps(); TV.focus(document.querySelector(`[data-page="${page}"]`), true);
+    }
+    if (el.dataset.ep) {
+      const n = +el.dataset.ep;
+      tip.textContent = n === curS.cur ? `第 ${n} 集 · 看到 ${curS.p}%，按 OK 接着看` : n <= curS.done ? `第 ${n} 集 · 看过了，按 OK 重新看` : `第 ${n} 集`;
+    } else if (el.dataset.soon) tip.textContent = `第 ${curS.aired + 1} 集 ${curS.next ? curS.next + '更新' : '还没播出'}`;
+    else tip.textContent = '';
+  }
+  function onOk(el) {
+    if (!el) return;
+    const a = el.dataset.act;
+    if (a === 'retry') return TV.toast('重新查找：会用原名和别名再搜一遍');
+    if (src === 'searching' && (a === 'play' || a === 'restart' || el.dataset.ep)) return TV.toast('还在找片源，找到后就能播放');
+    if (a === 'play') { const s = seasons && (seasons.find(x => x.cur) || seasons[0]); return go(s ? `&s=${s.n}&ep=${s.cur || 1}` : ''); }
+    if (a === 'restart') return go(seasons ? `&s=${curS.n}&ep=1&from=0` : '&from=0');
+    if (el.dataset.ep) return go(`&s=${curS.n}&ep=${el.dataset.ep}`);
+    if (el.dataset.soon) return TV.toast('还没播出');
+  }
+  function go(qs) { location.href = 'player.html?t=' + encodeURIComponent(t) + qs; }
+  function onBack() { if (history.length > 1) history.back(); else location.href = 'home.html'; }
+  TV.start({ first: '[data-act]', onFocus, onOk, onBack });
+</script>
+</body>
+</html>

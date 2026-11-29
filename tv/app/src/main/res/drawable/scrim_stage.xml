@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 舞台剧照的两层渐隐：向左、向下融进背景色 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape><gradient android:angle="0" android:startColor="@color/bg" android:centerColor="#590A0A0C" android:endColor="#000A0A0C" android:centerX="0.3" /></shape>
+    </item>
+    <item>
+        <shape><gradient android:angle="90" android:startColor="@color/bg" android:centerColor="#400A0A0C" android:endColor="#000A0A0C" android:centerY="0.25" /></shape>
+    </item>
+</layer-list>

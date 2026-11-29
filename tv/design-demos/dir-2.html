@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>方向二 · 一屏到底</title>
+<link rel="stylesheet" href="tv-kit.css">
+<style>
+  /* 方向二：一屏到底。首页不滚动，所有东西都在一屏里，任何一项最多按 4 下就能到。
+     开机焦点就停在「继续播放」上：按一下 OK 就接着看，这是电视上最常见的一件事。
+     榜单用文字列表而不是海报行：一屏放下 8 部，图片也只加载 1 张预览，老盒子内存压力最小。 */
+  .d2 { background: #0c0c0f; }
+  .d2 .amb { position: absolute; inset: 0; background: radial-gradient(60% 70% at 25% 30%, color-mix(in srgb, var(--amb) 40%, transparent), transparent 70%); }
+  .d2 .top { position: absolute; left: var(--safe-x); right: var(--safe-x); top: var(--safe-y); height: 60px; display: flex; align-items: center; gap: 40px; }
+  .d2 .tabs { display: flex; gap: 6px; margin-left: 12px; }
+  .d2 .tabs a { height: 56px; padding: 0 26px; display: flex; align-items: center; gap: 10px; border-radius: 999px; font-size: 26px; font-weight: 600; color: var(--text-2); }
+  .d2 .tabs a.cur { color: var(--text); background: rgba(255,255,255,.1); }
+  .d2 .tabs a.is-f { background: #f5f5f7; color: #0a0a0c; transform: scale(1.06); }
+  .d2 .tabs svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+  .d2 .clock { margin-left: auto; }
+
+  .d2 .grid { position: absolute; left: var(--safe-x); right: var(--safe-x); top: 150px; height: 548px; display: grid; grid-template-columns: 964px 300px 1fr; gap: 28px; }
+
+  /* 大卡：继续播放 */
+  .d2 .hero { position: relative; border-radius: 20px; }
+  .d2 .hero .art { position: absolute; inset: 0; border-radius: 20px; }
+  .d2 .hero .art::before { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(to top, rgba(0,0,0,.92) 0%, rgba(0,0,0,.55) 40%, transparent 72%), linear-gradient(to right, rgba(0,0,0,.5), transparent 60%); }
+  .d2 .hero .body { position: absolute; z-index: 2; left: 44px; right: 44px; bottom: 44px; display: grid; gap: 10px; }
+  .d2 .hero .lab { font-size: 24px; font-weight: 600; color: rgba(255,255,255,.8); }
+  .d2 .hero h1 { font-size: 80px; line-height: 1.04; font-weight: 800; letter-spacing: -.02em; }
+  .d2 .hero .ep { font-size: 28px; color: rgba(255,255,255,.85); }
+  .d2 .hero .act { display: flex; align-items: center; gap: 22px; margin-top: 14px; }
+  .d2 .play { display: inline-flex; align-items: center; gap: 14px; height: 68px; padding: 0 38px; border-radius: 999px; background: rgba(255,255,255,.18); font-size: 28px; font-weight: 700; transition: background var(--t), color var(--t); }
+  .d2 .play svg { width: 26px; height: 26px; fill: currentColor; }
+  .d2 .hero.is-f .play { background: #f5f5f7; color: #0a0a0c; }
+  .d2 .hero .bar { flex: 1; height: 8px; border-radius: 4px; background: rgba(255,255,255,.22); overflow: hidden; }
+  .d2 .hero .bar i { display: block; height: 100%; background: #fff; width: var(--p); }
+  .d2 .hero.is-f { transform: scale(1.025); }
+  .d2 .hero.ring::after { inset: -7px; }
+
+  /* 其他在看 */
+  .d2 .more { display: grid; grid-template-rows: auto repeat(3, 1fr); gap: 18px; }
+  .d2 .colh { font-size: 26px; font-weight: 700; color: var(--text-2); height: 36px; }
+  .d2 .mini { position: relative; border-radius: 14px; }
+  .d2 .mini .art { position: absolute; inset: 0; border-radius: 14px; }
+  .d2 .mini .art::before { content: ""; position: absolute; inset: 30% 0 0 0; z-index: 1; background: linear-gradient(transparent, rgba(0,0,0,.85)); }
+  .d2 .mini .t { position: absolute; z-index: 2; left: 18px; right: 18px; bottom: 18px; }
+  .d2 .mini b { display: block; font-size: 26px; }
+  .d2 .mini span { font-size: 22px; color: rgba(255,255,255,.78); }
+  .d2 .mini .pg { z-index: 2; }
+  .d2 .mini.is-f { transform: scale(1.05); }
+
+  /* 榜单 */
+  .d2 .rank { display: grid; grid-template-rows: auto 1fr; gap: 14px; min-width: 0; }
+  .d2 .seg { display: flex; gap: 6px; height: 36px; align-items: center; }
+  .d2 .seg a { font-size: 26px; font-weight: 700; color: var(--text-3); padding: 0 16px 0 0; }
+  .d2 .seg a.on { color: var(--text); }
+  .d2 .seg a.is-f { color: var(--text); text-decoration: underline; text-underline-offset: 10px; text-decoration-thickness: 3px; }
+  .d2 .list { display: grid; grid-template-rows: repeat(8, 1fr); gap: 4px; border-radius: 16px; }
+  .d2 .li { display: grid; grid-template-columns: 54px 1fr auto; align-items: center; gap: 12px; padding: 0 22px 0 14px; border-radius: 14px; min-width: 0; }
+  .d2 .li .n { font-size: 30px; font-weight: 800; color: var(--text-3); text-align: center; font-variant-numeric: tabular-nums; }
+  .d2 .li:nth-child(-n+3) .n { color: var(--text); }
+  .d2 .li .nm { font-size: 28px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .d2 .li .nm small { font-size: 22px; color: var(--text-3); font-weight: 500; margin-left: 12px; }
+  .d2 .li .score { font-size: 26px; }
+  .d2 .li.is-f { background: #f5f5f7; color: #0a0a0c; transform: scale(1.03); }
+  .d2 .li.is-f .n, .d2 .li.is-f small { color: rgba(10,10,12,.55); }
+  .d2 .li.is-f .score { color: #a66a00; }
+
+  /* 榜单预览：焦点在榜单上时，左边大卡换成这部片的海报和简介 */
+  .d2 .peek { position: absolute; inset: 0; border-radius: 20px; background: var(--surface); display: grid; grid-template-columns: 340px 1fr; gap: 44px; padding: 44px; opacity: 0; transition: opacity 220ms; pointer-events: none; z-index: 3; }
+  .d2 .peek .art { border-radius: 14px; height: 460px; }
+  .d2 .peek .pi { display: grid; align-content: end; gap: 14px; }
+  .d2 .peek h2 { font-size: 72px; line-height: 1.05; font-weight: 800; }
+  .d2 .peek .meta { font-size: 26px; color: var(--text-2); }
+  .d2 .peek p { font-size: 26px; color: var(--text-2); }
+  .d2 .peek .ok { font-size: 24px; color: var(--text-2); display: flex; gap: 12px; align-items: center; }
+  .d2 .key { display: grid; place-items: center; height: 44px; min-width: 44px; padding: 0 14px; border-radius: 22px; background: #f5f5f7; color: #0a0a0c; font-weight: 700; font-size: 22px; }
+  .d2.peeking .peek { opacity: 1; }
+
+  /* 片单 */
+  .d2 .lists { position: absolute; left: var(--safe-x); right: var(--safe-x); top: 742px; bottom: var(--safe-y); display: grid; grid-template-rows: auto 1fr; gap: 16px; }
+  .d2 .lists .row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; }
+  .d2 .lc { position: relative; border-radius: 16px; overflow: visible; }
+  .d2 .lc .art { position: absolute; inset: 0; border-radius: 16px; display: grid; grid-template-columns: repeat(4, 1fr); }
+  .d2 .lc .art::before { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(to bottom, rgba(0,0,0,.15), rgba(0,0,0,.88)); }
+  .d2 .lc .t { position: absolute; z-index: 2; left: 24px; bottom: 20px; right: 24px; }
+  .d2 .lc b { display: block; font-size: 30px; font-weight: 800; }
+  .d2 .lc span { font-size: 22px; color: rgba(255,255,255,.78); }
+  .d2 .lc.is-f { transform: scale(1.04); }
+</style>
+</head>
+<body>
+<div class="tv d2">
+  <div class="amb"></div>
+  <header class="top">
+    <div class="brand"><img class="brand-m" src="logo.png" alt="">Moovie</div>
+    <nav class="tabs" data-row="nav">
+      <a data-f data-nav><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>搜索</a>
+      <a data-f data-nav data-home class="cur">首页</a>
+      <a data-f data-nav>我的</a>
+    </nav>
+    <div class="clock"></div>
+  </header>
+
+  <section class="grid">
+    <div style="position:relative">
+      <a class="hero ring" data-f data-kind="hero" style="position:absolute;inset:0">
+        <div class="art" id="heroArt"></div>
+        <div class="body" id="heroBody"></div>
+      </a>
+      <div class="peek" id="peek"></div>
+    </div>
+    <div class="more" id="more"></div>
+    <div class="rank">
+      <div class="seg" data-row="seg"><a data-f data-seg="tv" class="on">剧集榜</a><a data-f data-seg="movie">电影榜</a></div>
+      <div class="list" id="list" data-row="rank"></div>
+    </div>
+  </section>
+
+  <section class="lists">
+    <div class="colh">精选片单</div>
+    <div class="row" id="lists" data-row="lists"></div>
+  </section>
+</div>
+<script src="tv-kit.js"></script>
+<script>
+  const { F, CONTINUE, MOVIE_RANK, TV_RANK, LISTS, poster, still } = TV;
+  const tv = document.querySelector('.tv');
+  const c0 = CONTINUE[0], f0 = F[c0.t];
+  document.getElementById('heroArt').innerHTML = still(c0.t);
+  document.getElementById('heroBody').innerHTML = `<div class="lab">继续观看</div><h1>${f0.t}</h1><div class="ep">${c0.ep} · ${c0.left}</div>
+    <div class="act"><span class="play"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg>继续播放</span><span class="bar" style="--p:${c0.p}%"><i></i></span></div>`;
+  document.getElementById('more').innerHTML = '<div class="colh">也在看</div>' + CONTINUE.slice(1, 4).map((c, i) =>
+    `<a class="mini ring" data-f data-kind="cont" data-i="${i + 1}"><div class="art">${still(c.t, 1)}</div><div class="t"><b>${c.t}</b><span>${c.left}</span></div><div class="pg" style="--p:${c.p}%"><i></i></div></a>`).join('');
+  let seg = 'tv';
+  function renderList() {
+    const arr = (seg === 'tv' ? TV_RANK : MOVIE_RANK).slice(0, 8);
+    document.getElementById('list').innerHTML = arr.map((t, i) => { const f = F[t];
+      return `<a class="li" data-f data-kind="rank" data-t="${t}" data-i="${i}"><span class="n">${i + 1}</span><span class="nm">${t}<small>${f.genre.split(' / ')[0]}</small></span><span class="score">${f.score}</span></a>`; }).join('');
+  }
+  renderList();
+  document.getElementById('lists').innerHTML = LISTS.slice(0, 4).map((l, i) =>
+    `<a class="lc ring" data-f data-kind="list" data-i="${i}"><div class="art">${l.films.map((t, j) => `<div>${still(t, j)}</div>`).join('')}</div><div class="t"><b>${l.name}</b><span>${l.n} 部</span></div></a>`).join('');
+
+  const peek = document.getElementById('peek');
+  function onFocus(el) {
+    const k = el.dataset.kind;
+    tv.classList.toggle('peeking', k === 'rank');
+    if (el.dataset.seg && el.dataset.seg !== seg) { // 焦点停在标签上就切换，不用按 OK
+      seg = el.dataset.seg; document.querySelectorAll('.seg a').forEach(a => a.classList.toggle('on', a === el)); renderList();
+      document.getElementById('list')._last = null;
+    }
+    let t = c0.t;
+    if (k === 'cont') t = CONTINUE[+el.dataset.i].t;
+    if (k === 'list') t = LISTS[+el.dataset.i].films[0];
+    if (k === 'rank') {
+      t = el.dataset.t; const f = F[t];
+      peek.innerHTML = `<div class="art">${poster(t)}</div><div class="pi"><div class="meta">${seg === 'tv' ? '剧集榜' : '电影榜'} 第 ${+el.dataset.i + 1} 名</div><h2>${t}</h2><div class="meta">${f.y}<i class="dot"></i>${f.genre}<i class="dot"></i>豆瓣 <span class="score">${f.score}</span></div><p>${f.sum}</p><div class="ok"><span class="key">OK</span>查看详情与选集</div></div>`;
+    }
+    tv.style.setProperty('--amb', F[t].c1);
+  }
+  function onOk(el) {
+    if (!el) return;
+    const k = el.dataset.kind;
+    if (k === 'hero' || k === 'cont') return TV.toast('直接起播（不经过详情页）');
+    if (el.dataset.nav) return TV.toast(el.textContent.trim() + '页：下一轮再设计');
+    if (el.dataset.seg) return;
+    TV.toast('进入详情页：下一轮再设计');
+  }
+  TV.start({ first: '.hero', onFocus, onOk });
+</script>
+</body>
+</html>

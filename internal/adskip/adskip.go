@@ -177,6 +177,11 @@ func (h *Handler) Register(router gin.IRouter) {
 	router.POST("/api/ad-fingerprints/vote", auth.Require(), httpx.RateLimit(h.votes), h.vote)
 }
 
+// VoteRoutes 把投票挂到一个已经验过身份的组上（电视版用自己的凭证投，挂在 /api/tv/ad-fingerprints/vote）。
+func (h *Handler) VoteRoutes(router gin.IRouter) {
+	router.POST("/ad-fingerprints/vote", httpx.RateLimit(h.votes), h.vote)
+}
+
 func (h *Handler) current(ctx context.Context) ([]byte, string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

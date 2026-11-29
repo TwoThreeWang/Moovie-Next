@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>扫码登录 · 焦点舞台</title>
+<link rel="stylesheet" href="tv-kit.css">
+<style>
+  /* 扫码配对：电视上不输邮箱、密码、订阅地址。手机确认后，账号和播放源一起过来。
+     ?step=wait（等扫码）| scanned（已扫码，等手机确认）| syncing（同步中）| done */
+  .pr { background: radial-gradient(60% 70% at 78% 40%, rgba(94, 92, 230, .16), transparent 70%), radial-gradient(50% 60% at 10% 0%, rgba(255, 95, 70, .12), transparent 70%), var(--bg); }
+  .pr .top { position: absolute; left: var(--safe-x); right: var(--safe-x); top: var(--safe-y); height: 64px; display: flex; align-items: center; }
+  .pr .top .clock { margin-left: auto; }
+  .pr .left { position: absolute; left: var(--safe-x); top: 200px; width: 900px; display: grid; gap: 34px; }
+  .pr h1 { font-size: 80px; line-height: 1.08; font-weight: 800; letter-spacing: -.02em; }
+  .pr .steps { display: grid; gap: 18px; font-size: 28px; color: var(--text-2); margin: 0; padding: 0; list-style: none; counter-reset: s; }
+  .pr .steps li { display: grid; grid-template-columns: 52px 1fr; align-items: start; }
+  .pr .steps li::before { counter-increment: s; content: counter(s); width: 40px; height: 40px; border-radius: 50%; background: var(--surface-2); color: var(--text); display: grid; place-items: center; font-size: 22px; font-weight: 700; margin-top: 1px; }
+  .pr .steps b { color: var(--text); font-weight: 600; }
+  .pr .code { display: grid; gap: 10px; padding-top: 10px; }
+  .pr .code span { font-size: 24px; color: var(--text-2); }
+  .pr .code b { font-size: 76px; font-weight: 800; letter-spacing: .18em; font-variant-numeric: tabular-nums; }
+  .pr .exp { font-size: 24px; color: var(--text-3); }
+  .pr .btn { justify-self: start; display: inline-flex; align-items: center; height: 72px; padding: 0 36px; border-radius: 999px; background: rgba(255,255,255,.14); font-size: 26px; font-weight: 600; }
+  .pr .btn.is-f { background: #f5f5f7; color: #0a0a0c; transform: scale(1.05); }
+
+  .pr .qr { position: absolute; right: 190px; top: 210px; width: 560px; display: grid; gap: 24px; justify-items: center; }
+  .pr .qr-box { position: relative; width: 560px; height: 560px; border-radius: 28px; background: #fff; padding: 40px; }
+  .pr .qr-box canvas { width: 100%; height: 100%; image-rendering: pixelated; display: block; }
+  .pr .qr-over { position: absolute; inset: 0; border-radius: 28px; background: rgba(10,10,12,.88); display: grid; place-content: center; justify-items: center; gap: 22px; text-align: center; font-size: 30px; font-weight: 600; padding: 40px; }
+  .pr .qr-over i { width: 96px; height: 96px; border-radius: 50%; background: var(--ok); display: grid; place-items: center; }
+  .pr .qr-over i::after { content: ""; width: 36px; height: 20px; border-left: 7px solid #fff; border-bottom: 7px solid #fff; transform: translateY(-5px) rotate(-45deg); }
+  .pr .qr-over small { font-size: 24px; color: var(--text-2); font-weight: 400; }
+  .pr .qr p { font-size: 24px; color: var(--text-2); }
+
+  .pr .sync { display: grid; gap: 18px; font-size: 30px; max-width: 720px; }
+  .pr .sync div { display: grid; grid-template-columns: 52px 1fr auto; align-items: center; }
+  .pr .sync em { font-style: normal; font-size: 24px; color: var(--text-2); }
+  .pr .sync .ok::before, .pr .sync .ing::before { content: ""; width: 30px; height: 30px; border-radius: 50%; }
+  .pr .sync .ok::before { background: var(--ok); }
+  .pr .sync .ing::before { border: 4px solid rgba(255,255,255,.2); border-top-color: #fff; animation: rot .9s linear infinite; box-sizing: border-box; }
+  .pr .sync .todo::before { content: ""; width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--surface-2); box-sizing: border-box; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+  .pr .hello { display: flex; align-items: center; gap: 28px; }
+  .pr .hello .av { width: 120px; height: 120px; border-radius: 50%; background: var(--surface-2); display: grid; place-items: center; font-size: 64px; }
+</style>
+</head>
+<body>
+<div class="tv pr">
+  <header class="top"><div class="brand"><img class="brand-m" src="logo.png" alt="">Moovie</div><div class="clock"></div></header>
+  <section class="left" id="left"></section>
+  <section class="qr" id="qrWrap">
+    <div class="qr-box"><canvas id="qr" width="29" height="29"></canvas><div class="qr-over" id="over" hidden></div></div>
+    <p>请用已经登录 Moovie 的手机扫码</p>
+  </section>
+</div>
+<script src="tv-kit.js"></script>
+<script>
+  // 占位二维码：只画出二维码的样子（三个定位角 + 随机点），不是真的能扫的码
+  function drawQR(seed) {
+    const c = document.getElementById('qr').getContext('2d'), N = 29;
+    let x = seed; const rnd = () => (x = (x * 9301 + 49297) % 233280) / 233280;
+    c.fillStyle = '#fff'; c.fillRect(0, 0, N, N); c.fillStyle = '#0a0a0c';
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) if (rnd() > .52) c.fillRect(i, j, 1, 1);
+    [[0, 0], [N - 7, 0], [0, N - 7]].forEach(([a, b]) => {
+      c.fillStyle = '#fff'; c.fillRect(a - (a ? 1 : 0), b - (b ? 1 : 0), 8, 8);
+      c.fillStyle = '#0a0a0c'; c.fillRect(a, b, 7, 7); c.fillStyle = '#fff'; c.fillRect(a + 1, b + 1, 5, 5); c.fillStyle = '#0a0a0c'; c.fillRect(a + 2, b + 2, 3, 3);
+    });
+  }
+  const step = TV.q('step') || 'wait';
+  let seed = 7, code = '482 913', left = 300;
+  const L = document.getElementById('left'), over = document.getElementById('over');
+  function render() {
+    if (step === 'wait' || step === 'scanned') {
+      L.innerHTML = `<h1>用手机扫码<br>登录这台电视</h1>
+        <ol class="steps"><li><span>用手机扫右边的二维码，<b>手机上要已经登录 Moovie</b></span></li><li><span>在手机上点「确认」</span></li><li><span>账号、观看进度和播放源会一起同步到电视</span></li></ol>
+        <div class="code"><span>扫不了码？在手机上打开 Moovie →「我的」→「连接电视」，输入：</span><b id="code">${code}</b><span class="exp" id="exp"></span></div>
+        <a class="btn" data-f data-act="refresh">换一个二维码</a>`;
+      drawQR(seed);
+      over.hidden = step !== 'scanned';
+      over.innerHTML = `<i></i>已扫码<small>请在手机上点「确认」</small>`;
+    }
+    if (step === 'syncing' || step === 'done') {
+      document.getElementById('qrWrap').hidden = true;
+      L.style.width = '1100px';
+      L.innerHTML = step === 'syncing'
+        ? `<h1>正在同步</h1><div class="sync"><div class="ok">账号<em>林间</em></div><div class="ok">观看进度<em>12 部</em></div><div class="ing">播放源<em>3 个资源站</em></div><div class="todo">测试线路速度<em></em></div></div><p class="exp">播放源在手机上解密后，加密传给这台电视，Moovie 的服务器看不到内容。</p>`
+        : `<div class="hello"><div class="av">🦊</div><div><h1>欢迎，林间</h1><p class="exp" style="font-size:26px;margin-top:10px">播放源和观看进度已经同步好了</p></div></div><a class="btn" data-f data-act="home">开始看</a>`;
+    }
+  }
+  render();
+  // 倒计时：5 分钟有效，到期自动换码
+  setInterval(() => {
+    if (step !== 'wait') return;
+    left--; if (left <= 0) { left = 300; seed++; code = String(100000 + Math.floor(Math.random() * 899999)).replace(/(\d{3})(\d{3})/, '$1 $2'); render(); TV.focus(document.querySelector('[data-f]'), true); }
+    const e = document.getElementById('exp'); if (e) e.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} 后过期，过期会自动换一个`;
+  }, 1000);
+  function onOk(el) {
+    if (!el) return;
+    if (el.dataset.act === 'refresh') { seed++; left = 300; code = String(100000 + Math.floor(Math.random() * 899999)).replace(/(\d{3})(\d{3})/, '$1 $2'); render(); TV.focus(document.querySelector('[data-act="refresh"]'), true); TV.toast('已换一个二维码'); }
+    if (el.dataset.act === 'home') location.href = 'home.html';
+  }
+  TV.start({ first: '[data-f]', onOk, onBack() { TV.toast('再按一次返回键退出'); } });
+</script>
+</body>
+</html>

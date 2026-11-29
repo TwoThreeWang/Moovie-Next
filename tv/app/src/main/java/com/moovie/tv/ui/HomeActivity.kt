@@ -1,0 +1,547 @@
+package com.moovie.tv.ui
+
+import android.content.Intent
+import android.graphics.drawable.Drawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.widget.ImageView
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
+import androidx.leanback.widget.BaseGridView
+import androidx.leanback.widget.HorizontalGridView
+import androidx.leanback.widget.VerticalGridView
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.RecyclerView
+import com.bumptech.glide.Glide
+import com.bumptech.glide.request.target.CustomViewTarget
+import com.bumptech.glide.request.transition.Transition
+import com.moovie.tv.R
+import com.moovie.tv.data.Account
+import com.moovie.tv.data.Config
+import com.moovie.tv.data.Progress
+import com.moovie.tv.data.Repo
+import com.moovie.tv.data.Resume
+import com.moovie.tv.data.Vod
+import com.moovie.tv.metrics.Metrics
+import com.moovie.tv.net.Card
+import com.moovie.tv.net.ListSummary
+import com.moovie.tv.net.NetError
+import com.moovie.tv.net.RemoteResume
+import com.moovie.tv.net.SignedOutException
+import com.moovie.tv.net.TvApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** 读取时的占位卡片（骨架屏）。 */
+object Placeholder
+
+/** 一行内容：海报行，或者横版卡片行（继续观看、片单）。key 为 resume 的是继续观看。 */
+class Row(val title: String, val wide: Boolean, val items: MutableList<Any>, val key: String = "")
+
+class HomeActivity : BaseActivity() {
+    private lateinit var rows: VerticalGridView
+    private lateinit var kicker: TextView
+    private lateinit var title: TextView
+    private lateinit var meta: TextView
+    private lateinit var summary: TextView
+    private lateinit var status: TextView
+    private lateinit var clock: TextView
+    private lateinit var debug: TextView
+    private lateinit var backdrop: Backdrop
+
+    private val data = mutableListOf<Row>()
+    private val ui = Handler(Looper.getMainLooper())
+    private var backPressedAt = 0L
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val problem = Config.load(this)
+        if (problem != null) {
+            // 没登录、也没推测试配置：去扫码登录；其他情况（登录了但没有播放源、配置文件不对）去说明页
+            val next = if (!Account.signedIn && !Config.hasTestFile(this)) Intent(this, PairActivity::class.java)
+            else Intent(this, SetupActivity::class.java).putExtra(SetupActivity.EXTRA_PROBLEM, problem)
+            startActivity(next)
+            finish()
+            return
+        }
+        setContentView(R.layout.activity_home)
+        rows = findViewById(R.id.rows)
+        kicker = findViewById(R.id.kicker)
+        title = findViewById(R.id.title)
+        meta = findViewById(R.id.meta)
+        summary = findViewById(R.id.summary)
+        status = findViewById(R.id.status)
+        clock = findViewById(R.id.clock)
+        debug = findViewById(R.id.debug)
+        // 右上角的内存、按键响应只在开发版里有（菜单键开关）
+        debug.visibility = if (com.moovie.tv.BuildConfig.DEV_TOOLS) View.VISIBLE else View.GONE
+        backdrop = Backdrop(findViewById(R.id.backA), findViewById(R.id.backB))
+        backdrop.onShown = ::ambient
+        findViewById<View>(R.id.btnCheck).setOnClickListener { startActivity(Intent(this, CheckActivity::class.java)) }
+        findViewById<View>(R.id.btnSearch).setOnClickListener { startActivity(Intent(this, SearchActivity::class.java)) }
+        findViewById<View>(R.id.btnMe).setOnClickListener { startActivity(Intent(this, MeActivity::class.java)) }
+        // 登录后才有搜索和「我的」；没登录（只推了测试配置）时还是 P0 的样子
+        findViewById<View>(R.id.btnSearch).visibility = if (Account.signedIn) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.btnMe).visibility = if (Account.signedIn) View.VISIBLE else View.GONE
+
+        // 焦点行对齐到内容区顶部
+        rows.windowAlignment = BaseGridView.WINDOW_ALIGN_BOTH_EDGE
+        rows.windowAlignmentOffset = 0
+        rows.windowAlignmentOffsetPercent = 0f
+        rows.itemAlignmentOffsetPercent = 0f
+        rows.adapter = RowsAdapter()
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val now = SystemClock.uptimeMillis()
+                if (now - backPressedAt < 2000) finish() else { backPressedAt = now; toast("再按一次返回键退出") }
+            }
+        })
+        load()
+        tick.run()
+        lifecycleScope.launch { UpdateActivity.checkAndShow(this@HomeActivity) }
+        // 网页上改了订阅：6 小时内自己读一次，不用重新扫码
+        if (Account.signedIn) lifecycleScope.launch { if (Account.refreshSubscription(this@HomeActivity)) Config.load(this@HomeActivity) }
+    }
+
+    private fun load() {
+        if (Account.signedIn) { loadRemote(); return }
+        val config = Config.current ?: return
+        status.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            val started = SystemClock.uptimeMillis()
+            // 每个资源站一行「最近更新」，并行去取，单个最多等 10 秒
+            val results = config.sources.take(4).map { source ->
+                async { source to runCatching { withTimeout(10_000) { Repo.latest(source) } } }
+            }.awaitAll()
+            Metrics.event("home_load_ms", (SystemClock.uptimeMillis() - started).toString())
+            data.clear()
+            val recent = Progress.recent(this@HomeActivity)
+            if (recent.isNotEmpty()) data += Row("继续观看", true, recent.toMutableList())
+            val errors = StringBuilder()
+            for ((source, result) in results) {
+                result.onSuccess { list -> if (list.isNotEmpty()) data += Row("${source.name} · 最近更新", false, list.toMutableList()) }
+                result.onFailure { e ->
+                    val info = NetError.describe(e)
+                    errors.append("${source.name}：${info.text}\n")
+                    Metrics.event("source_error", "${source.key} ${info.kind}")
+                }
+            }
+            rows.adapter?.notifyDataSetChanged()
+            if (data.isEmpty()) {
+                status.text = "所有资源站都没取到内容：\n$errors\n按 ↑ 到「连通性自检」看是哪一步出了问题。"
+                findViewById<View>(R.id.btnCheck).requestFocus()
+            } else {
+                status.visibility = View.GONE
+                if (errors.isNotEmpty()) toast(errors.toString().trim())
+                rows.requestFocus()
+            }
+        }
+    }
+
+    /** 登录后的首页：/api/tv/home。 */
+    private fun loadRemote() {
+        status.visibility = View.GONE
+        if (data.isEmpty()) {
+            // 读取时先摆两行灰色的占位卡片（骨架），不是一行字
+            data += Row("　", true, MutableList<Any>(5) { Placeholder }, "skeleton")
+            data += Row("　", false, MutableList<Any>(8) { Placeholder }, "skeleton")
+            rows.adapter?.notifyDataSetChanged()
+        }
+        lifecycleScope.launch {
+            val started = SystemClock.uptimeMillis()
+            val home = try {
+                TvApi.home()
+            } catch (e: SignedOutException) {
+                signedOut(); return@launch
+            } catch (e: Exception) {
+                data.clear(); rows.adapter?.notifyDataSetChanged()
+                // 整屏出错页（断网、盒子时间不对、服务器出错）；从那里返回时重新读
+                status.text = "读不到首页：${NetError.describe(e).text}"
+                retryOnResume = true
+                startActivity(ErrorActivity.intent(this@HomeActivity, e))
+                return@launch
+            }
+            Metrics.event("home_load_ms", (SystemClock.uptimeMillis() - started).toString())
+            findViewById<View>(R.id.btnCheck).setOnClickListener { startActivity(Intent(this@HomeActivity, CheckActivity::class.java)) }
+            data.clear()
+            val resume = resumeItems(home.resume)
+            if (resume.isNotEmpty()) data += Row("继续观看", true, resume, "resume")
+            home.rows.forEach { data += Row(it.title, false, it.items.toMutableList(), it.key) }
+            if (home.lists.isNotEmpty()) data += Row("片单", true, home.lists.toMutableList(), "lists")
+            rows.adapter?.notifyDataSetChanged()
+            status.visibility = View.GONE
+            if (resume.isEmpty() && firstVisit()) showGuide() else rows.requestFocus()
+        }
+    }
+
+    // ---------------- 氛围色 ----------------
+    private var ambientColor = 0
+    private var ambientAnimator: android.animation.ValueAnimator? = null
+
+    /** 从剧照里取一个低饱和的深色，背景往它淡淡地过渡（只混 22%，文字对比度不受影响）。 */
+    private fun ambient(drawable: Drawable) {
+        val bitmap = (drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return
+        androidx.palette.graphics.Palette.from(bitmap).maximumColorCount(12).generate { palette ->
+            val swatch = palette?.darkMutedSwatch ?: palette?.mutedSwatch ?: palette?.darkVibrantSwatch ?: return@generate
+            val base = resources.getColor(R.color.bg, theme)
+            val target = androidx.core.graphics.ColorUtils.blendARGB(base, swatch.rgb, 0.22f)
+            val root = findViewById<View>(R.id.root)
+            val from = if (ambientColor == 0) base else ambientColor
+            ambientAnimator?.cancel()
+            ambientAnimator = android.animation.ValueAnimator.ofObject(android.animation.ArgbEvaluator(), from, target).apply {
+                duration = 400
+                addUpdateListener { root.setBackgroundColor(it.animatedValue as Int) }
+                start()
+            }
+            ambientColor = target
+        }
+    }
+
+    /** 第一次登录后打开首页（还没有继续观看）：舞台上放一段怎么用的说明，焦点先停在「搜索」。 */
+    private fun firstVisit(): Boolean {
+        val prefs = getSharedPreferences("home", MODE_PRIVATE)
+        if (prefs.getBoolean("guided", false)) return false
+        prefs.edit().putBoolean("guided", true).apply()
+        return true
+    }
+
+    private fun showGuide() {
+        stage("guide", "第一次用 Moovie 电视版", "欢迎，${Account.userName.ifEmpty { "你好" }}",
+            "↑ ↓ ← → 浏览　OK 打开　返回键 回上一页",
+            "按 ↓ 看推荐和热门；「搜索」可以用手机扫码输入片名；「我的」里能改播放设置。看到一半的片子会出现在最上面的「继续观看」，手机、网页上接着看。", "")
+        findViewById<View>(R.id.btnSearch).requestFocus()
+    }
+
+    /** 继续观看：账号里的进度，加上只记在本机的（资源站里直接搜到、影牛没有资料的片子），按时间排。 */
+    private fun resumeItems(remote: List<RemoteResume>): MutableList<Any> {
+        val local = Progress.recent(this).map { it as Any to it.at }
+        val synced = remote.mapIndexed { i, r -> r as Any to (Long.MAX_VALUE - i) } // 服务器已经按时间排好，放前面
+        return (synced + local).sortedByDescending { it.second }.map { it.first }.toMutableList()
+    }
+
+    /** 从播放器、详情回来：只换继续观看这一行，焦点留在原处。 */
+    private fun refreshRemoteResume() {
+        lifecycleScope.launch {
+            val home = runCatching { TvApi.home() }.getOrNull() ?: return@launch
+            val resume = resumeItems(home.resume)
+            val index = data.indexOfFirst { it.key == "resume" }
+            when {
+                index >= 0 && resume.isNotEmpty() -> {
+                    data[index].items.clear(); data[index].items.addAll(resume)
+                    rows.adapter?.notifyItemChanged(index, "items")
+                }
+                index >= 0 -> { data.removeAt(index); rows.adapter?.notifyItemRemoved(index) }
+                resume.isNotEmpty() -> { data.add(0, Row("继续观看", true, resume, "resume")); rows.adapter?.notifyItemInserted(0) }
+            }
+        }
+    }
+
+    /** 长按继续观看里的一项：从继续观看移除（设计稿 home.html 的长按菜单）。 */
+    private fun askRemove(item: RemoteResume) {
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(item.card.title)
+            .setItems(arrayOf("从继续观看移除", "取消")) { _, which ->
+                if (which != 0) return@setItems
+                lifecycleScope.launch {
+                    try {
+                        TvApi.removePosition(item.card.id)
+                        val index = data.indexOfFirst { it.key == "resume" }
+                        if (index >= 0) {
+                            data[index].items.remove(item)
+                            if (data[index].items.isEmpty()) { data.removeAt(index); rows.adapter?.notifyItemRemoved(index) }
+                            else rows.adapter?.notifyItemChanged(index, "items")
+                        }
+                        toast("已从继续观看移除")
+                    } catch (e: SignedOutException) {
+                        signedOut()
+                    } catch (e: Exception) {
+                        toast("没移除成功：${NetError.describe(e).text}")
+                    }
+                }
+            }
+            .show()
+    }
+
+    private var retryOnResume = false
+
+    override fun onResume() {
+        super.onResume()
+        if (retryOnResume) { retryOnResume = false; loadRemote(); return }
+        if (data.isEmpty()) return
+        if (Account.signedIn) { refreshRemoteResume(); return }
+        // 从播放器回来：刷新继续观看（不重建整行，焦点留在原处）
+        val recent = Progress.recent(this)
+        val first = data.first()
+        if (first.wide) {
+            first.items.clear(); first.items.addAll(recent)
+            rows.adapter?.notifyItemChanged(0, "items")
+        } else if (recent.isNotEmpty()) {
+            data.add(0, Row("继续观看", true, recent.toMutableList()))
+            rows.adapter?.notifyItemInserted(0)
+        }
+    }
+
+    override fun onDestroy() {
+        ui.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // 菜单键：显示 / 隐藏右上角的调试信息（内存、按键响应）
+        if (event.keyCode == KeyEvent.KEYCODE_MENU && event.action == KeyEvent.ACTION_UP) {
+            if (com.moovie.tv.BuildConfig.DEV_TOOLS) debug.visibility = if (debug.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            clock.text = SimpleDateFormat("HH:mm", Locale.US).format(Date())
+            debug.text = Metrics.summary()
+            ui.postDelayed(this, 2000)
+        }
+    }
+
+    // ---------------- 舞台 ----------------
+    private var stageKey = ""
+    private val swap = Runnable { backdrop.show(pendingPic) }
+    private var pendingPic = ""
+
+    private fun stage(key: String, k: String, t: String, m: String, s: String, pic: String) {
+        if (key == stageKey) return
+        stageKey = key
+        kicker.text = k; title.text = t; meta.text = m; summary.text = s
+        // 文字立即换；剧照等焦点停稳 300ms 再换，连按时不解码大图
+        pendingPic = pic
+        ui.removeCallbacks(swap)
+        ui.postDelayed(swap, if (backdrop.empty) 0 else 300)
+    }
+
+    private fun onVodFocused(v: Vod) {
+        val eps = v.lines.maxOfOrNull { it.episodes.size } ?: 0
+        val m = listOfNotNull(
+            v.year.takeIf { it > 0 }?.toString(), v.typeName.ifEmpty { null },
+            if (v.isSeries) "$eps 集" else null, "${v.lines.size} 条线路",
+        ).joinToString(" · ")
+        stage(v.key, "${v.source.name}${if (v.remarks.isNotEmpty()) " · ${v.remarks}" else ""}", v.name, m, v.summary, v.pic)
+    }
+
+    private fun onCardFocused(c: Card, row: String) {
+        val m = listOfNotNull(
+            c.year.takeIf { it > 0 }?.toString(), c.typeLabel.ifEmpty { null }, c.genres.take(2).joinToString(" / ").ifEmpty { null },
+            if (c.episodes > 0 && c.type != "movie") "${c.episodes} 集" else null, if (c.rating > 0) "%.1f 分".format(c.rating) else null,
+        ).joinToString(" · ")
+        stage("c:${c.id}", listOf(row, c.sub).filter { it.isNotEmpty() }.joinToString(" · "), c.title, m, c.summary, c.backdrop.ifEmpty { c.poster })
+    }
+
+    private fun onRemoteResumeFocused(r: RemoteResume) {
+        stage("r:${r.card.id}", "继续观看 · ${r.episodeLabel}", r.card.title, "剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%", r.card.summary, r.card.backdrop.ifEmpty { r.still })
+    }
+
+    private fun onListFocused(l: ListSummary) {
+        stage("l:${l.slug}", "片单 · ${l.author}", l.title, "${l.count} 部", "", l.covers.firstOrNull() ?: "")
+    }
+
+    private fun onResumeFocused(r: Resume) {
+        val s = Repo.cached(r.key)?.summary ?: ""
+        stage("r:" + r.key, "继续观看 · ${r.episodeLabel}", r.name, "剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%", s, r.pic)
+    }
+
+    private fun open(item: Any) {
+        when (item) {
+            is Vod -> startActivity(Intent(this, DetailActivity::class.java)
+                .putExtra(DetailActivity.EXTRA_SOURCE, item.source.key).putExtra(DetailActivity.EXTRA_VOD, item.id))
+            // 继续观看：直接起播，不经过详情页
+            is Resume -> startActivity(PlayerActivity.intent(this, item.sourceKey, item.vodId, item.line, item.episode, resume = true))
+            is Card -> startActivity(MediaActivity.intent(this, item.id))
+            // 继续观看：找到片源就直接起播
+            is RemoteResume -> startActivity(MediaActivity.intent(this, item.card.id, autoplay = true))
+            is ListSummary -> startActivity(ListActivity.intent(this, item.slug, item.title))
+        }
+    }
+
+    // ---------------- 列表 ----------------
+    private val pool = RecyclerView.RecycledViewPool()
+
+    inner class RowsAdapter : RecyclerView.Adapter<RowsAdapter.VH>() {
+        inner class VH(view: View) : RecyclerView.ViewHolder(view) {
+            val title: TextView = view.findViewById(R.id.rowTitle)
+            val grid: HorizontalGridView = view.findViewById<HorizontalGridView>(R.id.grid).apply {
+                setRecycledViewPool(pool)
+                // 焦点卡固定停在左边距处，内容往左滚；行首行尾不越过边距
+                windowAlignment = BaseGridView.WINDOW_ALIGN_BOTH_EDGE
+                windowAlignmentOffset = resources.getDimensionPixelSize(R.dimen.safe_x)
+                windowAlignmentOffsetPercent = 0f
+                itemAlignmentOffsetPercent = 0f
+                setHorizontalSpacing(resources.getDimensionPixelSize(R.dimen.card_gap))
+            }
+        }
+
+        override fun getItemCount() = data.size
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            VH(LayoutInflater.from(parent.context).inflate(R.layout.item_row, parent, false))
+
+        override fun onBindViewHolder(holder: VH, position: Int, payloads: MutableList<Any>) {
+            if (payloads.isNotEmpty()) { holder.grid.adapter?.notifyDataSetChanged(); return }
+            super.onBindViewHolder(holder, position, payloads)
+        }
+
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val row = data[position]
+            holder.title.text = row.title
+            val h = resources.getDimensionPixelSize(if (row.wide) R.dimen.wide_h else R.dimen.poster_h) +
+                (16 * resources.displayMetrics.density).toInt()
+            holder.grid.layoutParams = holder.grid.layoutParams.apply { height = h }
+            holder.grid.adapter = CardAdapter(row)
+        }
+    }
+
+    inner class CardAdapter(private val row: Row) : RecyclerView.Adapter<CardAdapter.VH>() {
+        inner class VH(view: View) : RecyclerView.ViewHolder(view) {
+            val image: ImageView = view.findViewById(R.id.image)
+            val initial: TextView = view.findViewById(R.id.initial)
+            val over: View = view.findViewById(R.id.over)
+            val scrim: View = view.findViewById(R.id.scrim)
+            val name: TextView = view.findViewById(R.id.name)
+            val sub: TextView = view.findViewById(R.id.sub)
+            val progress: ProgressBar = view.findViewById(R.id.progress)
+            val badge: TextView = view.findViewById(R.id.badge)
+            val rating: TextView = view.findViewById(R.id.rating)
+
+            init {
+                view.outlineProvider = ViewOutlineProvider.BACKGROUND
+                view.clipToOutline = true
+            }
+        }
+
+        override fun getItemCount() = row.items.size
+        override fun getItemViewType(position: Int) = if (row.wide) 1 else 0
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val view = LayoutInflater.from(parent.context).inflate(R.layout.item_card, parent, false)
+            view.layoutParams = view.layoutParams.apply {
+                width = resources.getDimensionPixelSize(if (viewType == 1) R.dimen.wide_w else R.dimen.poster_w)
+                height = resources.getDimensionPixelSize(if (viewType == 1) R.dimen.wide_h else R.dimen.poster_h)
+            }
+            return VH(view)
+        }
+
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val item = row.items[position]
+            val wide = row.wide
+            holder.over.visibility = if (wide) View.VISIBLE else View.GONE
+            holder.scrim.visibility = if (wide) View.VISIBLE else View.GONE
+            holder.progress.visibility = if (item is Resume) View.VISIBLE else View.GONE
+            holder.badge.visibility = View.GONE
+            holder.rating.visibility = View.GONE
+            val pic: String
+            when (item) {
+                is Vod -> {
+                    pic = item.pic
+                    holder.initial.text = item.name.take(1)
+                    Focus.card(holder.itemView) { onVodFocused(item) }
+                }
+                is Resume -> {
+                    pic = item.pic
+                    holder.initial.text = item.name.take(1)
+                    holder.name.text = item.name
+                    holder.sub.text = "${item.episodeLabel} · 剩 ${item.leftMinutes} 分钟"
+                    holder.progress.progress = item.percent
+                    Focus.card(holder.itemView) { onResumeFocused(item) }
+                }
+                is Card -> {
+                    pic = item.poster
+                    holder.initial.text = item.title.take(1)
+                    holder.progress.visibility = View.GONE
+                    holder.badge.text = item.badge
+                    holder.badge.visibility = if (item.badge.isNotEmpty()) View.VISIBLE else View.GONE
+                    holder.rating.text = if (item.rating > 0) "%.1f".format(item.rating) else ""
+                    holder.rating.visibility = if (item.rating > 0) View.VISIBLE else View.GONE
+                    Focus.card(holder.itemView) { onCardFocused(item, row.title) }
+                }
+                is RemoteResume -> {
+                    pic = item.still.ifEmpty { item.card.backdrop.ifEmpty { item.card.poster } }
+                    holder.initial.text = item.card.title.take(1)
+                    holder.name.text = item.card.title
+                    holder.sub.text = "${item.episodeLabel} · 剩 ${item.leftMinutes} 分钟"
+                    holder.progress.visibility = View.VISIBLE
+                    holder.progress.progress = item.percent
+                    Focus.card(holder.itemView) { onRemoteResumeFocused(item) }
+                }
+                is ListSummary -> {
+                    pic = item.covers.firstOrNull() ?: ""
+                    holder.initial.text = item.title.take(1)
+                    holder.name.text = item.title
+                    holder.sub.text = "${item.author} · ${item.count} 部"
+                    holder.progress.visibility = View.GONE
+                    Focus.card(holder.itemView) { onListFocused(item) }
+                }
+                else -> { pic = ""; holder.initial.text = ""; holder.itemView.isFocusable = false } // 骨架占位：不能选
+            }
+            holder.itemView.setOnClickListener { open(item) }
+            holder.itemView.setOnLongClickListener(if (item is RemoteResume) View.OnLongClickListener { askRemove(item); true } else null)
+            holder.itemView.isLongClickable = item is RemoteResume
+            holder.image.setImageDrawable(null)
+            if (pic.isNotEmpty()) Glide.with(holder.image).load(pic).centerCrop().into(holder.image)
+        }
+
+        override fun onViewRecycled(holder: VH) {
+            Glide.with(holder.image).clear(holder.image)
+        }
+    }
+}
+
+/** 舞台剧照：两张 ImageView 交叉淡化；同一时间内存里最多两张大图。 */
+class Backdrop(private var front: ImageView, private var back: ImageView) {
+    var empty = true
+        private set
+    /** 新剧照显示出来时回调（取氛围色用）。 */
+    var onShown: ((Drawable) -> Unit)? = null
+    private var frontTarget: CustomViewTarget<ImageView, Drawable>? = null
+    private var backTarget: CustomViewTarget<ImageView, Drawable>? = null
+
+    fun show(url: String) {
+        // 后面那张还没显示出来就又换了：直接取消，不解码
+        backTarget?.let { Glide.with(back).clear(it) }
+        backTarget = null
+        if (url.isEmpty()) return
+        val incoming = back
+        val target = object : CustomViewTarget<ImageView, Drawable>(incoming) {
+            override fun onResourceReady(resource: Drawable, transition: Transition<in Drawable>?) {
+                incoming.setImageDrawable(resource)
+                onShown?.invoke(resource)
+                incoming.animate().alpha(1f).setDuration(260).start()
+                val outgoing = front
+                val old = frontTarget
+                outgoing.animate().alpha(0f).setDuration(260).withEndAction {
+                    old?.let { Glide.with(outgoing).clear(it) } // 淡出完再释放旧图
+                }.start()
+                front = incoming
+                back = outgoing
+                frontTarget = this
+                backTarget = null
+                empty = false
+            }
+
+            override fun onLoadFailed(errorDrawable: Drawable?) {}
+            override fun onResourceCleared(placeholder: Drawable?) { incoming.setImageDrawable(placeholder) }
+        }
+        backTarget = target
+        Glide.with(incoming).load(url).centerCrop().into(target)
+    }
+}

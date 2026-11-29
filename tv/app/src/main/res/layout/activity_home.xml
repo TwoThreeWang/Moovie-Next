@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 首页（P0 列表页）：按设计稿「焦点舞台」——上半屏舞台，下半屏内容行 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg">
+
+    <FrameLayout
+        android:layout_width="@dimen/backdrop_w"
+        android:layout_height="@dimen/backdrop_h"
+        android:layout_gravity="end|top">
+        <ImageView android:id="@+id/backA" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:importantForAccessibility="no" />
+        <ImageView android:id="@+id/backB" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:alpha="0" android:importantForAccessibility="no" />
+        <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/scrim_stage" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="32dp"
+        android:layout_marginStart="@dimen/safe_x"
+        android:layout_marginTop="@dimen/safe_y"
+        android:layout_marginEnd="@dimen/safe_x"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+        <ImageView android:layout_width="26dp" android:layout_height="26dp" android:contentDescription="Moovie" android:src="@drawable/logo" />
+        <TextView style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:text="Moovie" android:textSize="15sp" android:textStyle="bold" />
+        <TextView android:id="@+id/btnSearch" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="24dp" android:minHeight="30dp" android:text="搜索" />
+        <TextView android:id="@+id/btnMe" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:minHeight="30dp" android:text="我的" />
+        <TextView android:id="@+id/btnCheck" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:minHeight="30dp" android:text="连通性自检" />
+        <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+        <TextView android:id="@+id/debug" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="16dp" android:textSize="@dimen/fs_small" />
+        <TextView android:id="@+id/clock" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="14sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="@dimen/stage_w"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/safe_x"
+        android:layout_marginTop="@dimen/stage_top"
+        android:orientation="vertical">
+        <TextView android:id="@+id/kicker" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end" android:textSize="@dimen/fs_label" android:textStyle="bold" />
+        <TextView android:id="@+id/title" style="@style/Text" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:maxLines="1" android:ellipsize="end" android:textSize="@dimen/fs_title" android:textStyle="bold" />
+        <TextView android:id="@+id/meta" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/summary" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:ellipsize="end" android:lineSpacingExtra="3dp" android:maxLines="2" />
+    </LinearLayout>
+
+    <androidx.leanback.widget.VerticalGridView
+        android:id="@+id/rows"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginTop="@dimen/rows_top"
+        android:clipToPadding="false"
+        app:focusOutEnd="false"
+        app:focusOutFront="true" />
+    <!-- focusOutFront：第一行按 ↑ 回到顶栏（Leanback 默认不让焦点从第一行出去）；focusOutEnd：最后一行按 ↓ 停住 -->
+
+    <TextView
+        android:id="@+id/status"
+        style="@style/Text.Dim"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/safe_x"
+        android:layout_marginTop="330dp"
+        android:lineSpacingExtra="4dp"
+        android:text="正在从资源站读取…" />
+</FrameLayout>

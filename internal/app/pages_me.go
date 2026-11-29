@@ -244,6 +244,12 @@ func (a *App) settingsPage(c *gin.Context) {
 			return
 		}
 		data["ExtConnected"], data["ExtLastUsed"] = count, last
+		devices, err := a.TV.Devices(c.Request.Context(), user.ID)
+		if err != nil {
+			a.fail(c, err)
+			return
+		}
+		data["TVDevices"] = devices
 	}
 	if message, ok := settingsMessages[c.Query("error")]; ok {
 		data["Error"] = message

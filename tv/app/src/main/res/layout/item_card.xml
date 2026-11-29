@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 海报卡和剧照卡共用：尺寸在代码里设。图片加载失败时露出下面的片名首字 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="@dimen/poster_w"
+    android:layout_height="@dimen/poster_h"
+    android:background="@drawable/bg_card"
+    android:clickable="true"
+    android:focusable="true"
+    android:foreground="@drawable/focus_ring">
+    <TextView android:id="@+id/initial" style="@style/Text" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#2EFFFFFF" android:textSize="40sp" android:textStyle="bold" />
+    <ImageView android:id="@+id/image" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:importantForAccessibility="no" />
+    <View android:id="@+id/scrim" android:layout_width="match_parent" android:layout_height="64dp" android:layout_gravity="bottom" android:background="@drawable/scrim_card" />
+    <LinearLayout android:id="@+id/over" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom" android:layout_marginStart="10dp" android:layout_marginEnd="10dp" android:layout_marginBottom="11dp" android:orientation="vertical">
+        <TextView android:id="@+id/name" style="@style/Text" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end" android:textSize="14sp" android:textStyle="bold" />
+        <TextView android:id="@+id/sub" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:maxLines="1" android:ellipsize="end" android:textSize="@dimen/fs_small" />
+    </LinearLayout>
+    <TextView android:id="@+id/badge" style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="start|top" android:layout_margin="6dp" android:background="@drawable/bg_badge" android:paddingLeft="5dp" android:paddingTop="1dp" android:paddingRight="5dp" android:paddingBottom="1dp" android:textSize="10sp" android:textStyle="bold" android:visibility="gone" />
+    <TextView android:id="@+id/rating" style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="end|bottom" android:layout_margin="6dp" android:background="@drawable/bg_rating" android:paddingLeft="5dp" android:paddingTop="1dp" android:paddingRight="5dp" android:paddingBottom="1dp" android:textColor="@color/gold" android:textSize="10sp" android:textStyle="bold" android:visibility="gone" />
+    <ProgressBar android:id="@+id/progress" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="3dp" android:layout_gravity="bottom" android:max="100" android:progressDrawable="@drawable/progress_bar" />
+</FrameLayout>

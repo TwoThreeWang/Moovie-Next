@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 自动更新：下载好的新版本交给系统安装器（Android 8 起还要用户在设置里允许一次） -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- 电视盒子：没有触屏，Leanback 不是必须（有些盒子的启动器不认 Leanback） -->
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+
+    <!-- usesCleartextTraffic：部分资源站和片源只有 http；Android 6 默认就允许，这里是给 9 以上的盒子用的 -->
+    <!-- 搜索页的语音按钮：Android 11 起要声明才能查到装没装语音识别 -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".App"
+        android:allowBackup="false"
+        android:banner="@drawable/banner"
+        android:icon="@mipmap/ic_launcher"
+        android:label="Moovie"
+        android:largeHeap="false"
+        android:supportsRtl="false"
+        android:theme="@style/Theme.Moovie"
+        android:usesCleartextTraffic="true">
+
+        <activity
+            android:name=".ui.HomeActivity"
+            android:exported="true"
+            android:screenOrientation="landscape">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".ui.DetailActivity" android:screenOrientation="landscape" />
+        <activity
+            android:name=".ui.PlayerActivity"
+            android:configChanges="orientation|screenSize|keyboard|keyboardHidden|navigation"
+            android:screenOrientation="landscape" />
+        <activity android:name=".ui.CheckActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.SetupActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.PairActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.MediaActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.SearchActivity" android:screenOrientation="landscape" android:windowSoftInputMode="stateHidden|adjustNothing" />
+        <activity android:name=".ui.ListActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.MeActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.UpdateActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.ErrorActivity" android:screenOrientation="landscape" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+</manifest>

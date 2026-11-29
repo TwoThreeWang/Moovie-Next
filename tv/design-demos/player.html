@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>播放器 · 焦点舞台</title>
+<link rel="stylesheet" href="tv-kit.css">
+<style>
+  /* 播放器：平时画面上什么都没有。
+     控件隐藏时：OK 暂停/继续，← → 快退快进 10 秒，↑ 撤销刚才的广告跳过，↓ 呼出控制栏，返回两次退出。
+     控件出现时：焦点在进度条上，← → 拖进度；↓ 到按钮行。
+     ?t=片名&s=季&ep=集  ?demo=ad | next | buffer | fail */
+  .p { background: #000; }
+  .p .video { position: absolute; inset: 0; }
+  .p .video .art { position: absolute; inset: -4%; background: transparent; animation: drift 40s linear infinite alternate; }
+  .p.paused .video .art { animation-play-state: paused; }
+  @keyframes drift { to { transform: translate(-3%, 2%) scale(1.04); } }
+
+  /* 弹幕 */
+  .p .danmu { position: absolute; left: 0; right: 0; top: 80px; height: 280px; overflow: hidden; pointer-events: none; }
+  .p .danmu span { position: absolute; left: 100%; white-space: nowrap; font-size: 32px; font-weight: 600; color: #fff; text-shadow: 0 0 4px #000, 0 0 2px #000; animation: fly linear forwards; }
+  .p.paused .danmu span { animation-play-state: paused; }
+  @keyframes fly { to { transform: translateX(calc(-1920px - 100%)); } }
+  .p.no-danmu .danmu { display: none; }
+
+  /* 控件层 */
+  .p .ui { position: absolute; inset: 0; opacity: 0; transition: opacity 200ms; pointer-events: none; }
+  .p.show-ui .ui { opacity: 1; }
+  .p .ui::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 260px; background: linear-gradient(rgba(0,0,0,.75), transparent); }
+  .p .ui::after { content: ""; position: absolute; inset: auto 0 0 0; height: 480px; background: linear-gradient(transparent, rgba(0,0,0,.88)); }
+  .p .ttl { position: absolute; z-index: 1; left: var(--safe-x); top: var(--safe-y); display: grid; gap: 4px; }
+  .p .ttl b { font-size: 44px; font-weight: 800; }
+  .p .ttl span { font-size: 26px; color: var(--text-2); }
+  .p .clock { position: absolute; z-index: 1; right: var(--safe-x); top: var(--safe-y); }
+  .p .bottom { position: absolute; z-index: 1; left: var(--safe-x); right: var(--safe-x); bottom: var(--safe-y); display: grid; gap: 26px; }
+  .p .bar { position: relative; height: 52px; display: flex; align-items: center; border-radius: 12px; }
+  .p .bar .track { position: relative; flex: 1; height: 8px; border-radius: 4px; background: rgba(255,255,255,.25); transition: height var(--t); }
+  .p .bar .buf { position: absolute; inset: 0 auto 0 0; background: rgba(255,255,255,.35); border-radius: inherit; }
+  .p .bar .done { position: absolute; inset: 0 auto 0 0; background: #fff; border-radius: inherit; }
+  .p .bar .ad { position: absolute; top: 0; bottom: 0; background: var(--gold); opacity: .85; }
+  .p .bar .knob { position: absolute; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; background: #fff; transform: scale(0); transition: transform var(--t); }
+  .p .bar.is-f .track { height: 12px; }
+  .p .bar.is-f .knob { transform: scale(1); }
+  .p .times { display: flex; justify-content: space-between; font-size: 26px; color: var(--text-2); font-variant-numeric: tabular-nums; margin-top: -14px; }
+  .p .times b { color: #fff; font-weight: 600; }
+  .p .ctrl { display: flex; gap: 14px; }
+  .p .cb { display: inline-flex; align-items: center; gap: 12px; height: 68px; padding: 0 30px; border-radius: 999px; background: rgba(255,255,255,.14); font-size: 26px; font-weight: 600; white-space: nowrap; }
+  .p .cb svg { width: 28px; height: 28px; fill: currentColor; }
+  .p .cb small { font-size: 22px; opacity: .7; font-weight: 500; }
+  .p .cb.is-f { background: #f5f5f7; color: #0a0a0c; transform: scale(1.05); }
+  .p .ctrl .gap { flex: 1; }
+
+  /* 面板：从下面升起，不透明 */
+  .p .panel { position: absolute; z-index: 5; left: 0; right: 0; bottom: 0; background: #141418; border-radius: 32px 32px 0 0; padding: 44px var(--safe-x) 72px; display: grid; align-content: start; gap: 24px; transform: translateY(100%); transition: transform 260ms var(--ease); }
+  .p .panel.open { transform: none; }
+  .p .panel h3 { font-size: 32px; font-weight: 700; display: flex; gap: 18px; align-items: baseline; }
+  .p .panel h3 small { font-size: 24px; color: var(--text-3); font-weight: 500; }
+  .p .chips { display: flex; flex-wrap: wrap; gap: 16px; }
+  .p .chip { min-width: 116px; height: 88px; padding: 0 26px; border-radius: 14px; background: var(--surface-2); display: grid; place-items: center; font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; position: relative; overflow: hidden; }
+  .p .chip.on { box-shadow: inset 0 0 0 3px rgba(255,255,255,.5); }
+  .p .chip.done { color: var(--text-3); }
+  .p .chip.is-f { background: #f5f5f7; color: #0a0a0c; transform: scale(1.06); }
+  .p .pvp { overflow: hidden; margin: -14px calc(var(--safe-x) * -1); padding: 14px 0; }
+  .p .pvp .chips { flex-wrap: nowrap; padding: 0 var(--safe-x); transition: transform 280ms var(--ease); position: relative; }
+  .p .pvp .chip { flex: none; }
+  .p .lines { display: grid; gap: 12px; }
+  .p .line { display: grid; grid-template-columns: 1fr auto auto; gap: 30px; align-items: center; height: 80px; padding: 0 30px; border-radius: 16px; background: var(--surface-2); font-size: 28px; }
+  .p .line small { font-size: 24px; color: var(--text-2); }
+  .p .line em { font-style: normal; font-size: 22px; font-weight: 700; color: var(--ok); }
+  .p .line.is-f { background: #f5f5f7; color: #0a0a0c; }
+  .p .line.is-f small { color: rgba(10,10,12,.6); }
+  .p .line.is-f em { color: #12822f; }
+
+  /* 播放中的提示 */
+  .p .pill { position: absolute; z-index: 4; left: var(--safe-x); bottom: 140px; display: flex; align-items: center; gap: 18px; height: 76px; padding: 0 16px 0 32px; border-radius: 999px; background: rgba(20,20,24,.92); font-size: 26px; opacity: 0; transform: translateY(16px); transition: opacity 200ms, transform 200ms var(--ease); }
+  .p .pill.on { opacity: 1; transform: none; }
+  .p.show-ui .pill { opacity: 0; } /* 控制栏出来时，撤销改成按钮行里的一个按钮 */
+  .p .pill .k { display: inline-flex; align-items: center; gap: 10px; height: 52px; padding: 0 22px; border-radius: 999px; background: #f5f5f7; color: #0a0a0c; font-weight: 700; }
+  .p .seek { position: absolute; z-index: 3; left: var(--safe-x); right: var(--safe-x); bottom: 60px; opacity: 0; transition: opacity 200ms; display: grid; gap: 14px; }
+  .p .seek.on { opacity: 1; }
+  .p .seek .t { justify-self: start; padding: 8px 20px; border-radius: 12px; background: rgba(20,20,24,.92); font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .p .seek .track { height: 6px; border-radius: 3px; background: rgba(255,255,255,.25); position: relative; }
+  .p .seek .track i { position: absolute; inset: 0 auto 0 0; background: #fff; border-radius: inherit; }
+  .p .spin { position: absolute; z-index: 3; left: 50%; top: 50%; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 22px; font-size: 26px; color: var(--text-2); opacity: 0; transition: opacity 200ms; }
+  .p .spin.on { opacity: 1; }
+  .p .spin i { width: 72px; height: 72px; border-radius: 50%; border: 6px solid rgba(255,255,255,.2); border-top-color: #fff; animation: rot .9s linear infinite; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+  .p .pausemark { position: absolute; z-index: 2; left: 50%; top: 50%; width: 140px; height: 140px; margin: -70px 0 0 -70px; border-radius: 50%; background: rgba(20,20,24,.7); display: grid; place-items: center; opacity: 0; transition: opacity 200ms; }
+  .p .pausemark svg { width: 56px; height: 56px; fill: #fff; }
+  .p.paused .pausemark { opacity: 1; }
+  .p.show-ui .pausemark { opacity: 0; }
+
+  .p .nextcard { position: absolute; z-index: 4; right: var(--safe-x); bottom: 140px; width: 720px; padding: 24px; border-radius: 24px; background: rgba(20,20,24,.95); display: grid; grid-template-columns: 280px 1fr; gap: 26px; align-items: center; opacity: 0; transform: translateY(16px); transition: opacity 200ms, transform 200ms var(--ease); }
+  .p .nextcard.on { opacity: 1; transform: none; }
+  .p .nextcard .art { height: 158px; border-radius: 12px; }
+  .p .nextcard small { font-size: 22px; color: var(--text-2); }
+  .p .nextcard b { display: block; font-size: 34px; margin: 2px 0 12px; }
+  .p .nextcard .row2 { display: flex; gap: 12px; align-items: center; font-size: 22px; color: var(--text-2); }
+  .p .nextcard .k { height: 46px; padding: 0 18px; border-radius: 23px; background: #f5f5f7; color: #0a0a0c; font-weight: 700; display: inline-flex; align-items: center; }
+  .p .nextcard .cd { height: 6px; border-radius: 3px; background: rgba(255,255,255,.2); margin-top: 16px; overflow: hidden; }
+  .p .nextcard .cd i { display: block; height: 100%; background: #fff; width: 100%; transform-origin: left; }
+  .p .nextcard.on .cd i { animation: cd 5s linear forwards; }
+  @keyframes cd { to { transform: scaleX(0); } }
+  .p .toast { bottom: auto; top: 90px; }
+</style>
+</head>
+<body>
+<div class="tv p" id="tv">
+  <div class="video"><div class="art" id="video"></div></div>
+  <div class="danmu" id="danmu"></div>
+  <div class="pausemark"><svg viewBox="0 0 24 24"><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg></div>
+
+  <div class="ui">
+    <div class="ttl"><b id="ttlT"></b><span id="ttlE"></span></div>
+    <div class="clock"></div>
+    <div class="bottom">
+      <div class="bar" id="bar" data-f data-act="bar" data-row="bar"><div class="track"><div class="buf" id="buf"></div><div class="done" id="done"></div><div id="ads"></div><div class="knob" id="knob"></div></div></div>
+      <div class="times"><b id="tCur"></b><span id="tLeft"></span></div>
+      <div class="ctrl" data-row="ctrl" id="ctrl"></div>
+    </div>
+  </div>
+
+  <div class="seek" id="seek"><span class="t" id="seekT"></span><div class="track"><i id="seekI"></i></div></div>
+  <div class="spin" id="spin"><i></i><span id="spinT">正在缓冲…</span></div>
+  <div class="pill" id="adPill"><span id="adText">已跳过 15 秒片头广告</span><span class="k">↑ 撤销</span></div>
+  <div class="nextcard" id="next"><div class="art" id="nextArt"></div><div><small>下一集</small><b id="nextT"></b><div class="row2"><span class="k">OK</span>立即播放　返回 留在这一集</div><div class="cd"><i></i></div></div></div>
+
+  <div class="panel" id="panel" data-modal hidden></div>
+</div>
+<script src="tv-kit.js"></script>
+<script>
+  const { F, EPISODES, CONTINUE, still } = TV;
+  const tv = document.getElementById('tv'), $ = id => document.getElementById(id);
+  const t = TV.q('t') || '雾港', f = F[t], demo = TV.q('demo');
+  const seasons = EPISODES[t] || (f.type === '剧集' ? [{ n: 1, eps: 24, aired: 24, done: 0 }] : null);
+  let season = seasons ? (seasons.find(s => s.n === +TV.q('s')) || seasons.find(s => s.cur) || seasons[0]) : null;
+  let ep = seasons ? (+TV.q('ep') || season.cur || 1) : 0;
+  const cont = CONTINUE.find(c => c.t === t);
+  const S = { dur: f.type === '剧集' ? 2842 : 7260, pos: 0, playing: true, ui: false, danmu: true, speed: 1, line: 0, adUndo: 0 };
+  // 起播位置：从记录接着看（从头看时 from=0）
+  S.pos = TV.q('from') === '0' ? 0 : (seasons ? (ep === season.cur ? Math.round(S.dur * season.p / 100) : 0) : (cont ? Math.round(S.dur * cont.p / 100) : 0));
+  if (demo === 'next') S.pos = S.dur - 22;
+  if (demo === 'ad') S.pos = 0;
+  // 广告段（来自众包指纹库）：片头一段
+  const ADS = [[0, 15]];
+
+  $('video').innerHTML = still(t);
+  const LINES = [{ n: '线路 1', site: '资源站 A', q: '1080P', ms: '120 毫秒' }, { n: '线路 2', site: '资源站 A', q: '1080P', ms: '340 毫秒' }, { n: '线路 3', site: '资源站 B', q: '720P', ms: '510 毫秒' }];
+  const fmt = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+  const epLabel = () => seasons ? `${seasons.length > 1 ? `第 ${season.n} 季 · ` : ''}第 ${ep} 集` : `${f.y} · ${f.genre}`;
+
+  function renderCtrl() {
+    const icon = S.playing ? '<svg viewBox="0 0 24 24"><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg>';
+    const hasNext = seasons && ep < season.aired;
+    $('ctrl').innerHTML = `<a class="cb" data-f data-act="play">${icon}${S.playing ? '暂停' : '播放'}</a>` +
+      (hasNext ? `<a class="cb" data-f data-act="next">下一集</a>` : '') +
+      (seasons ? `<a class="cb" data-f data-act="eps">选集</a>` : '') +
+      (S.adUndo && Date.now() - S.adUndo < 8000 ? `<a class="cb" data-f data-act="undo">撤销跳过广告</a>` : '') +
+      `<span class="gap"></span>` +
+      `<a class="cb" data-f data-act="line">${LINES[S.line].n}<small>${LINES[S.line].q}</small></a>` +
+      `<a class="cb" data-f data-act="danmu">弹幕<small>${S.danmu ? '开' : '关'}</small></a>` +
+      `<a class="cb" data-f data-act="speed">倍速<small>${S.speed === 1 ? '正常' : S.speed + '×'}</small></a>`;
+  }
+  function renderBar() {
+    const p = S.pos / S.dur * 100;
+    $('done').style.width = p + '%'; $('knob').style.left = p + '%'; $('buf').style.width = Math.min(100, p + 6) + '%';
+    $('tCur').textContent = fmt(S.pos); $('tLeft').textContent = '剩 ' + fmt(S.dur - S.pos) + ' · 共 ' + fmt(S.dur);
+    $('seekT').textContent = fmt(S.pos) + ' / ' + fmt(S.dur); $('seekI').style.width = p + '%';
+  }
+  $('ads').innerHTML = ADS.map(a => `<i class="ad" style="left:${a[0] / S.dur * 100}%;width:${Math.max(.4, (a[1] - a[0]) / S.dur * 100)}%"></i>`).join('');
+  $('ttlT').textContent = t; $('ttlE').textContent = epLabel();
+
+  // ---------- 控件显隐 ----------
+  let hideT = 0;
+  function showUI(sel) {
+    S.ui = true; tv.classList.add('show-ui'); renderCtrl();
+    TV.focus(typeof sel === 'string' ? document.querySelector(sel) : (sel || $('bar')), true);
+    bump();
+  }
+  function hideUI() { S.ui = false; tv.classList.remove('show-ui'); if (TV.cur) TV.cur.classList.remove('is-f'); }
+  function bump() { clearTimeout(hideT); hideT = setTimeout(() => { if (S.playing && $('panel').hidden) hideUI(); }, 5000); }
+
+  // ---------- 播放 ----------
+  function setPlaying(v) { S.playing = v; tv.classList.toggle('paused', !v); if (S.ui) { const a = TV.cur && TV.cur.dataset.act; renderCtrl(); if (a === 'play') TV.focus(document.querySelector('[data-act="play"]'), true); } }
+  let seekFlash = 0;
+  function seek(d) {
+    S.pos = Math.min(S.dur - 1, Math.max(0, S.pos + d)); renderBar();
+    if (!S.ui) { $('seek').classList.add('on'); clearTimeout(seekFlash); seekFlash = setTimeout(() => $('seek').classList.remove('on'), 1500); }
+  }
+  setInterval(() => {
+    if (!S.playing || buffering) return;
+    S.pos += S.speed; renderBar();
+    if (seasons && ep < season.aired && S.dur - S.pos <= 20 && !nextOn && !nextDismissed) showNext();
+    if (S.pos >= S.dur) { S.pos = S.dur; setPlaying(false); }
+  }, 1000);
+
+  // 广告：起播时命中片头广告，自动跳过，并给 6 秒撤销
+  function adSkipped() {
+    S.adUndo = Date.now(); $('adPill').classList.add('on');
+    setTimeout(() => $('adPill').classList.remove('on'), 6000);
+  }
+  function undoAd() {
+    S.pos = ADS[0][0]; renderBar(); S.adUndo = 0; $('adPill').classList.remove('on');
+    TV.toast('已撤销，从广告开头播放。这一段会标记为可能误判');
+  }
+
+  // 下一集
+  let nextOn = false, nextDismissed = false, nextT = 0;
+  function showNext() {
+    nextOn = true; $('nextArt').innerHTML = still(t, ep + 1); $('nextT').textContent = `第 ${ep + 1} 集`;
+    $('next').classList.add('on');
+    nextT = setTimeout(playNext, 5000);
+  }
+  function hideNext() { nextOn = false; clearTimeout(nextT); $('next').classList.remove('on'); }
+  function playNext() { hideNext(); loadEp(ep + 1); }
+  function loadEp(n) {
+    ep = n; S.pos = 0; nextDismissed = false; $('ttlE').textContent = epLabel(); renderBar();
+    $('video').innerHTML = still(t, n); closePanel(); hideUI();
+    buffer(1200, () => { TV.toast(`第 ${n} 集`); });
+  }
+
+  // 缓冲与换线路
+  let buffering = false;
+  function buffer(ms, done, text) {
+    buffering = true; $('spinT').textContent = text || `正在缓冲 · ${LINES[S.line].n}`; $('spin').classList.add('on');
+    setTimeout(() => { buffering = false; $('spin').classList.remove('on'); done && done(); }, ms);
+  }
+
+  // ---------- 面板 ----------
+  const panel = $('panel'); let panelFrom = null;
+  function openPanel(kind) {
+    panelFrom = kind; clearTimeout(hideT);
+    let h = '', first = null;
+    if (kind === 'eps') {
+      h = `<h3>选集<small>${seasons.length > 1 ? `第 ${season.n} 季 · ` : ''}共 ${season.eps} 集，已播 ${season.aired} 集</small></h3><div class="pvp"><div class="chips" data-row="p" data-track="96">`;
+      for (let n = 1; n <= season.aired; n++) h += `<a class="chip${n === ep ? ' on' : ''}${n <= season.done && n !== ep ? ' done' : ''}" data-f data-ep="${n}">${n}</a>`;
+      h += '</div></div>'; first = `[data-ep="${ep}"]`;
+    }
+    if (kind === 'line') {
+      h = `<h3>线路<small>测过速度，默认用最快的；卡顿或报错会自动换下一条</small></h3><div class="lines">` +
+        LINES.map((l, i) => `<a class="line" data-f data-line="${i}"><span>${l.n} · ${l.site}</span><small>${l.q} · ${l.ms}</small>${i === S.line ? '<em>正在用</em>' : '<span></span>'}</a>`).join('') + '</div>';
+      first = `[data-line="${S.line}"]`;
+    }
+    if (kind === 'speed') {
+      h = `<h3>倍速</h3><div class="chips" data-row="p">` + [0.75, 1, 1.25, 1.5, 2].map(v => `<a class="chip${v === S.speed ? ' on' : ''}" data-f data-speed="${v}">${v === 1 ? '正常' : v + '×'}</a>`).join('') + '</div>';
+      first = `[data-speed="${S.speed}"]`;
+    }
+    panel.innerHTML = h; panel.hidden = false; void panel.offsetHeight; panel.classList.add('open');
+    TV.focus(panel.querySelector(first), true);
+  }
+  function closePanel() {
+    if (panel.hidden) return;
+    panel.classList.remove('open'); panel.hidden = true;
+    if (S.ui) { TV.focus(document.querySelector(`[data-act="${panelFrom}"]`), true); bump(); }
+  }
+
+  // ---------- 按键 ----------
+  let exitArmed = 0;
+  function onKey(e) {
+    const k = e.key;
+    if (nextOn && (k === 'Enter' || k === ' ')) { if (!e.repeat) playNext(); return true; }
+    if (!panel.hidden) return false;
+    if (!S.ui) {
+      if (k === 'Enter' || k === ' ') { if (!e.repeat) { setPlaying(!S.playing); if (!S.playing) showUI('[data-act="play"]'); } return true; }
+      if (k === 'ArrowLeft' || k === 'ArrowRight') { seek((k === 'ArrowLeft' ? -10 : 10) * (e.repeat ? 3 : 1)); return true; }
+      if (k === 'ArrowUp') { if (S.adUndo && Date.now() - S.adUndo < 6000) undoAd(); else showUI(); return true; }
+      if (k === 'ArrowDown') { showUI('[data-act="play"]'); return true; }
+      return false;
+    }
+    bump();
+    if (TV.cur && TV.cur.id === 'bar' && (k === 'ArrowLeft' || k === 'ArrowRight')) { seek((k === 'ArrowLeft' ? -10 : 10) * (e.repeat ? 3 : 1)); return true; }
+    return false;
+  }
+  function onOk(el) {
+    if (!el) return;
+    const a = el.dataset.act;
+    if (a === 'play' || a === 'bar') { setPlaying(!S.playing); bump(); return; }
+    if (a === 'next') return loadEp(ep + 1);
+    if (a === 'undo') { undoAd(); renderCtrl(); return TV.focus(document.querySelector('[data-act="play"]'), true); }
+    if (a === 'eps' || a === 'line' || a === 'speed') return openPanel(a);
+    if (a === 'danmu') { S.danmu = !S.danmu; tv.classList.toggle('no-danmu', !S.danmu); renderCtrl(); TV.focus(document.querySelector('[data-act="danmu"]'), true); return; }
+    if (el.dataset.ep) { const n = +el.dataset.ep; if (n === ep) return closePanel(); return loadEp(n); }
+    if (el.dataset.line) { const i = +el.dataset.line; closePanel(); if (i === S.line) return; S.line = i; renderCtrl(); buffer(900, () => TV.toast(`已换到${LINES[i].n}，从 ${fmt(S.pos)} 接着播`)); return; }
+    if (el.dataset.speed) { S.speed = +el.dataset.speed; closePanel(); renderCtrl(); TV.focus(document.querySelector('[data-act="speed"]'), true); }
+  }
+  function onBack() {
+    if (!panel.hidden) return closePanel();
+    if (nextOn) { hideNext(); nextDismissed = true; return; }
+    if (S.ui) return hideUI();
+    if (Date.now() - exitArmed < 2000) { TV.toast('已保存进度，退出播放'); setTimeout(() => history.length > 1 ? history.back() : (location.href = 'detail.html?t=' + encodeURIComponent(t)), 500); return; }
+    exitArmed = Date.now(); TV.toast('再按一次返回退出播放');
+  }
+
+  // ---------- 弹幕（演示：几条固定的） ----------
+  const DM = ['这一集太紧张了', '前方高能', '他早就知道了吧', '配乐好评', '第二季比第一季好看', '码头那场戏拍得真好', '谁注意到那块表了', '名场面'];
+  let dmi = 0;
+  setInterval(() => {
+    if (!S.playing || !S.danmu || buffering) return;
+    const s = document.createElement('span'); s.textContent = DM[dmi++ % DM.length];
+    s.style.top = (dmi % 5) * 54 + 'px'; s.style.animationDuration = (9 + (dmi % 3)) + 's';
+    $('danmu').appendChild(s); setTimeout(() => s.remove(), 12000);
+  }, 1300);
+
+  renderBar(); renderCtrl();
+  TV.start({ first: null, onOk, onBack, onKey, onFocus() { bump(); } });
+  // 起播
+  if (demo === 'fail') buffer(1800, () => { S.line = 1; renderCtrl(); TV.toast('线路 1 连不上，已自动换到线路 2'); });
+  else if (demo === 'buffer') buffer(4000);
+  else buffer(700, () => { if (demo === 'ad' || S.pos < 20) { if (S.pos < 15) S.pos = 15; renderBar(); adSkipped(); } });
+</script>
+</body>
+</html>
