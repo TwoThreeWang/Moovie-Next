@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 首页（P0 列表页）：按设计稿「焦点舞台」——上半屏舞台，下半屏内容行 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg">
@@ -47,7 +48,10 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_marginTop="@dimen/rows_top"
-        android:clipToPadding="false" />
+        android:clipToPadding="false"
+        app:focusOutEnd="false"
+        app:focusOutFront="true" />
+    <!-- focusOutFront：第一行按 ↑ 回到顶栏（Leanback 默认不让焦点从第一行出去）；focusOutEnd：最后一行按 ↓ 停住 -->
 
     <TextView
         android:id="@+id/status"
