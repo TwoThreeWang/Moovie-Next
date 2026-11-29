@@ -457,7 +457,7 @@ class HomeActivity : BaseActivity() {
 
     private fun onRemoteResumeFocused(r: RemoteResume) {
         stage("r:${r.card.id}", "继续观看 · ${r.episodeLabel}", r.card.title, cardMeta(r.card), r.card.summary, stagePicture(r),
-            "OK 继续播放 · 剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%　长按 OK 可以移除")
+            "OK 查看详情与续播 · 剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%　长按 OK 可以移除")
     }
 
     private fun onListFocused(l: ListSummary) {
@@ -476,8 +476,8 @@ class HomeActivity : BaseActivity() {
             // 继续观看：直接起播，不经过详情页
             is Resume -> startActivity(PlayerActivity.intent(this, item.sourceKey, item.vodId, item.line, item.episode, resume = true))
             is Card -> startActivity(MediaActivity.intent(this, item.id))
-            // 继续观看：找到片源就直接起播
-            is RemoteResume -> startActivity(MediaActivity.intent(this, item.card.id, autoplay = true))
+            // 继续观看：进详情页再确认播放（不自动跳过详情页，也能拿到更多片源）
+            is RemoteResume -> startActivity(MediaActivity.intent(this, item.card.id))
             is ListSummary -> startActivity(ListActivity.intent(this, item.slug, item.title))
         }
     }

@@ -126,7 +126,7 @@ class MeActivity : BaseActivity() {
             line("还没有播放源：在手机网页的「设置 → 播放源」添加订阅后，在「账号」里退出，再重新扫码。", dim = false)
             return
         }
-        line("共 ${list.size} 个资源站，找片时用前 ${minOf(list.size, 8)} 个：", dim = false)
+        line("共 ${list.size} 个资源站：", dim = false)
         line(list.take(12).joinToString("、") { it.name } + if (list.size > 12) " 等" else "")
         val at = Account.refreshedAt(this)
         val status = line(if (at > 0) "上次从订阅地址更新：" + SimpleDateFormat("M 月 d 日 HH:mm", Locale.CHINA).format(Date(at)) else "扫码时从手机同步过来的。")
@@ -186,8 +186,8 @@ class MeActivity : BaseActivity() {
         val (today, total) = Collector.stats(this)
         toggle("空闲时帮影牛补全资料", { Prefs.contribute(this) }, { Prefs.setContribute(this, it) },
             "电视开着、没在播放、遥控器 2 分钟没动时，慢慢从豆瓣取几部作品的资料交给影牛（每天最多 60 部，豆瓣一拒绝就停）。今天 $today 部，一共 $total 部。")
-        toggle("实验：系统音频变速", { Prefs.audioTrackSpeed(this) }, { Prefs.setAudioTrackSpeed(this, it) },
-            "把倍速时的音频拉伸交给系统 AudioTrack（部分老盒子开启后可能更稳、更省 CPU，也可能破音）。默认关闭，改完下次开播生效。")
+        toggle("系统音频变速", { Prefs.audioTrackSpeed(this) }, { Prefs.setAudioTrackSpeed(this, it) },
+            "把倍速时的音频拉伸交给系统 AudioTrack（老盒子开启后能减少倍速卡顿，个别设备若出现破音可关闭）。Android 7 及以下默认开启，Android 8+ 默认关闭，改完下次开播生效。")
     }
 
     private fun about() {

@@ -1,6 +1,7 @@
 package com.moovie.tv.data
 
 import android.content.Context
+import android.os.Build
 
 /** 播放设置（「我的 → 播放设置」），只存在这台电视上。 */
 object Prefs {
@@ -20,7 +21,9 @@ object Prefs {
     fun contribute(context: Context) = prefs(context).getBoolean("contribute", true)
     fun setContribute(context: Context, on: Boolean) = prefs(context).edit().putBoolean("contribute", on).apply()
 
-    /** 实验：把倍速音频时间拉伸交给系统 AudioTrack（部分盒子可能更稳或更省 CPU）。 */
-    fun audioTrackSpeed(context: Context) = prefs(context).getBoolean("audio_track_speed", false)
+    fun audioTrackSpeedDefault() = Build.VERSION.SDK_INT <= Build.VERSION_CODES.N_MR1
+
+    /** 把倍速音频时间拉伸交给系统 AudioTrack：Android 7 及以下老盒子默认开启，新系统默认关闭。 */
+    fun audioTrackSpeed(context: Context) = prefs(context).getBoolean("audio_track_speed", audioTrackSpeedDefault())
     fun setAudioTrackSpeed(context: Context, on: Boolean) = prefs(context).edit().putBoolean("audio_track_speed", on).apply()
 }

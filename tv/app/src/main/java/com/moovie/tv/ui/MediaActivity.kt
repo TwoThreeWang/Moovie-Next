@@ -37,16 +37,14 @@ import java.util.Locale
  * 开页焦点在主按钮上，按 OK 直接播；按 ↓ 进选集。
  * 片源不让人挑：默认用最先找到的（一般也最快），集数更全的源后到时，在还没碰选集之前换过去。
  * 播放时在「线路」面板里能换到任何一个找到的片源。超过 30 集的按「1–30」「31–60」分段，焦点停在分段上就切换。
- * 从「继续观看」进来时（autoplay），找到第一个片源就直接起播。
  */
 class MediaActivity : BaseActivity() {
     companion object {
         private const val EXTRA_ID = "id"
-        private const val EXTRA_AUTOPLAY = "autoplay"
         private const val PAGE = 30
 
-        fun intent(context: Context, id: Long, autoplay: Boolean = false): Intent =
-            Intent(context, MediaActivity::class.java).putExtra(EXTRA_ID, id).putExtra(EXTRA_AUTOPLAY, autoplay)
+        fun intent(context: Context, id: Long): Intent =
+            Intent(context, MediaActivity::class.java).putExtra(EXTRA_ID, id)
     }
 
     private var media: MediaDetail? = null
@@ -55,7 +53,6 @@ class MediaActivity : BaseActivity() {
     private var sourceKey = "" // 用的是哪个片源
     private var touched = false // 碰过选集以后，不再自动换片源（免得选集在手底下变）
     private var page = 0
-    private var autoplay = false
     private var finder: Job? = null
 
     private lateinit var episodes: HorizontalGridView
@@ -78,7 +75,6 @@ class MediaActivity : BaseActivity() {
         episodes.setHorizontalSpacing((8 * resources.displayMetrics.density).toInt())
         findViewById<View>(R.id.eps).visibility = View.INVISIBLE
         findViewById<View>(R.id.btnRestart).visibility = View.GONE
-        autoplay = intent.getBooleanExtra(EXTRA_AUTOPLAY, false)
         if (Config.current == null) Config.load(this)
         status.text = "正在读取…"
         load(first = true)
@@ -86,7 +82,6 @@ class MediaActivity : BaseActivity() {
 
     override fun onRestart() {
         super.onRestart()
-        autoplay = false
         load(first = false) // 从播放器回来：进度变了，按钮和选集上的「看到哪」要更新
     }
 
@@ -164,6 +159,7 @@ class MediaActivity : BaseActivity() {
         if (sources.isEmpty()) { status.text = "还没有播放源：在手机网页的「设置 → 播放源」添加后重新扫码"; return }
         found = emptyList()
         findDone = false
+        Finder.publish(m.id, emptyList(), false)
         status.text = "正在 ${sources.size} 个资源站里找这部片…"
         bindButtons()
         finder?.cancel()
@@ -171,6 +167,7 @@ class MediaActivity : BaseActivity() {
             Finder.find(m.wanted, sources) { list, done ->
                 found = list.filter { it.vod != null }
                 findDone = done
+                Finder.publish(m.id, found, done)
                 val ok = found.size
                 status.text = when {
                     ok > 0 && !done -> "找到 $ok 个片源，还在找…（${list.size}/${sources.size}）"
@@ -181,7 +178,6 @@ class MediaActivity : BaseActivity() {
                 }
                 if (ok > 0) chooseSource()
                 bindButtons()
-                if (autoplay && ok > 0) { autoplay = false; play(resume = true); finish() }
             }
         }
     }

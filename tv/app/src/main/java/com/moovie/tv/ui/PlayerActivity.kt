@@ -23,6 +23,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
 import androidx.lifecycle.lifecycleScope
@@ -55,6 +56,7 @@ import com.moovie.tv.R
 import com.moovie.tv.data.Account
 import com.moovie.tv.data.AdSkip
 import com.moovie.tv.data.Config
+import com.moovie.tv.data.Finder
 import com.moovie.tv.data.Found
 import com.moovie.tv.data.Issue
 import com.moovie.tv.data.Match
@@ -202,6 +204,9 @@ class PlayerActivity : BaseActivity() {
     private var lastDropSampleAt = 0L
     private var lastDropTotal = 0
     private var droppedPerSec = 0
+    private var audioTrackSpeedOn = false
+    private var speedStutterStreak = 0
+    private var speedAudioHintShown = false
     private var decoder = ""
     private val triedRoutes = HashSet<Int>()
     private val streamFormats = LruCache<String, Boolean>(32)
@@ -261,6 +266,11 @@ class PlayerActivity : BaseActivity() {
             route = routes.indexOfFirst { it.vod === v && it.line == wantedLine }.coerceAtLeast(0)
             episode = intent.getIntExtra(EXTRA_EPISODE, 0).coerceIn(0, routes[route].episodes.size - 1)
             createPlayer()
+            if (mediaId > 0) {
+                lifecycleScope.launch {
+                    Finder.updatesFor(mediaId).collect { snap -> mergeFoundRoutes(snap.found) }
+                }
+            }
             val start = intent.getLongExtra(EXTRA_START_MS, -1L)
             val saved = if (intent.getBooleanExtra(EXTRA_RESUME, false)) Progress.get(this@PlayerActivity, v.key) else null
             play(when {
@@ -296,11 +306,38 @@ class PlayerActivity : BaseActivity() {
         }
     }
 
+    /** 详情页继续找到新片源时，追加到末尾（不改动当前线路序号），并即时刷新已打开的线路面板。 */
+    private fun mergeFoundRoutes(foundList: List<Found>) {
+        if (!ready || foundList.isEmpty()) return
+        val existing = HashSet<String>(routes.size)
+        for (r in routes) existing += "${r.vod.source.key}:${r.vod.id}"
+        val added = ArrayList<Route>()
+        for (f in foundList) {
+            val v = f.vod ?: continue
+            if (!existing.add("${v.source.key}:${v.id}")) continue
+            added += v.lines.indices.map { Route(v, it, f.ms) }.filter { it.episodes.isNotEmpty() }
+        }
+        if (added.isEmpty()) return
+        routes = routes + added
+        numbers = if (mediaType == "show") {
+            Issue.assign(routes.map { r -> r.episodes.map { it.label } }).map { l -> l.map { it ?: -1 } }
+        } else {
+            numbers + added.map { r -> Match.numberEpisodes(r.episodes.map { it.label }) }
+        }
+        if (sheet == Sheet.LINES) {
+            val keepIndex = sheetIndex
+            openSheet(Sheet.LINES, sheetFrom)
+            sheetIndex = keepIndex.coerceIn(0, (sheetItems.size - 1).coerceAtLeast(0))
+            renderSheet()
+        }
+    }
+
     private fun createPlayer() {
         // 视频分片也走同一个 OkHttp：Android 6 上和图片、接口一样用内置根证书
+        audioTrackSpeedOn = Prefs.audioTrackSpeed(this)
         val renderers = DefaultRenderersFactory(this)
             .setEnableDecoderFallback(true) // 硬解初始化失败时退到软解
-            .setEnableAudioTrackPlaybackParams(Prefs.audioTrackSpeed(this))
+            .setEnableAudioTrackPlaybackParams(audioTrackSpeedOn)
         val p = ExoPlayer.Builder(this, renderers)
             .setLoadControl(loadControl())
             .build()
@@ -462,6 +499,7 @@ class PlayerActivity : BaseActivity() {
         lastDropSampleAt = 0L
         lastDropTotal = 0
         droppedPerSec = 0
+        speedStutterStreak = 0
         findViewById<TextView>(R.id.title).text = vod.name
         findViewById<TextView>(R.id.episode).text = episodeLabel()
         showCenter("正在连接 · 线路 ${route + 1}")
@@ -975,6 +1013,7 @@ class PlayerActivity : BaseActivity() {
             }
             Sheet.SPEED -> {
                 speed = SPEEDS[value]
+                if (speed <= 1f) speedStutterStreak = 0
                 player?.let {
                     it.setPlaybackSpeed(speed)
                     applySpeedConstraints(it)
@@ -1095,6 +1134,19 @@ class PlayerActivity : BaseActivity() {
         droppedPerSec = ((delta * 1000.0) / elapsedMs).roundToInt()
         lastDropSampleAt = now
         lastDropTotal = total
+        if (speed > 1f && !audioTrackSpeedOn && !speedAudioHintShown && p.playbackState == Player.STATE_READY && p.isPlaying) {
+            if (droppedPerSec >= 6) {
+                speedStutterStreak++
+                if (speedStutterStreak >= 3) {
+                    speedAudioHintShown = true
+                    Toast.makeText(this, "倍速掉帧较多，可到「我的 → 播放设置」开启系统音频变速", Toast.LENGTH_LONG).show()
+                }
+            } else {
+                speedStutterStreak = 0
+            }
+        } else {
+            speedStutterStreak = 0
+        }
     }
 
     private fun updateStats(p: ExoPlayer) {

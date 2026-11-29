@@ -1,9 +1,14 @@
 package com.moovie.tv.data
 
+import android.util.LruCache
 import com.moovie.tv.net.NetError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -23,6 +28,35 @@ data class Found(val source: Source, val vod: Vod?, val ms: Long, val error: Str
 object Finder {
     private const val TIMEOUT_MS = 8_000L
     private const val MAX_CONCURRENT = 24
+    private const val MAX_RESULTS_CACHE = 8
+
+    data class Snapshot(val found: List<Found>, val done: Boolean)
+
+    private val snapshots = LruCache<Long, Snapshot>(MAX_RESULTS_CACHE)
+    private val updates = MutableSharedFlow<Long>(extraBufferCapacity = 64)
+
+    fun snapshot(mediaId: Long): Snapshot? = snapshots.get(mediaId)
+
+    fun publish(mediaId: Long, found: List<Found>, done: Boolean) {
+        if (mediaId <= 0L) return
+        snapshots.put(mediaId, Snapshot(found, done))
+        updates.tryEmit(mediaId)
+    }
+
+    /** 先发出当前已找到的片源，再持续转发同一部片后续到达的结果，找完后结束。 */
+    fun updatesFor(mediaId: Long): Flow<Snapshot> = flow {
+        val initial = snapshot(mediaId)
+        if (initial != null) {
+            emit(initial)
+            if (initial.done) return@flow
+        }
+        updates.first { id ->
+            if (id != mediaId) return@first false
+            val snap = snapshot(mediaId) ?: return@first false
+            emit(snap)
+            snap.done
+        }
+    }
 
     /** 并行查所有源，每查完一个调一次 onUpdate（找到的在前，快的在前）。返回最终结果。 */
     suspend fun find(wanted: Wanted, sources: List<Source>, onUpdate: (List<Found>, Boolean) -> Unit): List<Found> = coroutineScope {
