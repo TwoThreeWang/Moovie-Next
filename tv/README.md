@@ -157,16 +157,27 @@ P0 验证包怎么编译、安装、测试，见 [p0/README.md](p0/README.md)。
 
 ### 发布新版本
 
-1. GitHub Actions 的「TV 安装包」编译出 APK（versionCode 是运行编号，每次都比上次大）。正式发布前在仓库 Secrets 里配好固定签名（见 [p0/README.md](p0/README.md)），否则电视上没法覆盖安装、自动更新会失败。
-2. 把 APK 放到能用 https 下载的地方，记下 SHA-256（运行页的摘要里有）。
-3. 改服务器上的 `TV_VERSION_FILE`（默认 `data/tv-version.json`），不用重启：
+安装包发在 GitHub Release 上（不用登录就能下载、不会过期），由 `.github/workflows/tv-android.yml` 自动完成：
+
+1. 第一次发布前，在仓库 Secrets 里配好固定签名（见 [p0/README.md](p0/README.md)）。没配的话发布会直接失败：用调试签名发出去的版本，以后的版本都没法覆盖安装。
+2. 打一个 `tv-v` 开头的标签推上去，标签的说明文字就是这一版的更新说明：
+
+```bash
+git tag -a tv-v0.2.0 -m "这一版改了什么"
+git push origin tv-v0.2.0
+```
+
+3. Actions 跑完后会出现 Release「电视版 0.2.0」，附件是 `moovie-tv-0.2.0.apk` 和 `moovie-tv.apk`（后者让 `/releases/latest/download/moovie-tv.apk` 永远指向最新版）。运行摘要和 Release 说明里都有现成的 `tv-version.json` 内容。
+4. 把它写进服务器上的 `TV_VERSION_FILE`（默认 `data/tv-version.json`），不用重启。网站的电视版页面（`/tv/app`）和电视上的自动更新就会用这一版：
 
 ```json
-{"version_code": 12, "version_name": "0.2.12", "apk_url": "https://.../moovie-tv-0.2.12.apk",
+{"version_code": 15, "version_name": "0.2.0", "apk_url": "https://github.com/…/releases/download/tv-v0.2.0/moovie-tv-0.2.0.apk",
  "sha256": "…64 位十六进制…", "min_version_code": 0, "notes": "这一版改了什么"}
 ```
 
-`min_version_code` 填了以后，比它旧的电视打开就会要求升级（接口改了、旧版有严重问题时才用）。
+`version_code` 是 Actions 的运行编号，每次都比上次大。`min_version_code` 填了以后，比它旧的电视打开就会要求升级（接口改了、旧版有严重问题时才用）。
+
+国内的盒子直接访问 GitHub 的下载地址可能很慢或者连不上（电视会核对 SHA-256，下坏了不会装，只是升级不了）。如果自动更新经常失败，再在自己的站点上加一个镜像地址。
 
 ### 开发版
 

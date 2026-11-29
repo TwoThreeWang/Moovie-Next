@@ -23,7 +23,8 @@ android {
         buildConfigField("boolean", "DEV_TOOLS", devTools.toString())
         // 自动更新按 versionCode 比新旧：CI 用运行编号，每次编译都比上一次大
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-        versionName = "0.2.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+        // 正式版的版本名来自标签（tv-v0.2.0 → 0.2.0，见 .github/workflows/tv-android.yml）；平时按运行编号
+        versionName = System.getenv("TV_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.2.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
 
     buildFeatures { buildConfig = true }

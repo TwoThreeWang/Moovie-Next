@@ -21,7 +21,7 @@ P0 要验证的四件事（TLS 连通性、播放链路、遥控器响应、内�
 
 - 推送改动了 `tv/` 代码的提交会自动编译；也可以在仓库的 Actions 页面选「TV 安装包」手动运行。
 - 运行页的摘要里有安装包体积、v1 / v2 签名检查和 SHA-256；缺 v1 签名（Android 6 装不上）会直接判失败。
-- APK 在运行页底部的 Artifacts 里下载（保存 14 天），解压出 `app-release.apk`。
+- APK 在运行页底部的 Artifacts 里下载（保存 14 天），解压出 `app-release.apk`。这是测试用的；正式版用 `tv-v` 标签发布到 GitHub Release，见 [../README.md](../README.md) 第 8 节。
 - 目标体积在 10 MB 以内（只打 `armeabi-v7a` 和 `arm64-v8a` 两种 CPU 架构）。
 
 **固定签名（建议配）**：不配的话每次用 CI 机器临时生成的调试签名，盒子上覆盖安装会失败，要先卸载（卸载会清掉配置和进度）。在仓库 Settings → Secrets and variables → Actions 里加四项：
