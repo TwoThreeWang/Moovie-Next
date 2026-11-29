@@ -21,6 +21,9 @@ object Net {
 
     const val USER_AGENT = "Mozilla/5.0 (Linux; Android 6.0; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36 MoovieTV/0.1"
 
+    // 网页播放使用浏览器自身的 UA；TV 播放请求统一用项目的桌面 Chrome UA。
+    const val PLAYBACK_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+
     fun init(context: Context) {
         // 系统信任库要在插入 Conscrypt 之前取，取到的才是系统自己的那份
         val system = Tls.systemTrustManager()

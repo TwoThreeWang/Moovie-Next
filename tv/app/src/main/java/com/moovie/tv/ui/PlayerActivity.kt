@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -12,6 +13,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
+import android.util.LruCache
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -24,17 +26,27 @@ import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.hls.HlsDataSourceFactory
+import androidx.media3.exoplayer.hls.HlsManifest
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.ui.PlayerView
@@ -56,9 +68,16 @@ import com.moovie.tv.net.Net
 import com.moovie.tv.net.NetError
 import com.moovie.tv.net.TvApi
 import kotlinx.coroutines.launch
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 /**
@@ -69,7 +88,7 @@ import kotlin.math.roundToInt
  * 播放器里不用系统焦点，焦点在哪由这里自己记、自己画，按键行为是确定的。
  *
  * 线路：详情页找到的所有片源（Finder）都会交过来，每个片源的每一条播放列表算一条线路。
- * 起播 8 秒没画面、播放出错时，自动换下一条有这一集的线路。
+ * 起播超时或播放失败后，自动换下一条有这一集的线路。
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : BaseActivity() {
@@ -85,7 +104,6 @@ class PlayerActivity : BaseActivity() {
         private const val EXTRA_TYPE = "type"
         private const val EXTRA_START_MS = "start_ms"
         private const val EXTRA_OTHERS = "others"
-        private const val STARTUP_TIMEOUT_MS = 8_000L
         private const val HIDE_MS = 5_000L
         private val SPEEDS = floatArrayOf(0.75f, 1f, 1.25f, 1.5f, 2f)
 
@@ -183,6 +201,20 @@ class PlayerActivity : BaseActivity() {
     private var dropped = 0
     private var decoder = ""
     private val triedRoutes = HashSet<Int>()
+    private val streamFormats = LruCache<String, Boolean>(32)
+    private var attemptNumber = 0
+    private var attempt: PlaybackAttempt? = null
+    private var probeCall: Call? = null
+    private var retriedRoute = false
+
+    private class PlaybackAttempt(
+        val id: String,
+        val url: String,
+        val positionMs: Long,
+        val startup: PlaybackStartup,
+    ) {
+        var hls: Boolean? = null
+    }
     private var backPressedAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -263,22 +295,27 @@ class PlayerActivity : BaseActivity() {
 
     private fun createPlayer() {
         // 视频分片也走同一个 OkHttp：Android 6 上和图片、接口一样用内置根证书
-        val http = OkHttpDataSource.Factory(Net.client)
-        val data = DefaultDataSource.Factory(this, http)
         val p = ExoPlayer.Builder(this, DefaultRenderersFactory(this).setEnableDecoderFallback(true)) // 硬解初始化失败时退到软解
-            // 慢的源一个分片可能要重试几次：多重试几次再算出错，免得频繁换线路
-            .setMediaSourceFactory(DefaultMediaSourceFactory(data).setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6)))
             .setLoadControl(loadControl())
             .build()
         p.setPlaybackSpeed(speed)
         findViewById<PlayerView>(R.id.video).player = p
         p.addListener(object : Player.Listener {
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                val active = attempt ?: return
+                if (p.currentMediaItem?.mediaId == active.id && p.currentManifest is HlsManifest) {
+                    active.startup.playlistLoaded(SystemClock.uptimeMillis())
+                }
+            }
+
             override fun onRenderedFirstFrame() {
+                val active = attempt ?: return
+                if (p.currentMediaItem?.mediaId != active.id) return
                 if (firstFrameMs < 0) {
                     firstFrameMs = SystemClock.uptimeMillis() - startedAt
                     Metrics.event("first_frame_ms", "$firstFrameMs ${vod.source.key} ${host()}")
                 }
-                ui.removeCallbacks(startupWatchdog)
+                stopStartup()
                 hideCenter()
             }
 
@@ -302,9 +339,33 @@ class PlayerActivity : BaseActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val active = attempt ?: return
+                if (p.currentMediaItem?.mediaId != active.id) return
+                val status = generateSequence<Throwable>(error) { it.cause }.take(12)
+                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
                 val info = NetError.describe(error.cause ?: error)
-                Metrics.event("play_error", "${error.errorCodeName} ${info.kind} ${host()}")
-                failover("播放出错（${info.text}）")
+                Metrics.event("play_error", "${error.errorCodeName} ${info.kind} ${host()} ${status ?: ""}".trimEnd())
+                val liveWindow = error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
+                val temporary = when (error.errorCode) {
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                        info.kind !in arrayOf(NetError.Kind.CLOCK, NetError.Kind.EXPIRED, NetError.Kind.UNTRUSTED, NetError.Kind.TLS)
+                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> status in listOf(408, 500, 502, 503, 504)
+                    else -> false
+                }
+                val now = SystemClock.uptimeMillis()
+                val duringStartup = active.startup.watching
+                val deadline = if (duringStartup) active.startup.hardDeadline else now + PlaybackStartup.MAX_MS
+                if (!retriedRoute && (temporary || liveWindow) && now < deadline) {
+                    retriedRoute = true
+                    if (!duringStartup) startedAt = now
+                    Metrics.event("play_retry", "${error.errorCodeName} ${host()}")
+                    val position = if (liveWindow) C.TIME_UNSET else p.currentPosition
+                    startAttempt(position, p.playWhenReady, deadline, active.hls)
+                } else {
+                    val reason = status?.let { "服务器返回 HTTP $it" } ?: info.text
+                    failover("播放出错（$reason）")
+                }
             }
         })
         p.addAnalyticsListener(object : AnalyticsListener {
@@ -375,31 +436,150 @@ class PlayerActivity : BaseActivity() {
     }
 
     private fun play(startMs: Long) {
+        retriedRoute = false
+        resetAds()
+        val deadline = SystemClock.uptimeMillis() + PlaybackStartup.MAX_MS
+        startAttempt(startMs, true, deadline)
+    }
+
+    private fun startAttempt(positionMs: Long, autoPlay: Boolean, deadline: Long, knownHls: Boolean? = null) {
         val p = player ?: return
+        stopStartup()
+        val active = PlaybackAttempt((++attemptNumber).toString(), current().url, positionMs,
+            PlaybackStartup(SystemClock.uptimeMillis(), deadline))
+        attempt = active
+        p.stop()
+        p.playWhenReady = autoPlay
         firstFrameMs = -1
         dropped = 0
         findViewById<TextView>(R.id.title).text = vod.name
         findViewById<TextView>(R.id.episode).text = episodeLabel()
-        p.setMediaItem(MediaItem.fromUri(current().url), startMs)
-        p.prepare()
-        p.playWhenReady = true
-        prepareAds(current().url)
         showCenter("正在连接 · 线路 ${route + 1}")
         if (uiShown) renderButtons()
-        ui.removeCallbacks(startupWatchdog)
-        ui.postDelayed(startupWatchdog, STARTUP_TIMEOUT_MS)
+        ui.post(startupWatchdog)
+
+        val uri = Uri.parse(active.url)
+        val extension = uri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase(Locale.ROOT)
+        val hls = knownHls ?: streamFormats.get(active.url) ?: when (extension) {
+            "m3u8" -> true
+            "mp4", "m4v", "webm", "mkv", "mov", "mpd", "ts", "mp3", "aac" -> false
+            else -> null
+        }
+        if (hls != null || (uri.scheme != "http" && uri.scheme != "https")) {
+            prepareSource(active, hls)
+        } else {
+            probeStream(active)
+        }
     }
 
-    /** 起播 8 秒还没出画面：换下一条有这一集的线路。 */
-    private val startupWatchdog = Runnable {
-        Metrics.event("startup_timeout", host())
-        failover("8 秒没出画面")
+    /** CMS 有时给出没有扩展名的播放地址。只读响应的开头，缓存这个完整地址的格式。 */
+    private fun probeStream(active: PlaybackAttempt) {
+        val url = active.url.toHttpUrlOrNull()
+        if (url == null) {
+            prepareSource(active, null)
+            return
+        }
+        val request = Request.Builder().url(url)
+            .header("User-Agent", Net.PLAYBACK_USER_AGENT)
+            .header("Range", "bytes=0-511").build()
+        val call = Net.client.newCall(request)
+        probeCall = call
+        call.timeout().timeout(3, TimeUnit.SECONDS)
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = useFormat(null)
+
+            override fun onResponse(call: Call, response: Response) {
+                val hls = response.use {
+                    if (!it.isSuccessful) null else try {
+                        detectHls(it.header("Content-Type"), it.peekBody(512L).string())
+                    } catch (_: IOException) {
+                        null
+                    }
+                }
+                useFormat(hls)
+            }
+
+            private fun useFormat(hls: Boolean?) {
+                ui.post {
+                    if (attempt !== active || probeCall !== call) return@post
+                    probeCall = null
+                    if (hls != null) streamFormats.put(active.url, hls)
+                    prepareSource(active, hls)
+                }
+            }
+        })
+    }
+
+    private fun prepareSource(active: PlaybackAttempt, hls: Boolean?) {
+        val p = player ?: return
+        active.hls = hls
+        active.startup.requiresPlaylist = hls == true
+        val http = OkHttpDataSource.Factory(Net.client).setUserAgent(Net.PLAYBACK_USER_AGENT)
+        val data = DefaultDataSource.Factory(this, http).setTransferListener(object : TransferListener {
+            override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+            override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+            override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) {}
+            override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+                if (active.startup.watching) active.startup.bytesReceived(SystemClock.uptimeMillis())
+            }
+        })
+        val item = MediaItem.Builder().setUri(active.url).setMediaId(active.id)
+        val errors = DefaultLoadErrorHandlingPolicy(6)
+        val factory = if (hls == true) {
+            item.setMimeType(MimeTypes.APPLICATION_M3U8)
+            val metadata = DefaultDataSource.Factory(this, http)
+            // 清单刷新和密钥下载不算分片进度。
+            HlsMediaSource.Factory(HlsDataSourceFactory { type ->
+                if (type == C.DATA_TYPE_MEDIA) data.createDataSource() else metadata.createDataSource()
+            }).setLoadErrorHandlingPolicy(errors)
+        } else {
+            DefaultMediaSourceFactory(data).setLoadErrorHandlingPolicy(errors)
+        }
+        p.setMediaSource(factory.createMediaSource(item.build()), active.positionMs)
+        p.prepare()
+        if (hls == true && !retriedRoute) prepareAds(active.url)
+    }
+
+    private val startupWatchdog = object : Runnable {
+        override fun run() {
+            val tracker = attempt?.startup ?: return
+            if (!tracker.watching) return
+            val now = SystemClock.uptimeMillis()
+            val timeout = tracker.timeout(now)
+            if (timeout != null) {
+                Metrics.event("startup_timeout", "${host()} ${timeout.name.lowercase(Locale.ROOT)}")
+                failover(when (timeout) {
+                    PlaybackStartup.Timeout.OPENING -> "打开播放地址超时"
+                    PlaybackStartup.Timeout.STALLED -> "起播时连续 10 秒没有播放数据"
+                    PlaybackStartup.Timeout.TOTAL -> "40 秒内没出画面"
+                })
+                return
+            }
+            ui.postDelayed(this, minOf(1_000L, tracker.hardDeadline - now))
+        }
+    }
+
+    private fun stopStartup() {
+        attempt?.startup?.stop()
+        ui.removeCallbacks(startupWatchdog)
+        probeCall?.cancel()
+        probeCall = null
+    }
+
+    private fun positionForSwitch(): Long {
+        val active = attempt ?: return player?.currentPosition ?: 0L
+        val p = player ?: return 0L
+        return if (p.currentMediaItem?.mediaId == active.id) p.currentPosition else active.positionMs.coerceAtLeast(0L)
     }
 
     private fun failover(reason: String) {
+        stopStartup()
+        ui.removeCallbacks(slowBuffer)
         triedRoutes += route
         val next = routes.indices.firstOrNull { it !in triedRoutes && episodeIn(it) >= 0 }
         if (next == null) {
+            attempt = null
+            player?.stop()
             showCenter("$reason，所有线路都试过了。\n按返回键退出，可以在「我的」里打开「连通性自检」看是哪一步不通。", spin = false)
             return
         }
@@ -409,7 +589,7 @@ class PlayerActivity : BaseActivity() {
 
     private fun switchRoute(target: Int, keepPosition: Boolean) {
         val mapped = episodeIn(target)
-        val position = if (mapped >= 0 && keepPosition) player?.currentPosition ?: 0L else 0L
+        val position = if (mapped >= 0 && keepPosition) positionForSwitch() else 0L
         route = target
         episode = if (mapped >= 0) mapped else episode.coerceIn(0, routes[route].episodes.size - 1)
         startedAt = SystemClock.uptimeMillis()
@@ -921,12 +1101,15 @@ class PlayerActivity : BaseActivity() {
 
     // ---------------- 广告 ----------------
 
-    private fun prepareAds(url: String) {
+    private fun resetAds() {
         adsToken++
         ads = emptyList()
         bar.ads = emptyList()
         hideAdBox()
         cancelCountdown()
+    }
+
+    private fun prepareAds(url: String) {
         val token = adsToken
         lifecycleScope.launch {
             val found = runCatching { AdSkip.prepare(this@PlayerActivity, url) }.getOrDefault(emptyList())
@@ -1067,6 +1250,7 @@ class PlayerActivity : BaseActivity() {
     }
 
     override fun onDestroy() {
+        stopStartup()
         ui.removeCallbacksAndMessages(null)
         player?.release()
         player = null

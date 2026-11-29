@@ -251,7 +251,6 @@ object AdSkip {
 
     /** 下载播放清单并分析，主清单先挑码率最高的一路。返回候选片段（带上在列表里的状态）。 */
     suspend fun prepare(context: Context, url: String): List<Candidate> = withContext(Dispatchers.IO) {
-        if (!Regex("\\.m3u8(\\?|#|$)", RegexOption.IGNORE_CASE).containsMatchIn(url)) return@withContext emptyList()
         var (text, final) = fetch(url) ?: return@withContext emptyList()
         if (isMaster(text)) {
             val variant = pickVariant(text, final) ?: return@withContext emptyList()
@@ -265,7 +264,7 @@ object AdSkip {
     }
 
     private fun fetch(url: String): Pair<String, String>? = runCatching {
-        Net.client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+        Net.client.newCall(Request.Builder().url(url).header("User-Agent", Net.PLAYBACK_USER_AGENT).build()).execute().use { response ->
             if (!response.isSuccessful) null else (response.body?.string().orEmpty() to response.request.url.toString())
         }
     }.getOrNull()
