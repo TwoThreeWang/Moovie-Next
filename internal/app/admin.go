@@ -145,7 +145,7 @@ func (a *App) adminDashboard(c *gin.Context) {
 		"Mail": a.Mail.Enabled(), "DoubanProxy": a.Config.DoubanProxy != "",
 		"DoubanLane": doubanLane, "Backlog": backlog,
 		"Users": userCount, "MediaTotal": total, "MediaComplete": complete, "MediaHidden": hidden, "MediaEmbedded": embedded,
-		"Jobs": jobCounts, "OpenFeedback": openFeedback, "PendingCollections": pendingCollections,
+		"Jobs": jobCounts, "OpenFeedback": openFeedback, "PendingCollections": pendingCollections, "PendingTotal": openFeedback + pendingCollections,
 		"Fingerprints": fingerprints, "FingerprintsConfirmed": confirmed, "FingerprintsRejected": rejected,
 		"TMDB": a.Ingest.TMDB.Enabled(), "AI": a.Ingest.AI.Enabled(), "Embedder": a.Ingest.Embedder.Enabled(),
 	})

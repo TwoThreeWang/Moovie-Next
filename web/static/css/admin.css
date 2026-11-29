@@ -4,6 +4,21 @@
 .admin-tools { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .admin-tools .form.inline { flex: 1; min-width: 260px; max-width: 520px; }
 .admin .card-panel { max-width: none; }
+/* 概览汇总卡：四组卡片，主数字顶对齐，明细左右分栏不换行错位 */
+.admin-kpis { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0 var(--gutter) 18px; }
+@media (min-width: 720px) { .admin-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1200px) { .admin-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.admin-kpi { padding: 18px; border-radius: var(--r-m); background: var(--surface); display: grid; grid-template-rows: auto 1fr; gap: 14px; align-content: start; min-width: 0; }
+.admin-kpi-head { display: grid; gap: 2px; align-content: start; }
+.admin-kpi-label { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.admin-kpi-num { font-size: clamp(26px, 1.6vw + 20px, 38px); line-height: 1.15; letter-spacing: -.03em; font-variant-numeric: tabular-nums; margin-top: 4px; }
+.admin-kpi-sub { font-size: 12.5px; color: var(--text-3); }
+.admin-kpi-rows { margin: 0; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; align-content: start; font-size: 13px; }
+.admin-kpi-rows > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 10px; }
+.admin-kpi-rows dt { color: var(--text-3); }
+.admin-kpi-rows dd { margin: 0; margin-left: auto; color: var(--text-2); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.admin-kpi-rows a { color: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--text-3); }
+.admin-kpi-rows a:hover { color: var(--text); text-decoration-color: var(--text); }
 .table-wrap { overflow-x: auto; padding: 0 var(--gutter); }
 .table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 640px; }
 .table th { text-align: left; font-weight: 600; color: var(--text-3); font-size: 12.5px; padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }

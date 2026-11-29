@@ -1,18 +1,35 @@
 {{define "content"}}<main class="admin">{{template "admin_nav" .}}
-<div class="stats pad">
-<div><b>{{.Users}}</b><span>用户</span></div>
-<div><b>{{.TVStats.Users}}</b><span>电视版用户（{{.TVStats.Devices}} 台设备，7 天活跃 {{.TVStats.Active7d}} · 30 天 {{.TVStats.Active30d}}）</span></div>
-<div><b>{{.ExtStats.Users}}</b><span>插件用户（{{.ExtStats.Devices}} 个连接，7 天活跃 {{.ExtStats.Active7d}} · 30 天 {{.ExtStats.Active30d}}）</span></div>
-<div><b>{{.MediaTotal}}</b><span>作品</span></div>
-<div><b>{{.MediaComplete}}</b><span>资料完整</span></div>
-<div><b>{{.MediaHidden}}</b><span>已隐藏</span></div>
-<div><b>{{.MediaEmbedded}}</b><span>有向量</span></div>
-<div><b>{{.Shorts}}</b><span>其中短剧（{{.ShortsComplete}} 部资料完整，{{.ShortsWaiting}} 部待抓）</span></div>
-<div><b>{{.OpenFeedback}}</b><span><a href="/admin/feedback">待回复反馈</a></span></div>
-<div><b>{{.PendingCollections}}</b><span><a href="/admin/collections">待审核片单</a></span></div>
-<div><b>{{.FingerprintsConfirmed}}</b><span>已确认广告指纹</span></div>
-<div><b>{{.Fingerprints}}</b><span>指纹总数（{{.FingerprintsRejected}} 个已否认）</span></div>
+<section class="admin-kpis" aria-label="核心数据概览">
+<div class="admin-kpi">
+  <div class="admin-kpi-head"><span class="admin-kpi-label">用户与客户端</span><b class="admin-kpi-num">{{.Users}}</b><span class="admin-kpi-sub">注册用户</span></div>
+  <dl class="admin-kpi-rows">
+    <div><dt>电视版用户</dt><dd>{{.TVStats.Users}} 人 · {{.TVStats.Devices}} 台（7 天 {{.TVStats.Active7d}} / 30 天 {{.TVStats.Active30d}}）</dd></div>
+    <div><dt>插件用户</dt><dd>{{.ExtStats.Users}} 人 · {{.ExtStats.Devices}} 个（7 天 {{.ExtStats.Active7d}} / 30 天 {{.ExtStats.Active30d}}）</dd></div>
+  </dl>
 </div>
+<div class="admin-kpi">
+  <div class="admin-kpi-head"><span class="admin-kpi-label">作品库</span><b class="admin-kpi-num">{{.MediaTotal}}</b><span class="admin-kpi-sub">全部作品</span></div>
+  <dl class="admin-kpi-rows">
+    <div><dt>资料完整</dt><dd>{{.MediaComplete}}</dd></div>
+    <div><dt>有向量 / 已隐藏</dt><dd>{{.MediaEmbedded}} / {{.MediaHidden}}</dd></div>
+    <div><dt>其中短剧</dt><dd>{{.Shorts}}（完整 {{.ShortsComplete}} · 待抓 {{.ShortsWaiting}}）</dd></div>
+  </dl>
+</div>
+<div class="admin-kpi">
+  <div class="admin-kpi-head"><span class="admin-kpi-label">广告指纹</span><b class="admin-kpi-num">{{.Fingerprints}}</b><span class="admin-kpi-sub">指纹总数</span></div>
+  <dl class="admin-kpi-rows">
+    <div><dt>已确认广告指纹</dt><dd>{{.FingerprintsConfirmed}}</dd></div>
+    <div><dt>已否认</dt><dd>{{.FingerprintsRejected}}</dd></div>
+  </dl>
+</div>
+<div class="admin-kpi">
+  <div class="admin-kpi-head"><span class="admin-kpi-label">待处理</span><b class="admin-kpi-num">{{.PendingTotal}}</b><span class="admin-kpi-sub">需要处理</span></div>
+  <dl class="admin-kpi-rows">
+    <div><dt><a href="/admin/feedback">待回复反馈</a></dt><dd><a href="/admin/feedback">{{.OpenFeedback}}</a></dd></div>
+    <div><dt><a href="/admin/collections">待审核片单</a></dt><dd><a href="/admin/collections">{{.PendingCollections}}</a></dd></div>
+  </dl>
+</div>
+</section>
 {{if .Trends}}<section class="card-panel trends30"><h2>最近 30 天</h2>
 <div class="spark-grid">{{range .Trends}}<div class="spark-card"><div class="spark-head"><b>{{.Label}}</b><span class="dim">今天 {{.Today}} · 30 天共 {{.Total}}</span></div>
 <div class="spark" role="img" aria-label="{{.Label}}：最近 30 天每天的数量">{{range .Bars}}<i style="--h:{{.}}%"></i>{{end}}</div></div>{{end}}</div></section>{{end}}
