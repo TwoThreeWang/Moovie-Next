@@ -701,16 +701,16 @@ main:not(.narrow, .detail) .comments { max-width: none; }
 #author-collections { scroll-margin-top: calc(var(--nav-h) + 16px); }
 
 /* ---------- 自托管广告（partials/ads.html）：每条高 60px，竖着往下排 ---------- */
-.side-ads { display: grid; gap: 8px; min-width: 0; }
-.d-aside .side-ads { padding: 0 var(--gutter); }
-@media (min-width: 1200px) { .d-aside .side-ads { padding: 0; } }
-.ad { position: relative; height: 60px; border-radius: 12px; overflow: hidden; background: var(--surface); }
-.ad > a { display: block; height: 100%; }
-.ad img { display: block; width: 100%; height: 60px; object-fit: cover; }
-.ad-text { display: flex; align-items: center; height: 100%; padding: 0 46px 0 14px; font-size: 14px; line-height: 1.35; color: var(--text-2); }
-.ad-text > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.ad > a .ad-text { color: var(--text); }
-.ad-tag { position: absolute; top: 4px; right: 4px; padding: 1px 5px; border-radius: 4px; font-size: 10px; line-height: 1.4; background: rgba(0, 0, 0, .55); color: rgba(255, 255, 255, .78); pointer-events: none; }
-@media (hover: hover) and (pointer: fine) { .ad > a:hover .ad-text { color: var(--text); background: var(--surface-2); } }
+.side-picks { display: grid; gap: 8px; min-width: 0; }
+.d-aside .side-picks { padding: 0 var(--gutter); }
+@media (min-width: 1200px) { .d-aside .side-picks { padding: 0; } }
+.side-pick { position: relative; height: 60px; border-radius: 12px; overflow: hidden; background: var(--surface); }
+.side-pick > a { display: block; height: 100%; }
+.side-pick img { display: block; width: 100%; height: 60px; object-fit: cover; }
+.side-pick-text { display: flex; align-items: center; height: 100%; padding: 0 46px 0 14px; font-size: 14px; line-height: 1.35; color: var(--text-2); }
+.side-pick-text > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.side-pick > a .side-pick-text { color: var(--text); }
+.side-pick-mark { position: absolute; top: 4px; right: 4px; padding: 1px 5px; border-radius: 4px; font-size: 10px; line-height: 1.4; background: rgba(0, 0, 0, .55); color: rgba(255, 255, 255, .78); pointer-events: none; }
+@media (hover: hover) and (pointer: fine) { .side-pick > a:hover .side-pick-text { color: var(--text); background: var(--surface-2); } }
 /* 电视版下载区的 SHA-256 很长：允许在任意位置换行，手机上不撑出横向滚动 */
 .tv-download .key { display: inline; white-space: normal; word-break: break-all; }

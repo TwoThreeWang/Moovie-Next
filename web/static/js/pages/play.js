@@ -19,7 +19,7 @@ import { castMode, castErrorText } from '../lib/cast.js';
 const d = document;
 const pl = d.getElementById('pl'), vp = d.getElementById('vp'), v = vp.querySelector('video');
 const q = (s) => vp.querySelector(s);
-const bar = q('#vp-bar'), hint = q('#vp-hint'), nextCard = q('#vp-next'), menu = q('#vp-menu'), message = q('#vp-msg'), adBox = q('#vp-ad');
+const bar = q('#vp-bar'), hint = q('#vp-hint'), nextCard = q('#vp-next'), menu = q('#vp-menu'), message = q('#vp-msg'), adBox = q('#vp-tip');
 const settings = q('#vp-settings');
 const srcBox = d.getElementById('src'), srcStatus = d.getElementById('src-status'), epGrid = d.getElementById('ep-grid');
 const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -1160,7 +1160,7 @@ bar.addEventListener('keydown', (ev) => {
 // 触屏：单击显隐控件，双击两侧快退快进，横滑拖进度，全屏时右侧竖滑调亮度。
 // 鼠标：单击播放或暂停，双击全屏。
 
-const isControl = (el) => el.closest('button, a, .vp-bar, .vp-menu, .vp-msg, .vp-ad, input');
+const isControl = (el) => el.closest('button, a, .vp-bar, .vp-menu, .vp-msg, .vp-tip, input');
 let gesture = null, tapTimer = 0, lastTap = 0, lastTapSide = 0;
 const sideOf = (x) => {
   const rect = vp.getBoundingClientRect(), p = (x - rect.left) / rect.width;

@@ -1671,12 +1671,13 @@ func TestShortDramaPages(t *testing.T) {
 }
 
 // 侧栏广告：管理员在后台添加、修改、删除；详情页信息下方、播放页弹幕下方按排序号竖着显示，关着的不显示。
+// 渲染出的类名、rel、图片地址都避开广告拦截插件的过滤规则。
 func TestSideAds(t *testing.T) {
 	s := newSite(t)
 	s.register("evan")
 	film := s.seedMedia("36000003", "有广告的电影", media.TypeMovie, nil)
 	detail, play := "/m/"+itoa(film), "/play/"+itoa(film)
-	if strings.Contains(s.get(detail).body, `class="side-ads"`) {
+	if strings.Contains(s.get(detail).body, `class="side-picks"`) {
 		t.Fatal("还没设置广告时不应该有广告位")
 	}
 
@@ -1691,29 +1692,48 @@ func TestSideAds(t *testing.T) {
 	add(url.Values{"enabled": {"on"}, "kind": {"text"}, "text": {"文字广告在上面"}, "position": {"1"}})
 	add(url.Values{"kind": {"text"}, "text": {"关着的广告"}, "position": {"0"}})
 
+	list, _ := s.app.Ads.List(context.Background(), ads.Sidebar)
+	if len(list) != 3 {
+		t.Fatalf("应该有 3 条广告: %+v", list)
+	}
+	imgID := list[2].ID
+	imgSrcPattern := regexp.MustCompile(`/media-img/` + itoa(imgID) + `\?v=[0-9a-f]{8}`)
+
 	for _, path := range []string{detail, play} {
 		body := s.get(path).body
-		block := regexp.MustCompile(`(?s)<aside class="side-ads".*?</aside>`).FindString(body)
+		block := regexp.MustCompile(`(?s)<aside class="side-picks".*?</aside>`).FindString(body)
 		if block == "" {
 			t.Fatalf("%s 应该有广告位", path)
 		}
-		textAt, imageAt := strings.Index(block, "文字广告在上面"), strings.Index(block, "banner.jpg")
-		if textAt < 0 || imageAt < 0 || textAt > imageAt || strings.Contains(block, "关着的广告") {
+		loc := imgSrcPattern.FindStringIndex(block)
+		textAt := strings.Index(block, "文字广告在上面")
+		if textAt < 0 || loc == nil || textAt > loc[0] || strings.Contains(block, "关着的广告") {
 			t.Errorf("%s 应该按排序号显示两条开着的广告:\n%s", path, block)
 		}
-		for _, want := range []string{`href="https://shop.example.com/?a=1&amp;b=2"`, `rel="sponsored noopener nofollow"`, `data-no-prerender`,
-			`alt="图片说明"`, `referrerpolicy="no-referrer"`, `data-fallback="off"`, `>广告</span>`} {
+		if strings.Contains(block, "ads.example.com") || strings.Contains(block, "banner.jpg") {
+			t.Errorf("%s 不应该把外链图片地址直接暴露给浏览器拦截:\n%s", path, block)
+		}
+		for _, bad := range []string{`class="ad"`, `class="side-ads"`, `aria-label="广告"`, `sponsored`} {
+			if strings.Contains(block, bad) {
+				t.Errorf("%s 不应该包含易被拦截插件命中的标记 %s:\n%s", path, bad, block)
+			}
+		}
+		for _, want := range []string{`href="https://shop.example.com/?a=1&amp;b=2"`, `rel="noopener noreferrer nofollow"`, `data-no-prerender`,
+			`class="side-pick"`, `class="side-pick-mark"`, `alt="图片说明"`, `referrerpolicy="no-referrer"`, `data-fallback="off"`, `>广告</span>`} {
 			if !strings.Contains(block, want) {
 				t.Errorf("%s 的广告缺少 %s:\n%s", path, want, block)
 			}
 		}
 	}
 	playBody := s.get(play).body
-	if dm, ad, src := strings.Index(playBody, `id="dm-section"`), strings.Index(playBody, `class="side-ads"`), strings.Index(playBody, `id="src-status"`); !(dm < ad && ad < src) {
+	if dm, ad, src := strings.Index(playBody, `id="dm-section"`), strings.Index(playBody, `class="side-picks"`), strings.Index(playBody, `id="src-status"`); !(dm < ad && ad < src) {
 		t.Error("播放页的广告应该在弹幕下方、来源上方")
 	}
+	if strings.Contains(playBody, `id="vp-ad"`) || !strings.Contains(playBody, `id="vp-tip"`) {
+		t.Error("播放页浮层提示应该使用中性 id vp-tip")
+	}
 	detailBody := s.get(detail).body
-	if info, ad := strings.Index(detailBody, `<section class="info">`), strings.Index(detailBody, `class="side-ads"`); !(info >= 0 && info < ad) {
+	if info, ad := strings.Index(detailBody, `<section class="info">`), strings.Index(detailBody, `class="side-picks"`); !(info >= 0 && info < ad) {
 		t.Error("详情页的广告应该在信息下方")
 	}
 
@@ -1726,10 +1746,6 @@ func TestSideAds(t *testing.T) {
 		t.Error("javascript: 链接应该被拒绝")
 	}
 
-	list, _ := s.app.Ads.List(context.Background(), ads.Sidebar)
-	if len(list) != 3 {
-		t.Fatalf("应该有 3 条广告: %+v", list)
-	}
 	textAd := list[1] // 排序：关着的(0)、文字(1)、图片(2)
 	if r := s.form("/admin/ads/"+itoa(textAd.ID), url.Values{"kind": {"text"}, "text": {"文字广告在上面"}, "position": {"1"}}); r.status != http.StatusSeeOther {
 		t.Fatalf("修改失败: %d", r.status)
@@ -1740,7 +1756,7 @@ func TestSideAds(t *testing.T) {
 	if r := s.form("/admin/ads/"+itoa(list[2].ID)+"/delete", url.Values{}); r.status != http.StatusSeeOther {
 		t.Fatalf("删除失败: %d", r.status)
 	}
-	if strings.Contains(s.get(detail).body, `class="side-ads"`) {
+	if strings.Contains(s.get(detail).body, `class="side-picks"`) {
 		t.Error("没有开着的广告时不应该有广告位")
 	}
 	if admin := s.get("/admin/ads").body; !strings.Contains(admin, "已关闭") || !strings.Contains(admin, "关着的广告") {
@@ -1752,6 +1768,99 @@ func TestSideAds(t *testing.T) {
 	s.register("viewer")
 	if r := s.get("/admin/ads"); r.status == http.StatusOK {
 		t.Error("普通用户不应该能打开广告设置")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// 侧栏广告图片通过站内中性路径 /media-img/:id 代理，避免被拦截插件从外链域名或路径关键字拦掉。
+func TestSidePickImageProxy(t *testing.T) {
+	pool := testdb.Pool(t)
+	fake := providerstest.New(t)
+	upstreamHits := 0
+	pngBytes := []byte("\x89PNG\r\n\x1a\nfake-png-body")
+	httpClient := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		upstreamHits++
+		if req.URL.String() == "https://ads.example.com/bad-page" {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("<html>not image</html>"))}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"image/png"}}, Body: io.NopCloser(bytes.NewReader(pngBytes))}, nil
+	})}
+	cfg := config.Config{Env: "production", SiteName: "Moovie 影牛", SiteURL: "http://moovie.test", AppSecret: "test-secret", SessionTTL: time.Hour, ContactEmail: "hello@moovie.test"}
+	recorder, resolver := &mailtest.Recorder{}, mailtest.Default()
+	application, err := app.New(cfg, pool, slog.New(slog.NewTextHandler(io.Discard, nil)), app.Options{
+		HTTP: httpClient, Douban: fake.Douban(), TMDB: fake.TMDBClient(), Wikidata: fake.WikidataClient(),
+		AI: &providers.OpenAI{}, Embedder: &providers.OpenAI{}, Danmu: &providers.Danmu{}, DisablePoW: true,
+		MailTransport: recorder, MXResolver: resolver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(application.Router())
+	t.Cleanup(server.Close)
+	s := &site{t: t, app: application, fake: fake, server: server, mail: recorder, dns: resolver}
+	s.client = s.browser()
+	s.register("evan")
+
+	// 1. 开着的外链图片广告：首次拉取、缓存命中、ETag 304
+	if r := s.form("/admin/ads", url.Values{"enabled": {"on"}, "kind": {"image"}, "image_url": {"https://ads.example.com/banner-720x120.png"}, "text": {"横幅"}}); r.status != http.StatusSeeOther {
+		t.Fatalf("添加失败: %d", r.status)
+	}
+	// 2. 本站 /static/ 路径的图片广告
+	if r := s.form("/admin/ads", url.Values{"enabled": {"on"}, "kind": {"image"}, "image_url": {"/static/img/favicon-64.png"}, "text": {"图标"}}); r.status != http.StatusSeeOther {
+		t.Fatalf("添加本地图片失败: %d", r.status)
+	}
+	// 3. 关着的图片广告：普通用户 404，管理员预览可看（no-store）
+	if r := s.form("/admin/ads", url.Values{"kind": {"image"}, "image_url": {"https://ads.example.com/off.png"}, "text": {"关着的"}}); r.status != http.StatusSeeOther {
+		t.Fatalf("添加关闭广告失败: %d", r.status)
+	}
+	// 4. 非图片内容应拒掉并返回 502
+	if r := s.form("/admin/ads", url.Values{"enabled": {"on"}, "kind": {"image"}, "image_url": {"https://ads.example.com/bad-page"}, "text": {"坏图"}}); r.status != http.StatusSeeOther {
+		t.Fatalf("添加坏图失败: %d", r.status)
+	}
+
+	list, _ := s.app.Ads.List(context.Background(), ads.Sidebar)
+	extAd, staticAd, offAd, badAd := list[0], list[1], list[2], list[3]
+	sum := sha256.Sum256([]byte(extAd.ImageURL))
+	imgPath := "/media-img/" + itoa(extAd.ID) + "?v=" + hex.EncodeToString(sum[:4])
+
+	r := s.get(imgPath)
+	if r.status != http.StatusOK || r.body != string(pngBytes) || r.header.Get("Content-Type") != "image/png" || r.header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("外链图片代理返回不对: status=%d ct=%q body=%q", r.status, r.header.Get("Content-Type"), r.body)
+	}
+	if !strings.Contains(r.header.Get("Cache-Control"), "max-age=86400") {
+		t.Errorf("带正确版本号应该允许缓存: %q", r.header.Get("Cache-Control"))
+	}
+	if etag := r.header.Get("ETag"); etag == "" {
+		t.Error("应该返回 ETag")
+	} else if r304 := s.do(s.client, http.MethodGet, imgPath, nil, map[string]string{"If-None-Match": etag}); r304.status != http.StatusNotModified {
+		t.Errorf("带 If-None-Match 应该返回 304: %d", r304.status)
+	}
+	s.get(imgPath)
+	if upstreamHits != 1 {
+		t.Errorf("缓存生效后不应该重复回源: hits=%d", upstreamHits)
+	}
+
+	if rStatic := s.get("/media-img/" + itoa(staticAd.ID)); rStatic.status != http.StatusOK || !strings.HasPrefix(rStatic.header.Get("Content-Type"), "image/") {
+		t.Errorf("本站静态图代理失败: status=%d ct=%q", rStatic.status, rStatic.header.Get("Content-Type"))
+	}
+
+	if rOffAdmin := s.get("/media-img/" + itoa(offAd.ID)); rOffAdmin.status != http.StatusOK || !strings.Contains(rOffAdmin.header.Get("Cache-Control"), "no-store") {
+		t.Errorf("管理员应该能预览关着的广告图且禁止缓存: status=%d cc=%q", rOffAdmin.status, rOffAdmin.header.Get("Cache-Control"))
+	}
+
+	if rBad := s.get("/media-img/" + itoa(badAd.ID)); rBad.status != http.StatusBadGateway {
+		t.Errorf("非图片上游应该返回 502: %d", rBad.status)
+	}
+
+	viewer := s.browser()
+	if rOffGuest := s.do(viewer, http.MethodGet, "/media-img/"+itoa(offAd.ID), nil, nil); rOffGuest.status != http.StatusNotFound {
+		t.Errorf("访客不应该能访问关着的广告图: %d", rOffGuest.status)
+	}
+	if rMissing := s.do(viewer, http.MethodGet, "/media-img/99999", nil, nil); rMissing.status != http.StatusNotFound {
+		t.Errorf("不存在的广告图应该返回 404: %d", rMissing.status)
 	}
 }
 

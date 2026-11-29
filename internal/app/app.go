@@ -87,6 +87,8 @@ type App struct {
 	discover        *httpx.Limiter
 	searched        *recentSet
 	searchLog       *httpx.Limiter
+	httpClient      *http.Client
+	cardImages      *cardImageCache
 	collectionViews *httpx.Limiter
 	images          *imageproxy.Handler
 	topics          shortTopics
@@ -153,6 +155,8 @@ func New(cfg config.Config, pool *db.Pool, log *slog.Logger, options Options) (*
 		resolve:    httpx.NewLimiter(120, time.Minute),
 		discover:   httpx.NewLimiter(20, time.Minute),
 		searched:   newRecentSet(10 * time.Minute), searchLog: httpx.NewLimiter(30, time.Minute),
+		httpClient:      client,
+		cardImages:      newCardImageCache(),
 		collectionViews: httpx.NewLimiter(120, time.Minute),
 		images:          imageproxy.New(client, cfg.AppSecret),
 		pow:             options.PoW,
@@ -350,7 +354,7 @@ func (a *App) Router() http.Handler {
 		a.Log.Warn("TRUSTED_PROXIES 格式不对，不信任任何代理", "error", err)
 		router.SetTrustedProxies(nil)
 	}
-	router.Use(a.accessLog(), httpx.Compress("/img/"))
+	router.Use(a.accessLog(), httpx.Compress("/img/", "/media-img/"))
 	router.Use(httpx.SecurityHeaders(a.Config.Dev(), a.modules.hash))
 	router.Use(httpx.ErrorPages(func(c *gin.Context, status int, message string) { a.errorPage(c, status, "", message) }))
 	router.Use(gin.CustomRecovery(func(c *gin.Context, _ any) {
@@ -386,6 +390,7 @@ func (a *App) Router() http.Handler {
 	accounts.Secret, accounts.SiteURL, accounts.SiteName = []byte(a.Config.AppSecret), a.Config.SiteURL, a.Config.SiteName
 	accounts.Register(site)
 	a.accounts = accounts
+	site.GET("/media-img/:id", a.sidePickImage)
 	a.publicRoutes(site)
 
 	// 登录墙：下面的所有页面和接口都需要登录。
@@ -429,16 +434,18 @@ func (a *App) accessLog() gin.HandlerFunc {
 	}
 }
 
-func (a *App) static(router *gin.Engine) {
-	var files fs.FS
+func (a *App) staticFS() fs.FS {
 	if a.Config.Dev() {
 		if _, err := os.Stat("web/static"); err == nil {
-			files = os.DirFS("web/static")
+			return os.DirFS("web/static")
 		}
 	}
-	if files == nil {
-		files, _ = fs.Sub(web.Files, "static")
-	}
+	files, _ := fs.Sub(web.Files, "static")
+	return files
+}
+
+func (a *App) static(router *gin.Engine) {
+	files := a.staticFS()
 	server := http.StripPrefix("/static/", http.FileServer(http.FS(files)))
 	var mu sync.Mutex
 	etags := map[string]string{}

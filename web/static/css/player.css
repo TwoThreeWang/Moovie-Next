@@ -204,10 +204,10 @@
 /* ---------- 新版新增：提示层、广告跳过、失败的线路 ---------- */
 .vp-msg { position: absolute; inset: 0; z-index: 6; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; background: rgba(10, 10, 12, .82); }
 .vp-msg p { color: var(--text-2); max-width: 36ch; }
-.vp-ad { position: absolute; z-index: 5; left: 50%; bottom: calc(var(--vp-bottom-pad) + 78px); transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 12px; border-radius: 14px; background: rgba(20, 20, 24, .86); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); font-size: 14px; width: max-content; max-width: calc(100% - 2 * max(var(--vp-safe-left), var(--vp-safe-right)) - 24px); }
-.vp-ad > span { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
-.vp-ad button { flex: none; white-space: nowrap; height: 34px; padding: 0 14px; border-radius: 999px; font-weight: 600; font-size: 13px; background: rgba(255, 255, 255, .14); }
-.vp-ad button:first-of-type { background: var(--text); color: var(--on-accent); }
+.vp-tip { position: absolute; z-index: 5; left: 50%; bottom: calc(var(--vp-bottom-pad) + 78px); transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 12px; border-radius: 14px; background: rgba(20, 20, 24, .86); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); font-size: 14px; width: max-content; max-width: calc(100% - 2 * max(var(--vp-safe-left), var(--vp-safe-right)) - 24px); }
+.vp-tip > span { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.vp-tip button { flex: none; white-space: nowrap; height: 34px; padding: 0 14px; border-radius: 999px; font-weight: 600; font-size: 13px; background: rgba(255, 255, 255, .14); }
+.vp-tip button:first-of-type { background: var(--text); color: var(--on-accent); }
 .vp-dm span.is-mine { outline: 1.5px solid rgba(255, 255, 255, .8); outline-offset: 2px; border-radius: 4px; padding: 0 4px; }
 .src button.is-failed { color: var(--text-3); }
 .src button.is-failed .lat { color: var(--new); }
@@ -241,7 +241,7 @@ svg.i.flip { transform: scaleX(-1); }
   .vp-lock { display: grid; transition: opacity var(--t-med); }
   .vp.is-idle:not([data-locked="1"]) .vp-lock { opacity: 0; pointer-events: none; }
 }
-.vp[data-locked="1"] .vp-ui, .vp[data-locked="1"] .vp-next-wrap, .vp[data-locked="1"] .vp-ad { display: none; }
+.vp[data-locked="1"] .vp-ui, .vp[data-locked="1"] .vp-next-wrap, .vp[data-locked="1"] .vp-tip { display: none; }
 .vp[data-locked="1"] .vp-lock { opacity: 0; transition: opacity .3s; }
 .vp[data-locked="1"].show-lock .vp-lock { opacity: 1; }
 .vp-lock[aria-pressed="true"] { opacity: 1; background: rgba(255, 255, 255, .9); color: #0a0a0c; }
@@ -270,10 +270,10 @@ svg.i.flip { transform: scaleX(-1); }
   #vp-menu button { display: flex; align-items: center; gap: 4px; padding-inline: 8px; white-space: nowrap; }
   .vp-settings { padding: 5px 8px; gap: 2px; }
   .vp-menu .seg-mini button { height: 24px; }
-  .vp-ad { bottom: calc(var(--vp-bottom-pad) + 64px); }
-  .vp-ad button { padding-inline: 10px; }
+  .vp-tip { bottom: calc(var(--vp-bottom-pad) + 64px); }
+  .vp-tip button { padding-inline: 10px; }
 }
 @media (max-width: 359px) and (orientation: portrait) {
-  .vp-ad { flex-wrap: wrap; justify-content: flex-end; }
-  .vp-ad > span { flex-basis: 100%; }
+  .vp-tip { flex-wrap: wrap; justify-content: flex-end; }
+  .vp-tip > span { flex-basis: 100%; }
 }

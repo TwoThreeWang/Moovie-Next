@@ -4,16 +4,16 @@
 <p class="hint">图片填链接即可（以 https:// 开头，或者本站的路径），图片会按 60px 高、铺满宽度显示，超出的部分裁掉，建议宽高比约 6:1（比如 720×120）。图片加载不出来时这一条自动隐藏。点击链接可以不填。保存后 30 秒内各页面都会生效。</p>
 </section>
 
-{{range .Ads}}<section class="card-panel ad-edit">
+{{range .Ads}}<section class="card-panel pick-edit">
 <h2>#{{.ID}}{{if not .Enabled}}<span class="dim">（已关闭）</span>{{end}}</h2>
 {{if eq $.ErrorFor .ID}}{{with $.Error}}<p class="flash error" role="alert">{{.}}</p>{{end}}{{end}}
-{{if or .ImageURL .Text}}<div class="ad-preview"><div class="ad">{{template "ad_body" .}}<span class="ad-tag" aria-hidden="true">广告</span></div></div>{{end}}
+{{if or .ImageURL .Text}}<div class="pick-preview"><div class="side-pick">{{template "ad_body" .}}<span class="side-pick-mark" aria-hidden="true">广告</span></div></div>{{end}}
 <form class="form" method="post" action="/admin/ads/{{.ID}}">{{template "csrf" $.CSRF}}{{template "ad_fields" .}}
 <div class="form-actions"><button class="btn btn-primary">保存</button></div></form>
 <form method="post" action="/admin/ads/{{.ID}}/delete" class="inline-form" data-confirm="删除这条广告？">{{template "csrf" $.CSRF}}<button class="link danger">删除</button></form>
 </section>{{end}}
 
-<section class="card-panel ad-edit"><h2>添加广告</h2>
+<section class="card-panel pick-edit"><h2>添加广告</h2>
 {{if eq .ErrorFor 0}}{{with .Error}}<p class="flash error" role="alert">{{.}}</p>{{end}}{{end}}
 {{if ge (len .Ads) 10}}<p class="hint">已经有 10 条了，删掉一条才能再加。</p>
 {{else}}<form class="form" method="post" action="/admin/ads">{{template "csrf" .CSRF}}{{template "ad_fields" .Draft}}
@@ -22,7 +22,7 @@
 </main>{{end}}
 
 {{define "ad_fields"}}<label class="switch"><input type="checkbox" name="enabled"{{if .Enabled}} checked{{end}}><span>显示</span></label>
-<fieldset class="ad-kind"><legend>类型</legend>
+<fieldset class="pick-kind"><legend>类型</legend>
 <label><input type="radio" name="kind" value="image"{{if eq .Kind "image"}} checked{{end}}>图片</label>
 <label><input type="radio" name="kind" value="text"{{if eq .Kind "text"}} checked{{end}}>文字</label></fieldset>
 <label>图片链接<input type="text" name="image_url" value="{{.ImageURL}}" maxlength="2000" placeholder="https://example.com/banner.jpg" autocomplete="off" spellcheck="false"><small>类型选图片时显示这张图</small></label>

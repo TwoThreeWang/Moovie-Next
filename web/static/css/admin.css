@@ -59,8 +59,8 @@
 .admin nav.pager { margin-top: 16px; }
 
 /* 广告设置：类型单选横排；预览按侧栏的宽度显示，看得出图片会被怎么裁 */
-.ad-kind { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; border: 0; }
-.ad-kind legend { width: 100%; margin-bottom: 6px; font-size: var(--fs-small); color: var(--text-2); }
-.ad-kind label { display: inline-flex !important; align-items: center; gap: 6px; color: var(--text) !important; }
-.ad-preview { max-width: 360px; }
-.ad-edit .inline-form { justify-self: start; }
+.pick-kind { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; border: 0; }
+.pick-kind legend { width: 100%; margin-bottom: 6px; font-size: var(--fs-small); color: var(--text-2); }
+.pick-kind label { display: inline-flex !important; align-items: center; gap: 6px; color: var(--text) !important; }
+.pick-preview { max-width: 360px; }
+.pick-edit .inline-form { justify-self: start; }
