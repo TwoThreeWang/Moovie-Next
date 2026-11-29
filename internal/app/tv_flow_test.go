@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/x509"
@@ -11,10 +12,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"moovie/internal/config"
 	"moovie/internal/media"
 )
 
@@ -101,6 +105,23 @@ func TestTVPairingAndData(t *testing.T) {
 	if r := call(http.MethodDelete, fmt.Sprintf("/api/tv/positions/%d", id), nil); r.status != http.StatusNoContent {
 		t.Fatalf("删除进度: %d %s", r.status, r.body)
 	}
+	// 同一部剧的另一季：详情里列出各季
+	second := s.seedMedia("35000002", "雾港 第二季", "tv", media.Patch{"season": 2, "series_key": "雾港"})
+	if _, err := s.app.Pool.Exec(context.Background(), `UPDATE media SET series_key = '雾港' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	r = call(http.MethodGet, fmt.Sprintf("/api/tv/media/%d", id), nil)
+	if !strings.Contains(r.body, fmt.Sprintf(`"id":%d,"season":2`, second)) {
+		t.Errorf("详情应该列出第二季: %.800s", r.body)
+	}
+	// 补全豆瓣资料、广告投票：电视凭证能用插件那一套接口
+	if r := call(http.MethodGet, "/api/tv/ext/tasks?limit=3", nil); r.status != http.StatusOK || !strings.Contains(r.body, `"tasks"`) {
+		t.Errorf("领任务: %d %s", r.status, r.body)
+	}
+	vote := []byte(`{"fingerprint":"` + strings.Repeat("ab", 32) + `","vote":"confirm"}`)
+	if r := call(http.MethodPost, "/api/tv/ad-fingerprints/vote", vote); r.status != http.StatusNoContent {
+		t.Errorf("广告投票: %d %s", r.status, r.body)
+	}
 	if r := s.get("/settings"); !strings.Contains(r.body, "客厅的盒子") {
 		t.Error("设置页应该列出登录着的电视")
 	}
@@ -109,5 +130,21 @@ func TestTVPairingAndData(t *testing.T) {
 	}
 	if r := call(http.MethodGet, "/api/tv/me", nil); r.status != http.StatusUnauthorized {
 		t.Fatalf("退出后凭证应该失效: %d", r.status)
+	}
+}
+
+func TestTVVersion(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "tv-version.json")
+	s := newSiteWith(t, nil, func(cfg *config.Config) { cfg.TVVersionFile = file })
+	if r := s.get("/api/tv/version"); r.status != http.StatusOK || strings.TrimSpace(r.body) != "{}" {
+		t.Fatalf("没有版本文件时应该返回空对象: %d %s", r.status, r.body)
+	}
+	body := `{"version_code":12,"version_name":"0.2.0","apk_url":"https://example.com/tv.apk","sha256":"` + strings.Repeat("A", 64) + `","min_version_code":3,"notes":"修了一些问题"}`
+	if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := s.get("/api/tv/version")
+	if r.status != http.StatusOK || !strings.Contains(r.body, `"version_code":12`) || !strings.Contains(r.body, strings.Repeat("a", 64)) || !strings.Contains(r.body, `"min_version_code":3`) {
+		t.Fatalf("版本说明: %d %s", r.status, r.body)
 	}
 }

@@ -7,12 +7,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/sync/errgroup"
 
+	"moovie/internal/adskip"
 	"moovie/internal/auth"
 	"moovie/internal/collections"
 	"moovie/internal/httpx"
@@ -99,6 +101,8 @@ func (a *App) tvDataRoutes(authed gin.IRouter) {
 	authed.GET("/search", a.tvSearch)
 	authed.GET("/lists/:slug", a.tvListDetail)
 	playback.NewHandler(a.Positions).Routes(authed.Group("/positions"))
+	// 广告指纹的列表谁都能取（/api/ad-fingerprints/list）；投票要登录，电视用自己的凭证投
+	adskip.NewHandler(a.AdSkip).VoteRoutes(authed)
 }
 
 // tvHome 是电视首页：继续观看、今日更新、为你推荐、各类热门、新片单。
@@ -185,11 +189,13 @@ func (a *App) tvMedia(c *gin.Context) {
 		aliases   []string
 		units     []media.Unit
 		positions []playback.Position
+		series    []media.Card
 	)
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.Go(func() (err error) { aliases, err = a.Media.Aliases(groupCtx, m.ID, 6); return })
 	group.Go(func() (err error) { units, err = a.Media.Units(groupCtx, m.ID); return })
 	group.Go(func() (err error) { positions, err = a.Positions.ForMedia(groupCtx, user.ID, m.ID); return })
+	group.Go(func() (err error) { series, err = a.Media.Series(groupCtx, m); return })
 	if err := group.Wait(); err != nil {
 		a.fail(c, err)
 		return
@@ -214,8 +220,29 @@ func (a *App) tvMedia(c *gin.Context) {
 			list = append(list, unit{Episode: u.Episode, Title: u.Title, Upcoming: u.AirDate != nil && u.AirDate.After(today)})
 		}
 	}
+	// 同一部剧的各季（含这一季），详情页上切换。电影系列不列
+	type season struct {
+		ID     int64  `json:"id"`
+		Season int    `json:"season"`
+		Title  string `json:"title"`
+		Year   int    `json:"year,omitempty"`
+	}
+	seasons := []season{}
+	if m.Type != media.TypeMovie && len(series) > 0 {
+		seasons = append(seasons, season{ID: m.ID, Season: m.Season, Title: m.Title, Year: m.Year})
+		for _, s := range series {
+			seasons = append(seasons, season{ID: s.ID, Season: s.Season, Title: s.Title, Year: s.Year})
+		}
+		sort.SliceStable(seasons, func(i, j int) bool {
+			if seasons[i].Season != seasons[j].Season {
+				return seasons[i].Season < seasons[j].Season
+			}
+			return seasons[i].Year < seasons[j].Year
+		})
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"id": m.ID, "type": m.Type, "title": m.Title, "original_title": m.OriginalTitle, "aliases": aliases,
+		"seasons": seasons,
+		"id":      m.ID, "type": m.Type, "title": m.Title, "original_title": m.OriginalTitle, "aliases": aliases,
 		"year": m.Year, "season": m.Season, "episode_count": m.EpisodeCount, "douban_id": m.DoubanID,
 		"poster": a.images.URL(m.Poster, "display", m.Title, "poster"), "backdrop": backdrop,
 		"summary": m.Summary, "genres": m.Genres, "countries": m.Countries, "directors": firstN(m.Directors, 3), "actors": firstN(m.Actors, 6),

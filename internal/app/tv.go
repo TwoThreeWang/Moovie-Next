@@ -35,10 +35,14 @@ func (a *App) tvRoutes(router *gin.Engine, member gin.IRouter) {
 	api := router.Group("/api/tv", noStore, limitBody(tvMaxBody))
 	api.POST("/pair", httpx.RateLimit(a.tvPairs), a.tvPairStart)
 	api.POST("/pair/claim", httpx.RateLimit(a.tvPolls), a.tvPairClaim)
+	api.GET("/version", a.tvVersionAPI)
 	authed := api.Group("", a.tvAuth, httpx.RateLimit(a.tvCalls))
 	authed.GET("/me", a.tvMe)
 	authed.POST("/logout", a.tvLogout)
 	a.tvDataRoutes(authed)
+	// 静默补全豆瓣资料（tv/README.md 第 5 节）：和浏览器插件用同一套领任务、交结果的处理，只是凭证换成电视的
+	authed.GET("/ext/tasks", a.extTasks)
+	authed.POST("/ext/douban/subject", limitBody(extMaxBody), a.extSubject)
 }
 
 func noStore(c *gin.Context) { c.Header("Cache-Control", "no-store"); c.Next() }
@@ -200,7 +204,7 @@ func (a *App) tvAuth(c *gin.Context) {
 
 func (a *App) tvMe(c *gin.Context) {
 	user := auth.Current(c)
-	c.JSON(http.StatusOK, gin.H{"id": user.ID, "name": user.Username})
+	c.JSON(http.StatusOK, gin.H{"id": user.ID, "name": user.Username, "ad_skip": user.AdSkipEnabled})
 }
 
 func (a *App) tvLogout(c *gin.Context) {

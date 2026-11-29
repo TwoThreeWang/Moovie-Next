@@ -100,6 +100,7 @@ type App struct {
 	tvPolls         *httpx.Limiter // 电视轮询配对结果
 	tvCodes         *httpx.Limiter // 手机按 6 位码查配对会话（防止猜码）
 	tvCalls         *httpx.Limiter // 电视每分钟的接口调用
+	tvVersion       tvVersionCache // 电视版最新版本说明（tv_update.go）
 }
 
 // Options 让测试可以替换外部依赖。
