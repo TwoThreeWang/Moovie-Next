@@ -82,6 +82,8 @@ class HomeActivity : BaseActivity() {
         rows.windowAlignmentOffset = 0
         rows.windowAlignmentOffsetPercent = 0f
         rows.itemAlignmentOffsetPercent = 0f
+        // 第一行按 ↑ 要能回到顶栏（Leanback 默认不让焦点从行首/行尾出去）；最后一行按 ↓ 停住
+        rows.setFocusOutAllowed(true, false)
         rows.adapter = RowsAdapter()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
