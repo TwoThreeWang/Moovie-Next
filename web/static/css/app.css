@@ -50,7 +50,9 @@
   --t-fast: 180ms;
   --t-med: 320ms;
 
-  --nav-h: 0px;                    /* 顶部导航占用高度 */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --nav-h: 0px;                    /* 顶部导航自身高度 */
+  --nav-top: calc(var(--nav-h) + var(--safe-top)); /* 顶部导航加安全区总高度 */
   --nav-side: 0px;                 /* 侧边 Rail 占用宽度 */
   --nav-bottom: calc(60px + env(safe-area-inset-bottom));
 }
@@ -134,7 +136,7 @@ svg.i { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: currentCo
   .nav {
     inset: 0 auto 0 0; width: var(--nav-side); height: auto;
     flex-direction: column; justify-content: flex-start; gap: 18px;
-    padding: 18px 0 calc(18px + env(safe-area-inset-bottom));
+    padding: calc(18px + var(--safe-top)) 0 calc(18px + env(safe-area-inset-bottom));
     border-top: 0; border-right: 1px solid var(--line);
   }
   .nav-brand { display: flex; align-items: center; gap: 8px; font-weight: 800; letter-spacing: -.03em; }
@@ -149,9 +151,9 @@ svg.i { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: currentCo
 /* ≥1200：顶部导航，压在 Hero 上，滚动后才出现背景 */
 @media (min-width: 1200px) {
   .nav {
-    inset: 0 0 auto 0; width: auto; height: var(--nav-h);
+    inset: 0 0 auto 0; width: auto; height: var(--nav-top);
     flex-direction: row; justify-content: flex-start; gap: 36px;
-    padding: 0 var(--gutter);
+    padding: var(--safe-top) max(var(--gutter), env(safe-area-inset-right, 0px)) 0 max(var(--gutter), env(safe-area-inset-left, 0px));
     border: 0; background: linear-gradient(rgba(10, 10, 12, .7), transparent);
     -webkit-backdrop-filter: none; backdrop-filter: none;
     transition: background var(--t-med) var(--ease);
@@ -386,13 +388,13 @@ svg.i { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: currentCo
 .chip-l[aria-current="true"] { background: var(--text); color: var(--on-accent); }
 @media (hover: hover) and (pointer: fine) { .chip-l:hover:not([aria-current="true"]) { background: rgba(255, 255, 255, .14); color: var(--text); } }
 /* 没吸顶时透明，和页面背景的光晕连在一起；吸顶后才加底色，挡住下面滚过的内容 */
-.sticky-filters { position: sticky; top: var(--nav-h); z-index: 20; display: grid; gap: 4px; padding: 6px 0 10px; transition: background-color var(--t-fast); }
+.sticky-filters { position: sticky; top: var(--nav-top); z-index: 20; display: grid; gap: 4px; padding: 6px 0 10px; transition: background-color var(--t-fast); }
 .sticky-filters.is-stuck { background: color-mix(in srgb, var(--bg) 88%, transparent); }
 @supports (backdrop-filter: blur(1px)) { .sticky-filters.is-stuck { -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); } }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--card-w), 1fr)); gap: 18px var(--gap); padding: 12px var(--gutter) 24px; }
 .grid-more { grid-column: 1 / -1; }
 
-.search-box { position: sticky; top: calc(var(--nav-h) + 8px); z-index: 20; display: flex; align-items: center; gap: 10px; margin: 8px var(--gutter) 18px; padding: 0 18px; height: clamp(48px, 1.5vw + 42px, 64px); border-radius: 999px; background: var(--surface); box-shadow: 0 10px 30px -10px rgba(0, 0, 0, .6); }
+.search-box { position: sticky; top: calc(var(--nav-top) + 8px); z-index: 20; display: flex; align-items: center; gap: 10px; margin: 8px var(--gutter) 18px; padding: 0 18px; height: clamp(48px, 1.5vw + 42px, 64px); border-radius: 999px; background: var(--surface); box-shadow: 0 10px 30px -10px rgba(0, 0, 0, .6); }
 .search-box:focus-within { box-shadow: 0 0 0 2px var(--text), 0 10px 30px -10px rgba(0, 0, 0, .6); }
 .search-box svg.i { color: var(--text-3); width: 22px; height: 22px; }
 .search-box input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; color: var(--text); font: inherit; font-size: clamp(16px, .6vw + 14px, 22px); }
@@ -429,7 +431,7 @@ svg.i { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: currentCo
 .menu .pill { margin-left: auto; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 99px; background: var(--new); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
 .menu .dim { margin-left: auto; color: var(--text-3); font-size: 12.5px; }
 
-.page-head { padding: calc(var(--nav-h) + clamp(18px, 3vw, 40px)) var(--gutter) 16px; }
+.page-head { padding: calc(var(--nav-top) + clamp(18px, 3vw, 40px)) var(--gutter) 16px; }
 /* 一排筛选标签下面紧跟的内容：拉开一点，不要贴着 */
 .chips:not(.wrap) + :not(.chips, .footer) { margin-top: 18px; }
 .page-title { font-size: var(--fs-h1); font-weight: 800; letter-spacing: -.03em; }

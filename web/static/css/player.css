@@ -172,7 +172,7 @@
 
 /* 横屏手机：视频铺满，导航让位 */
 @media (orientation: landscape) and (max-height: 520px) {
-  .player-page { --nav-bottom: 0px; --nav-side: 0px; --nav-h: 0px; }
+  .player-page { --nav-bottom: 0px; --nav-side: 0px; --nav-h: 0px; --nav-top: 0px; }
   .player-page .nav { display: none; }
   .pl-stage { position: relative; height: 100svh; }
   .vp { aspect-ratio: auto; height: 100%; }
@@ -182,14 +182,14 @@
   .pl-side > .full { grid-column: 1 / -1; }
 }
 @media (min-width: 1200px) {
-  .pl { grid-template-columns: minmax(0, 1fr) 380px; padding-top: var(--nav-h); min-height: 100svh; }
-  .pl-stage { top: var(--nav-h); align-self: start; }
-  .vp { max-height: calc(100svh - var(--nav-h)); }
+  .pl { grid-template-columns: minmax(0, 1fr) 380px; padding-top: var(--nav-top); min-height: 100svh; }
+  .pl-stage { top: var(--nav-top); align-self: start; }
+  .vp { max-height: calc(100svh - var(--nav-top)); }
   /* 侧栏只有 380px 宽：用固定的左右边距（全站边距在宽屏下是 64px，放在这里内容装不下会从右边溢出），内容也不许撑出侧栏 */
-  .pl-side { grid-template-columns: minmax(0, 1fr); max-height: calc(100svh - var(--nav-h)); overflow-y: auto; padding: 20px 24px 40px; border-left: 1px solid var(--line); }
+  .pl-side { grid-template-columns: minmax(0, 1fr); max-height: calc(100svh - var(--nav-top)); overflow-y: auto; padding: 20px 24px 40px; border-left: 1px solid var(--line); }
   .pl.is-theater { grid-template-columns: 1fr; }
   .pl.is-theater .pl-side { display: none; }
-  .pl.is-theater .vp { aspect-ratio: auto; height: calc(100svh - var(--nav-h)); }
+  .pl.is-theater .vp { aspect-ratio: auto; height: calc(100svh - var(--nav-top)); }
 }
 @media (max-width: 1199px) { .only-wide { display: none !important; } }
 
