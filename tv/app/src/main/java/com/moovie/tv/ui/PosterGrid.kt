@@ -6,6 +6,7 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.leanback.widget.BaseGridView
 import androidx.leanback.widget.VerticalGridView
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
@@ -36,6 +37,11 @@ class PosterGrid(
         val density = grid.resources.displayMetrics.density
         grid.setHorizontalSpacing((14 * density).toInt())
         grid.setVerticalSpacing((16 * density).toInt())
+        // 焦点行的顶边停在网格顶部（留出上内边距给放大的焦点卡），不是行的中线对齐顶部——那样第一行会被切掉一半
+        grid.windowAlignment = BaseGridView.WINDOW_ALIGN_LOW_EDGE
+        grid.windowAlignmentOffset = grid.paddingTop
+        grid.windowAlignmentOffsetPercent = 0f
+        grid.itemAlignmentOffsetPercent = 0f
         grid.adapter = this
     }
 

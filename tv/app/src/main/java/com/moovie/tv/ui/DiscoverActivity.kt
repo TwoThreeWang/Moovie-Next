@@ -10,7 +10,6 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
-import androidx.leanback.widget.BaseGridView
 import androidx.leanback.widget.VerticalGridView
 import androidx.lifecycle.lifecycleScope
 import com.moovie.tv.R
@@ -65,8 +64,6 @@ class DiscoverActivity : BaseActivity() {
         sheet = findViewById(R.id.sheet)
         gridView = findViewById(R.id.grid)
         findViewById<TextView>(R.id.clock).text = SimpleDateFormat("HH:mm", Locale.US).format(Date())
-        gridView.windowAlignment = BaseGridView.WINDOW_ALIGN_LOW_EDGE
-        gridView.windowAlignmentOffsetPercent = 0f
         grid = PosterGrid(gridView, ::onCardFocused) { card -> startActivity(MediaActivity.intent(this, card.id)) }
 
         getSharedPreferences("discover", Context.MODE_PRIVATE).run {

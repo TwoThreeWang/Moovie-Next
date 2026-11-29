@@ -7,7 +7,6 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.widget.TextView
-import androidx.leanback.widget.BaseGridView
 import androidx.leanback.widget.VerticalGridView
 import androidx.lifecycle.lifecycleScope
 import com.moovie.tv.R
@@ -64,9 +63,6 @@ class ListActivity : BaseActivity() {
             status.visibility = View.GONE
             val total = detail.items.size
             val gridView = findViewById<VerticalGridView>(R.id.grid)
-            // 焦点行停在海报墙顶部，上面的舞台不被挡住
-            gridView.windowAlignment = BaseGridView.WINDOW_ALIGN_LOW_EDGE
-            gridView.windowAlignmentOffsetPercent = 0f
             val grid = PosterGrid(gridView, { card, index -> show(card, index, total, detail.items[index].note) }) { card ->
                 startActivity(MediaActivity.intent(this@ListActivity, card.id))
             }
