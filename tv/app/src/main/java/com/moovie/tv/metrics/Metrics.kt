@@ -1,15 +1,12 @@
 package com.moovie.tv.metrics
 
 import android.app.Activity
-import android.app.ActivityManager
 import android.app.Application
-import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.os.Debug
 import android.os.Handler
 import android.os.HandlerThread
-import android.os.Process
 import android.os.SystemClock
 import com.moovie.tv.BuildConfig
 import java.io.File
@@ -31,7 +28,6 @@ object Metrics {
     private val worker = HandlerThread("metrics").apply { start() }
     private val bg = Handler(worker.looper)
     private var writer: FileWriter? = null
-    private lateinit var am: ActivityManager
     private val startedAt = SystemClock.uptimeMillis()
 
     var screen: String = "-"
@@ -48,7 +44,6 @@ object Metrics {
         private set
 
     fun start(app: Application) {
-        am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val dir = app.getExternalFilesDir("metrics")
         if (dir != null) {
             val name = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
@@ -88,7 +83,8 @@ object Metrics {
     @Synchronized
     private fun row(event: String, value: String) {
         val w = writer ?: return
-        val pss = am.getProcessMemoryInfo(intArrayOf(Process.myPid())).firstOrNull()?.totalPss ?: 0 // KB
+        // 不用 ActivityManager.getProcessMemoryInfo：Android 10 起对普通应用 5 分钟内返回同一个缓存值
+        val pss = Debug.getPss() // KB，本进程实时值
         lastPssMb = pss / 1024
         val rt = Runtime.getRuntime()
         val java = (rt.totalMemory() - rt.freeMemory()) / 1048576
@@ -102,13 +98,19 @@ object Metrics {
     }
 
     // ---- 遥控器响应：BaseActivity 在按方向键时调用 onKey，在每次绘制时调用 onDraw ----
-    fun onKey(eventTime: Long) { if (pendingKeyAt == 0L) pendingKeyAt = eventTime }
+    // 按了键但画面没变（比如在行首按 ←）时不会有对应的绘制，下一次绘制可能是 2 秒后的时钟刷新。
+    // 超过 1 秒还没画的按键当作「没有引起画面变化」丢掉，免得 p95 被这种情况拉高。
+    private const val NO_DRAW_MS = 1000L
+
+    fun onKey(eventTime: Long) {
+        if (pendingKeyAt == 0L || eventTime - pendingKeyAt > NO_DRAW_MS) pendingKeyAt = eventTime
+    }
 
     fun onDraw() {
         if (pendingKeyAt == 0L) return
         val ms = SystemClock.uptimeMillis() - pendingKeyAt
         pendingKeyAt = 0L
-        if (ms in 0..5000) synchronized(latencies) {
+        if (ms in 0..NO_DRAW_MS) synchronized(latencies) {
             latencies += ms
             if (latencies.size > 500) latencies.subList(0, 100).clear()
         }
