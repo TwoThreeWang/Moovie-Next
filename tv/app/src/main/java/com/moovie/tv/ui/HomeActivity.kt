@@ -24,6 +24,7 @@ import com.bumptech.glide.Glide
 import com.bumptech.glide.request.target.CustomViewTarget
 import com.bumptech.glide.request.transition.Transition
 import com.moovie.tv.R
+import com.moovie.tv.data.Account
 import com.moovie.tv.data.Config
 import com.moovie.tv.data.Progress
 import com.moovie.tv.data.Repo
@@ -61,7 +62,10 @@ class HomeActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         val problem = Config.load(this)
         if (problem != null) {
-            startActivity(Intent(this, SetupActivity::class.java).putExtra(SetupActivity.EXTRA_PROBLEM, problem))
+            // 没登录、也没推测试配置：去扫码登录；其他情况（登录了但没有播放源、配置文件不对）去说明页
+            val next = if (!Account.signedIn && !Config.hasTestFile(this)) Intent(this, PairActivity::class.java)
+            else Intent(this, SetupActivity::class.java).putExtra(SetupActivity.EXTRA_PROBLEM, problem)
+            startActivity(next)
             finish()
             return
         }

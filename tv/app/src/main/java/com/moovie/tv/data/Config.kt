@@ -1,6 +1,7 @@
 package com.moovie.tv.data
 
 import android.content.Context
+import com.moovie.tv.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -8,7 +9,9 @@ import java.io.File
 data class Source(val key: String, val name: String, val api: String)
 
 /**
- * P0 的配置不打进 APK，用 adb 推到盒子上（见 tv/p0/push-config.sh）：
+ * 播放源从哪来（都不打进 APK）：
+ *   1. 扫码配对时手机交来的订阅（见 Account），正式用法；
+ *   2. 没登录时，测试用的 p0.json，用 adb 推到盒子上（见 tv/p0/push-config.sh）：
  *   /sdcard/Android/data/com.moovie.tv/files/p0.json
  *   { "site": "https://你的站点", "sources": [ { "key": "...", "name": "...", "api": "https://.../api.php/provide/vod/" } ] }
  * 播放源由测试的人自己提供，App 和服务器都不内置、不存储。
@@ -24,8 +27,17 @@ object Config {
 
     fun file(context: Context): File? = context.getExternalFilesDir(null)?.let { File(it, FILE_NAME) }
 
+    /** 有没有用 adb 推过 p0.json（测试用）。 */
+    fun hasTestFile(context: Context) = file(context)?.exists() == true
+
     /** 读取配置；读不到或内容不对返回错误说明。 */
     fun load(context: Context): String? {
+        Account.load(context)
+        if (Account.signedIn) {
+            if (Account.sources.isEmpty()) return "账号里还没有播放源：在手机网页的「设置 → 播放源」添加订阅，再在电视上重新扫码"
+            current = P0Config(BuildConfig.SITE_URL, Account.sources.take(MAX_SOURCES))
+            return null
+        }
         val f = file(context) ?: return "存储不可用，读不到配置文件"
         if (!f.exists()) return "还没有配置文件"
         return try {
@@ -52,6 +64,6 @@ object Config {
             if (!seen.add(key)) continue
             sources += Source(key, o.optString("name").trim().ifEmpty { key }.take(20), api)
         }
-        return P0Config(obj.optString("site").trim().trimEnd('/'), sources)
+        return P0Config(obj.optString("site").trim().trimEnd('/').ifEmpty { BuildConfig.SITE_URL }, sources)
     }
 }

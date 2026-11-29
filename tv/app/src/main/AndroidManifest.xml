@@ -37,5 +37,6 @@
             android:screenOrientation="landscape" />
         <activity android:name=".ui.CheckActivity" android:screenOrientation="landscape" />
         <activity android:name=".ui.SetupActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.PairActivity" android:screenOrientation="landscape" />
     </application>
 </manifest>

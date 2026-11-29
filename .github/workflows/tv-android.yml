@@ -75,8 +75,9 @@ jobs:
         # 编译错误（Kotlin 的 "e: " 行、AAPT / R8 报错）同时写成注解，不登录也能在运行页上看到
         run: |
           set -o pipefail
-          if ! gradle --no-daemon --stacktrace assembleRelease 2>&1 | tee "$RUNNER_TEMP/build.log"; then
-            grep -E '^e: |error:|ERROR:|What went wrong' -A2 "$RUNNER_TEMP/build.log" | head -40 | while IFS= read -r line; do
+          # 先跑单元测试（配对加密和网页端的互通校验在 SealTest 里），再打包
+          if ! gradle --no-daemon --stacktrace testReleaseUnitTest assembleRelease 2>&1 | tee "$RUNNER_TEMP/build.log"; then
+            grep -E '^e: |error:|ERROR:|What went wrong|FAILED|AssertionError|Exception at' -A2 "$RUNNER_TEMP/build.log" | head -40 | while IFS= read -r line; do
               [ -n "$line" ] && echo "::error::${line}"
             done
             exit 1

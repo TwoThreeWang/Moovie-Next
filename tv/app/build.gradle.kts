@@ -17,6 +17,9 @@ android {
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
         // 构建时间：盒子时间早于它，说明盒子时间一定不对（证书错误的头号原因）
         buildConfigField("long", "BUILD_TIME", "${System.currentTimeMillis()}L")
+        // 连哪个影牛站点：扫码配对、接口都走它。测试别的站点时用 -PtvSiteUrl=... 或环境变量 TV_SITE_URL 覆盖
+        val siteUrl = (project.findProperty("tvSiteUrl") as String?) ?: System.getenv("TV_SITE_URL") ?: "https://mooviebox.c2v2.com"
+        buildConfigField("String", "SITE_URL", "\"${siteUrl.trimEnd('/')}\"")
     }
 
     buildFeatures { buildConfig = true }
@@ -83,4 +86,9 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
+
+    // 配对二维码。3.4 起用到 Android 7 才有的 Java 8 接口，老盒子只能用 3.3
+    implementation("com.google.zxing:core:3.3.3")
+
+    testImplementation("junit:junit:4.13.2")
 }

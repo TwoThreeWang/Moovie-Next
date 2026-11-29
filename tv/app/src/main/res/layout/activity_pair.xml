@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 扫码登录（设计稿 tv/design-demos/pair.html）：左边说明和 6 位码，右边二维码 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg">
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="32dp"
+        android:layout_marginStart="@dimen/safe_x"
+        android:layout_marginTop="@dimen/safe_y"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+        <TextView style="@style/Text" android:layout_width="24dp" android:layout_height="24dp" android:background="@drawable/bg_brand" android:gravity="center" android:text="M" android:textColor="@color/bg" android:textSize="13sp" android:textStyle="bold" />
+        <TextView style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:text="Moovie" android:textSize="15sp" android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/left"
+        android:layout_width="500dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_vertical"
+        android:layout_marginStart="96dp"
+        android:orientation="vertical">
+        <TextView android:id="@+id/title" style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:lineSpacingExtra="6dp" android:text="用手机扫码\n登录这台电视" android:textSize="34sp" android:textStyle="bold" />
+        <TextView android:id="@+id/steps" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="20dp" android:lineSpacingExtra="6dp"
+            android:text="1. 用手机扫右边的二维码，手机上要已经登录 Moovie\n2. 在手机上点「允许连接」，账号和播放源会一起同步到电视" />
+        <TextView android:id="@+id/manual" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="24dp" android:textSize="@dimen/fs_label" />
+        <TextView android:id="@+id/code" style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:letterSpacing="0.12" android:textSize="40sp" android:textStyle="bold" />
+        <TextView android:id="@+id/status" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:textSize="@dimen/fs_label" />
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="20dp" android:orientation="horizontal">
+            <TextView android:id="@+id/btnRefresh" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="38dp" android:text="换一个二维码" />
+            <TextView android:id="@+id/btnCheck" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="38dp" android:layout_marginStart="10dp" android:text="连通性自检" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/qrWrap"
+        android:layout_width="250dp"
+        android:layout_height="250dp"
+        android:layout_gravity="end|center_vertical"
+        android:layout_marginEnd="120dp"
+        android:background="@drawable/bg_qr"
+        android:padding="14dp">
+        <ImageView android:id="@+id/qr" android:layout_width="match_parent" android:layout_height="match_parent" android:contentDescription="配对二维码" android:scaleType="fitCenter" />
+        <TextView android:id="@+id/scanned" style="@style/Text" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/bg_scanned" android:gravity="center" android:lineSpacingExtra="6dp"
+            android:text="已扫码\n请在手机上点「允许连接」" android:textSize="15sp" android:textStyle="bold" android:visibility="gone" />
+    </FrameLayout>
+</FrameLayout>
