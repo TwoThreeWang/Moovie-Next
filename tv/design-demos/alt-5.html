@@ -10,7 +10,7 @@
 .a5 .it .t { padding: 10px 2px 0; font-size: 24px; font-weight: 600; } .a5 .it .t span { color: var(--gold); margin-left: 10px; }
 .a5 .it.is-f .art { outline: 4px solid #fff; outline-offset: 4px; }
 </style></head><body>
-<div class="tv a5"><header class="top"><div class="brand"><span class="brand-m">M</span>Moovie</div><a>搜索</a><a class="cur">首页</a><a>我的</a><div class="clock"></div></header><div class="wall" id="wall"></div></div>
+<div class="tv a5"><header class="top"><div class="brand"><img class="brand-m" src="logo.png" alt="">Moovie</div><a>搜索</a><a class="cur">首页</a><a>我的</a><div class="clock"></div></header><div class="wall" id="wall"></div></div>
 <script src="tv-kit.js"></script><script>
 const ts = Object.keys(TV.F);
 wall.innerHTML = ts.map((t, i) => { const s = i % 3 === 1; return `<div class="it ${s ? 's' : 'p'}" data-f><div class="art">${s ? TV.still(t) : TV.poster(t)}</div><div class="t">${t}<span>${TV.F[t].score}</span></div></div>`; }).join('');

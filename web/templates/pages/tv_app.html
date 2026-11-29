@@ -1,0 +1,81 @@
+{{define "content"}}<main class="install-page tv-app-page{{if .Bare}} doc{{end}}">
+{{if .Bare}}<a class="nav-brand" href="/"><img class="brand-icon" src="/static/img/apple-touch-icon.png" width="40" height="40" alt=""><span class="brand-t">{{.Site}}</span></a>{{end}}
+<header class="page-head"><h1 class="page-title">电视版</h1></header>
+<div class="install-hero"><img src="/static/img/apple-touch-icon.png" width="72" height="72" loading="lazy" decoding="async" alt="">
+<p>装在安卓电视或电视盒子上，用遥控器看影牛。手机扫一下码就登录，播放源和观看进度一起过来：手机上看到一半的，电视上接着看。</p></div>
+
+<section class="card-panel tv-download">
+<h2>下载</h2>
+{{with .Release}}<p>最新版本 <b>{{.VersionName}}</b>。</p>
+{{with .Notes}}<p class="hint">这一版：{{.}}</p>{{end}}
+<p><a class="btn btn-primary" href="{{.APKURL}}" rel="noopener">下载安装包（APK）</a></p>
+<p class="hint">SHA-256：<span class="key">{{.SHA256}}</span></p>
+{{else}}<p>安装包还在准备，<b>即将推出</b>。可以先看下面的安装步骤。</p>{{end}}
+<p class="hint">支持 Android 6.0 以上的电视和盒子（当贝、小米、天猫魔盒、海信、TCL 等安卓系统的都行）。苹果电视、华为鸿蒙 4 以上的智慧屏暂时不支持。</p>
+{{if .User}}{{if .TVDevices}}<p class="hint">你的账号登录着 {{len .TVDevices}} 台电视，可以在<a href="/settings#tv">设置 → 电视</a>里退出。</p>{{end}}{{end}}
+</section>
+
+<section class="card-panel"><h2>电视上能做什么</h2>
+<ul class="benefits">
+<li><b>扫码登录</b><span>电视上不用输邮箱、密码和订阅地址。手机扫屏幕上的二维码，点一下「允许连接」就好</span></li>
+<li><b>继续观看</b><span>播放进度跟着账号走，手机、网页、电视上看到哪都接得上</span></li>
+<li><b>推荐、榜单和片单</b><span>首页有今日更新、为你推荐、各类热门和大家的片单，焦点停在哪部，背景就换成哪部的剧照</span></li>
+<li><b>自动找片源</b><span>选好片子，电视在你的播放源里同时找，挑最对得上的那一条；综艺按「第几期、上下、加更」排好</span></li>
+<li><b>跳过广告</b><span>大家确认过的插播广告自动跳过，按 OK 可以撤销；还没人确认的会问你一句</span></li>
+<li><b>手机帮忙输入</b><span>搜索时用遥控器打字太慢，可以用手机扫码在手机上打字，也能用语音</span></li>
+<li><b>自动更新</b><span>有新版本时电视上会提示，按 OK 下载安装，不用再去找安装包</span></li>
+</ul></section>
+
+<div class="chips pad install-tabs" role="tablist">
+<a class="chip-l" href="#usb" data-guide-tab="usb">用 U 盘</a>
+<a class="chip-l" href="#lan" data-guide-tab="lan">用手机传</a>
+<a class="chip-l" href="#adb" data-guide-tab="adb">用 adb</a>
+</div>
+
+<section class="card-panel" id="usb" data-guide="usb"><h2>用 U 盘安装</h2>
+<ol class="steps">
+<li><div><b>把安装包拷到 U 盘</b><p>在电脑上下载安装包，拷到 U 盘里，插到电视或盒子的 USB 口上。</p></div></li>
+<li><div><b>用文件管理打开</b><p>在电视上打开「文件管理」（有的叫「本地媒体」「我的应用 → U 盘」），找到这个安装包，按 OK 安装。</p></div></li>
+<li><div><b>允许安装未知来源的应用</b><p>第一次装会提示「禁止安装未知来源应用」，按提示到设置里允许「文件管理」安装应用，再回来装。各品牌的位置不太一样，一般在「设置 → 安全」或「设置 → 应用」里。</p></div></li>
+</ol></section>
+
+<section class="card-panel" id="lan" data-guide="lan" hidden><h2>用手机传过去安装</h2>
+<ol class="steps">
+<li><div><b>电视上装一个能收文件的应用</b><p>大多数电视自带的应用市场里有「当贝助手」「快投屏」这类应用，打开后选「手机传文件」「本地安装」，电视上会显示一个地址或二维码。</p></div></li>
+<li><div><b>手机打开那个地址，选安装包</b><p>手机和电视连同一个 Wi-Fi，用手机浏览器打开电视上显示的地址（或者扫码），把下载好的安装包传过去。</p></div></li>
+<li><div><b>在电视上确认安装</b><p>传完电视上会弹出安装提示，按 OK 安装；提示未知来源时按上面 U 盘那一步允许一下。</p></div></li>
+</ol></section>
+
+<section class="card-panel" id="adb" data-guide="adb" hidden><h2>用 adb 安装</h2>
+<p>熟悉命令行的话：在电视的「开发者选项」里打开「USB 调试」或「网络调试」，电脑上运行：</p>
+<ol class="steps">
+<li><div><b>连接电视</b><p><span class="key">adb connect 电视的局域网地址:5555</span>，电视上弹出提示时选「允许」。</p></div></li>
+<li><div><b>安装</b><p><span class="key">adb install -r 下载的安装包.apk</span></p></div></li>
+</ol></section>
+
+<section class="card-panel" id="login"><h2>第一次打开</h2>
+<ol class="steps">
+<li><div><b>电视上显示二维码和 6 位码</b><p>打开电视上的影牛，屏幕上有一个二维码和一串 6 位数字。</p></div></li>
+<li><div><b>用登录了影牛的手机扫码</b><p>扫完会打开「连接电视」页，看一眼电视名称对不对，点「允许连接」。扫不了码的话，在手机上打开 <a href="/tv">连接电视</a>，输入那 6 位数字。</p></div></li>
+<li><div><b>等几秒，电视自己登录</b><p>电视上会显示「正在同步」，账号和播放源过来以后直接进首页。</p></div></li>
+</ol>
+<p class="hint">播放源要先在手机网页的<a href="/settings">设置 → 播放源</a>里添加好。以后在网页上改了订阅，电视每 6 小时会自己更新一次。</p></section>
+
+<section class="card-panel"><h2>电视会读取和发送什么</h2>
+<ul class="doc-list">
+<li>播放源订阅由你的手机加密后交给电视，影牛服务器只转交密文，看不到订阅地址。视频由电视直接从播放源加载，不经过影牛服务器。</li>
+<li>电视拿到的是一个单独的凭证，不是你的影牛密码。改密码会让它失效；也可以随时在<a href="/settings#tv">设置 → 电视</a>里退出所有电视，或者在电视的「我的」里退出。</li>
+<li>播放进度会同步到你的账号；作品库里还没有的片子（在资源站里直接搜到的），进度只记在这台电视上。</li>
+<li>跳过广告的判断在电视上完成，只有你主动标记「是广告 / 不是广告」时，才把那一段的特征哈希发给影牛，不含片名和播放源。</li>
+<li>电视开着、没在播放、遥控器 2 分钟没动时，会很慢地帮影牛从豆瓣取几部作品的资料（不带任何豆瓣账号，每天最多 60 部，豆瓣一拒绝就停）。在电视的「我的 → 播放设置」里可以关掉。</li>
+</ul></section>
+
+<section class="card-panel"><h2>常见问题</h2>
+<ol class="faq">
+<li><b>电视上一直显示连不上，或者提示时间不对。</b><p>很多老盒子断电后时间会回到出厂日期，安全连接就会失败。到电视的系统设置里打开「自动确定日期和时间」，或者手动改成现在的时间。还不行的话，在电视的「我的 → 连通性自检」里看看是哪一步不通。</p></li>
+<li><b>手机扫码输入搜索词，手机上打不开。</b><p>手机要和电视连着同一个 Wi-Fi（手机用流量的时候连不上电视）。有的路由器开了「访客网络」或「AP 隔离」，也会让手机连不到电视。</p></li>
+<li><b>片子找不到片源，或者起播很慢。</b><p>电视用的是你自己的播放源，和网页上一样。起播 8 秒没出画面会自动换线路；播放时按菜单键可以手动换线路。</p></li>
+<li><b>更新时提示「签名不一致」装不上。</b><p>测试版本的签名可能不同，先在电视的应用管理里卸载影牛再装新版本；卸载后需要重新扫码登录一次。</p></li>
+<li><b>怎么换账号？</b><p>在电视的「我的 → 账号」里点「退出登录」，再用另一个账号的手机扫码。</p></li>
+</ol></section>
+</main>{{end}}

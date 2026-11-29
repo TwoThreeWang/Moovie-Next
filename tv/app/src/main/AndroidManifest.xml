@@ -22,7 +22,7 @@
         android:name=".App"
         android:allowBackup="false"
         android:banner="@drawable/banner"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
         android:label="Moovie"
         android:largeHeap="false"
         android:supportsRtl="false"

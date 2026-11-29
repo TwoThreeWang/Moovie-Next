@@ -24,8 +24,9 @@ import (
 
 const tvMaxBody = 64 << 10
 
-// tvRoutes 注册电视相关的路由。member 是要求登录、带 CSRF 的页面组（手机确认页用）。
-func (a *App) tvRoutes(router *gin.Engine, member gin.IRouter) {
+// tvRoutes 注册电视相关的路由。site 是带登录状态和 CSRF 的页面组（介绍页），member 要求登录（手机确认页）。
+func (a *App) tvRoutes(router *gin.Engine, site, member gin.IRouter) {
+	site.GET("/tv/app", a.tvAppPage)
 	member.GET("/tv", a.tvPairPage)
 	member.POST("/settings/tv/revoke", a.tvRevokeAll)
 	codes := member.Group("", httpx.RateLimit(a.tvCodes))
@@ -223,4 +224,25 @@ func (a *App) tvRevokeAll(c *gin.Context) {
 		return
 	}
 	settingsDone(c, "tv", "")
+}
+
+// tvAppPage 是电视版的介绍和安装教程，谁都能看。下载按钮来自版本说明文件（tv_update.go），没有时显示「即将推出」。
+func (a *App) tvAppPage(c *gin.Context) {
+	seo := a.pageSEO("/tv/app", a.Config.SiteName+"电视版：装在安卓电视和电视盒子上，手机扫码登录，播放源和观看进度一起同步，自动找片源、跳过广告。支持 Android 6.0 以上，附 U 盘、手机传文件、adb 三种安装方法。")
+	seo.Title, seo.Keywords = "电视版 - 安卓电视、电视盒子安装教程", []string{"电视版", "电视盒子", "安卓电视", "TV 版", "APK 下载"}
+	data := gin.H{
+		"Title": "电视版", "Nav": "me", "Bare": auth.Current(c) == nil, "Scripts": []string{"pages/tv-app.js"}, "SEO": seo,
+	}
+	if v := a.readTVVersion(); v != nil {
+		data["Release"] = v
+	}
+	if user := auth.Current(c); user != nil {
+		devices, err := a.TV.Devices(c.Request.Context(), user.ID)
+		if err != nil {
+			a.fail(c, err)
+			return
+		}
+		data["TVDevices"] = devices
+	}
+	a.render.Page(c, http.StatusOK, "tv_app.html", data)
 }

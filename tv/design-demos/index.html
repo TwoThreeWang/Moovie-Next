@@ -29,6 +29,7 @@
   .head, .sec { display: grid; gap: 18px; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; letter-spacing: -.03em; }
   .brand-m { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(145deg, #fff, #bdbdc7); color: #0a0a0c; font-size: 16px; }
+  img.brand-m { background: none; object-fit: contain; }
   .how { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--text-2); font-size: 14px; }
   kbd { display: inline-grid; place-items: center; min-width: 26px; height: 24px; padding: 0 7px; margin: 0 2px; border-radius: 6px; background: var(--surface-2); color: var(--text); font: 600 12px/1 var(--font); box-shadow: inset 0 -1px 0 rgba(255,255,255,.08); }
 
@@ -72,7 +73,7 @@
 
 <div class="wrap">
   <header class="head">
-    <div class="brand"><span class="brand-m">M</span>Moovie TV</div>
+    <div class="brand"><img class="brand-m" src="logo.png" alt="">Moovie TV</div>
     <h1>电视版界面稿</h1>
     <p class="lead">首页按选定的方向一（焦点舞台）定稿，其余七页沿用同一套：深底、白色焦点、金色评分、跟着作品走的氛围光，一屏只有一个焦点。页面之间可以直接跳：在首页按 OK 进详情，详情里按 OK 进播放器，按返回一路退回来，焦点会回到离开时的位置。</p>
     <div class="how"><span>先点一下画面，再用 <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> 移动</span><span><kbd>Enter</kbd> = OK，按住 = 长按</span><span><kbd>Esc</kbd> = 返回</span><span>鼠标右键 = 长按 OK</span></div>

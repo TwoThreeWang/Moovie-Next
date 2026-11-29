@@ -85,7 +85,7 @@ func (a *App) sitemapFile(c *gin.Context) {
 	sitemap := sitemapFileXML{XMLNS: sitemapNamespace}
 	if file == "pages.xml" {
 		for _, path := range []string{"/", "/discover", "/discover/movie", "/discover/tv", "/discover/show", "/discover/anime",
-			"/list", "/trends", "/m3u8", "/cinema", "/about", "/install"} {
+			"/list", "/trends", "/m3u8", "/cinema", "/about", "/install", "/tv/app"} {
 			sitemap.URLs = append(sitemap.URLs, sitemapEntry{Loc: a.absolute(path)})
 		}
 		a.writeSitemap(c, sitemap)

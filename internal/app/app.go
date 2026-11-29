@@ -392,7 +392,7 @@ func (a *App) Router() http.Handler {
 	member := site.Group("", auth.Require())
 	a.memberRoutes(member)
 	a.extensionRoutes(router, site, member)
-	a.tvRoutes(router, member)
+	a.tvRoutes(router, site, member)
 	playback.NewHandler(a.Positions).Register(site)
 	vaultHandler := vault.NewHandler(a.Vault)
 	vaultHandler.Register(site)

@@ -72,3 +72,6 @@ h1, h2, h3, p { margin: 0; }
   opacity: 0; transition: opacity 200ms, transform 200ms var(--ease); pointer-events: none;
 }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+/* 品牌图标用网页版同一个牛头 logo（logo.png，来自 web/static/img/icon-512.png） */
+img.brand-m { background: none; object-fit: contain; }

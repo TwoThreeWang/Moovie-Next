@@ -1,6 +1,6 @@
 {{define "content"}}<main class="narrow tv-pair">
 <header class="page-head"><h1 class="page-title">连接电视</h1>
-<p class="hint">在电视上打开影牛，屏幕上会显示二维码和 6 位配对码。用这台手机扫码，或者在下面输入配对码。</p></header>
+<p class="hint">在电视上打开影牛，屏幕上会显示二维码和 6 位配对码。用这台手机扫码，或者在下面输入配对码。还没装电视版？看<a href="/tv/app">下载和安装教程</a>。</p></header>
 <section class="card-panel">
 <form class="form" id="tv-pair-form" data-code="{{.Code}}" novalidate>
 <label>配对码<input name="code" id="tv-pair-code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*" placeholder="电视上的 6 位数字" value="{{.Code}}" required></label>

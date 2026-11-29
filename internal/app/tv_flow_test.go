@@ -139,6 +139,10 @@ func TestTVVersion(t *testing.T) {
 	if r := s.get("/api/tv/version"); r.status != http.StatusOK || strings.TrimSpace(r.body) != "{}" {
 		t.Fatalf("没有版本文件时应该返回空对象: %d %s", r.status, r.body)
 	}
+	// 介绍页不用登录；没有安装包时显示「即将推出」
+	if r := s.get("/tv/app"); r.status != http.StatusOK || !strings.Contains(r.body, "即将推出") || !strings.Contains(r.body, "用 U 盘安装") {
+		t.Fatalf("电视版介绍页: %d %.300s", r.status, r.body)
+	}
 	body := `{"version_code":12,"version_name":"0.2.0","apk_url":"https://example.com/tv.apk","sha256":"` + strings.Repeat("A", 64) + `","min_version_code":3,"notes":"修了一些问题"}`
 	if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -146,5 +150,8 @@ func TestTVVersion(t *testing.T) {
 	r := s.get("/api/tv/version")
 	if r.status != http.StatusOK || !strings.Contains(r.body, `"version_code":12`) || !strings.Contains(r.body, strings.Repeat("a", 64)) || !strings.Contains(r.body, `"min_version_code":3`) {
 		t.Fatalf("版本说明: %d %s", r.status, r.body)
+	}
+	if r := s.get("/tv/app"); !strings.Contains(r.body, `href="https://example.com/tv.apk"`) || !strings.Contains(r.body, "0.2.0") || strings.Contains(r.body, "即将推出") {
+		t.Fatalf("介绍页应该有下载按钮: %.300s", r.body)
 	}
 }

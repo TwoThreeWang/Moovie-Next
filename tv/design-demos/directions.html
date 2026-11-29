@@ -29,6 +29,7 @@
   .head { display: grid; gap: 18px; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; letter-spacing: -.03em; }
   .brand-m { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(145deg, #fff, #bdbdc7); color: #0a0a0c; font-size: 16px; }
+  img.brand-m { background: none; object-fit: contain; }
   .how { display: flex; flex-wrap: wrap; gap: 8px 18px; color: var(--text-2); font-size: 14px; }
   kbd { display: inline-grid; place-items: center; min-width: 26px; height: 24px; padding: 0 7px; margin: 0 2px; border-radius: 6px; background: var(--surface-2); color: var(--text); font: 600 12px/1 var(--font); box-shadow: inset 0 -1px 0 rgba(255,255,255,.08); }
 
@@ -75,7 +76,7 @@
 
 <div class="wrap">
   <header class="head">
-    <div class="brand"><span class="brand-m">M</span>Moovie TV</div>
+    <div class="brand"><img class="brand-m" src="logo.png" alt="">Moovie TV</div>
     <p class="note"><a href="index.html" style="color:var(--text);text-decoration:underline;text-underline-offset:3px">← 回到首页定稿</a>　这一页是选方向时的存档，已选方向一。</p>
     <h1>电视首页：三个方向</h1>
     <p class="lead">三个方向用的是同一份内容（继续观看、热门剧集榜、热门电影榜、精选片单），也沿用网页端那一套：深底、白色主按钮、金色评分、跟着作品主色走的氛围光、系统字体。区别只在骨架：焦点放在哪，一屏放多少，按几下能到想看的东西。</p>
