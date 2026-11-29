@@ -56,6 +56,7 @@ data class MediaDetail(
 }
 
 data class ListEntry(val card: Card, val note: String)
+data class DiscoverPage(val items: List<Card>, val more: Boolean, val genres: List<String>)
 data class ListDetail(val list: ListSummary, val description: String, val items: List<ListEntry>)
 
 /** 电视用凭证调用的影牛接口（服务端见 internal/app/tv_data.go）。 */
@@ -118,6 +119,21 @@ object TvApi {
         val url = (BuildConfig.SITE_URL + "/api/tv/search").toHttpUrl().newBuilder().addQueryParameter("q", query).build()
         val path = url.encodedPath + "?" + url.encodedQuery
         return JSONObject(call("GET", path)).optJSONArray("items").objects().map(::card)
+    }
+
+    /** 发现页一页：type 为空是全部；decade 为 0 是不限年代；sort 是 hot、rating、new。genres 是这个类型可选的类别。 */
+    suspend fun discover(type: String, genre: String, decade: Int, sort: String, offset: Int): DiscoverPage {
+        val url = (BuildConfig.SITE_URL + "/api/tv/discover").toHttpUrl().newBuilder()
+            .addQueryParameter("type", type).addQueryParameter("genre", genre)
+            .addQueryParameter("decade", decade.toString()).addQueryParameter("sort", sort)
+            .addQueryParameter("offset", offset.toString()).build()
+        val o = JSONObject(call("GET", url.encodedPath + "?" + url.encodedQuery))
+        val genres = o.optJSONArray("genres")
+        return DiscoverPage(
+            items = o.optJSONArray("items").objects().map(::card),
+            more = o.optBoolean("more"),
+            genres = if (genres == null) emptyList() else (0 until genres.length()).map { genres.optString(it) }.filter { it.isNotEmpty() },
+        )
     }
 
     suspend fun list(slug: String): ListDetail {

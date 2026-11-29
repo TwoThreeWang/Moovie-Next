@@ -102,6 +102,17 @@ func TestTVPairingAndData(t *testing.T) {
 	if r := call(http.MethodGet, "/api/tv/search?q="+url.QueryEscape("雾港"), nil); r.status != http.StatusOK || !strings.Contains(r.body, "雾港") {
 		t.Fatalf("搜索: %d %.300s", r.status, r.body)
 	}
+	// 发现页：按类型、类别筛选，返回可选的类别；筛不到时是空列表
+	if r := call(http.MethodGet, "/api/tv/discover?type=tv&genre="+url.QueryEscape("悬疑")+"&sort=rating", nil); r.status != http.StatusOK ||
+		!strings.Contains(r.body, "雾港") || !strings.Contains(r.body, `"genres":[`) || !strings.Contains(r.body, `"more":false`) {
+		t.Fatalf("发现: %d %.400s", r.status, r.body)
+	}
+	if r := call(http.MethodGet, "/api/tv/discover?type=movie", nil); r.status != http.StatusOK || strings.Contains(r.body, "雾港") {
+		t.Fatalf("发现页按类型筛选: %d %.300s", r.status, r.body)
+	}
+	if r := call(http.MethodGet, "/api/tv/discover?type=nope", nil); r.status != http.StatusBadRequest {
+		t.Fatalf("类型不对应该 400: %d", r.status)
+	}
 	if r := call(http.MethodDelete, fmt.Sprintf("/api/tv/positions/%d", id), nil); r.status != http.StatusNoContent {
 		t.Fatalf("删除进度: %d %s", r.status, r.body)
 	}

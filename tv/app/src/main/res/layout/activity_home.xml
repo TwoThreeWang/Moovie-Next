@@ -27,6 +27,7 @@
         <ImageView android:layout_width="26dp" android:layout_height="26dp" android:contentDescription="Moovie" android:src="@drawable/logo" />
         <TextView style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:text="Moovie" android:textSize="15sp" android:textStyle="bold" />
         <TextView android:id="@+id/btnSearch" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="24dp" android:minHeight="30dp" android:text="搜索" />
+        <TextView android:id="@+id/btnDiscover" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:minHeight="30dp" android:text="发现" />
         <TextView android:id="@+id/btnMe" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:minHeight="30dp" android:text="我的" />
         <TextView android:id="@+id/btnCheck" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:minHeight="30dp" android:text="连通性自检" />
         <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />

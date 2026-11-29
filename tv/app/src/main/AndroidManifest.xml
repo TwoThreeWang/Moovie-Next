@@ -50,6 +50,7 @@
         <activity android:name=".ui.MediaActivity" android:screenOrientation="landscape" />
         <activity android:name=".ui.SearchActivity" android:screenOrientation="landscape" android:windowSoftInputMode="stateHidden|adjustNothing" />
         <activity android:name=".ui.ListActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.DiscoverActivity" android:screenOrientation="landscape" />
         <activity android:name=".ui.MeActivity" android:screenOrientation="landscape" />
         <activity android:name=".ui.UpdateActivity" android:screenOrientation="landscape" />
         <activity android:name=".ui.ErrorActivity" android:screenOrientation="landscape" />

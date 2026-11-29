@@ -145,7 +145,7 @@ P0 验证包怎么编译、安装、测试，见 [p0/README.md](p0/README.md)。
 | 功能 | 电视端 | 服务端 |
 | --- | --- | --- |
 | 扫码登录、播放源同步 | `PairActivity`、`pair/Seal.kt`（ECDH + AES-GCM，和 `web/static/js/lib/tvseal.js` 同一格式） | `internal/tvapi`、`/api/tv/pair*`、手机确认页 `/tv`、设置页「电视」 |
-| 首页、详情、搜索、片单、我的 | `HomeActivity`、`MediaActivity`、`SearchActivity`、`ListActivity`、`MeActivity` | `/api/tv/home`、`/api/tv/media/:id`（含各季）、`/api/tv/search`、`/api/tv/lists/:slug` |
+| 首页、详情、搜索、发现、片单、我的 | `HomeActivity`、`MediaActivity`、`SearchActivity`、`DiscoverActivity`、`ListActivity`、`MeActivity` | `/api/tv/home`、`/api/tv/media/:id`（含各季）、`/api/tv/search`、`/api/tv/discover`（和网页发现页同一套筛选）、`/api/tv/lists/:slug` |
 | 找片源、综艺按期选集 | `data/Finder.kt`、`Match.kt`、`Issue.kt`（移植自网页端 match.js、issue.js，单元测试用同一批例子） | — |
 | 进度同步 | `data/Sync.kt` | `/api/tv/positions`（复用 `/api/positions` 的处理） |
 | 搜索输入 | 盒子输入法、语音（有语音识别才显示）、手机扫码在局域网里直接输入（`net/InputServer.kt`） | — |

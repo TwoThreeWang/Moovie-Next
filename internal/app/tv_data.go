@@ -100,6 +100,7 @@ func (a *App) tvDataRoutes(authed gin.IRouter) {
 	authed.GET("/media/:id", a.tvMedia)
 	authed.GET("/search", a.tvSearch)
 	authed.GET("/lists/:slug", a.tvListDetail)
+	authed.GET("/discover", a.tvDiscover)
 	playback.NewHandler(a.Positions).Routes(authed.Group("/positions"))
 	// 广告指纹的列表谁都能取（/api/ad-fingerprints/list）；投票要登录，电视用自己的凭证投
 	adskip.NewHandler(a.AdSkip).VoteRoutes(authed)
@@ -274,6 +275,47 @@ func (a *App) tvSearch(c *gin.Context) {
 		cancel()
 	}
 	c.JSON(http.StatusOK, gin.H{"items": a.tvCards(cards)})
+}
+
+// tvDiscoverPage 是电视发现页每次取多少部：7 列海报，30 部是四行多。
+const tvDiscoverPage = 30
+
+// tvDiscover 是电视的发现页：和网页端发现页同一套筛选（类型、类别、年代、排序），按 offset 往下翻。
+// 同时返回这个类型可选的类别（短剧用短剧自己的题材），电视不用自己维护一份。
+func (a *App) tvDiscover(c *gin.Context) {
+	mediaType := c.Query("type")
+	if mediaType != "" && !media.ValidType(mediaType) {
+		httpx.Error(c, http.StatusBadRequest, "类型不对")
+		return
+	}
+	offset := httpx.QueryInt(c, "offset", 0)
+	if offset < 0 || offset > 3000 {
+		offset = 0
+	}
+	sort := c.Query("sort")
+	if sort != "rating" && sort != "new" {
+		sort = "hot"
+	}
+	decade := httpx.QueryInt(c, "decade", 0)
+	if decade != 0 && (decade < 1900 || decade > 2100 || decade%10 != 0) {
+		decade = 0
+	}
+	ctx := c.Request.Context()
+	genres := Genres
+	if mediaType == media.TypeShort {
+		genres = a.shortTopicList(ctx)
+	}
+	filter := media.Filter{Type: mediaType, Genre: c.Query("genre"), Sort: sort, Decade: decade, Limit: tvDiscoverPage + 1, Offset: offset}
+	cards, err := a.Media.Discover(ctx, filter)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	more := len(cards) > tvDiscoverPage
+	if more {
+		cards = cards[:tvDiscoverPage]
+	}
+	c.JSON(http.StatusOK, gin.H{"items": a.tvCards(cards), "more": more, "genres": genres})
 }
 
 // tvListDetail 是一个公开片单的内容。

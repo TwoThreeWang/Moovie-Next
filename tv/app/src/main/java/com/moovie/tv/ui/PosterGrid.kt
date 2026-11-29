@@ -18,8 +18,18 @@ class PosterGrid(
     private val onFocus: (Card, Int) -> Unit,
     private val onClick: (Card) -> Unit,
 ) : RecyclerView.Adapter<PosterGrid.VH>() {
-    var items: List<Card> = emptyList()
-        set(value) { field = value; notifyDataSetChanged() }
+    private var data: List<Card> = emptyList()
+    var items: List<Card>
+        get() = data
+        set(value) { data = value; notifyDataSetChanged() }
+
+    /** 往下翻到底时接上下一页，焦点不动。 */
+    fun append(more: List<Card>) {
+        if (more.isEmpty()) return
+        val start = data.size
+        data = data + more
+        notifyItemRangeInserted(start, more.size)
+    }
 
     init {
         grid.setNumColumns(7)

@@ -103,9 +103,11 @@ class HomeActivity : BaseActivity() {
         findViewById<View>(R.id.btnCheck).setOnClickListener { startActivity(Intent(this, CheckActivity::class.java)) }
         findViewById<View>(R.id.btnSearch).setOnClickListener { startActivity(Intent(this, SearchActivity::class.java)) }
         findViewById<View>(R.id.btnMe).setOnClickListener { startActivity(Intent(this, MeActivity::class.java)) }
+        findViewById<View>(R.id.btnDiscover).setOnClickListener { startActivity(Intent(this, DiscoverActivity::class.java)) }
         // 登录后才有搜索和「我的」；没登录（只推了测试配置）时还是 P0 的样子
         findViewById<View>(R.id.btnSearch).visibility = if (Account.signedIn) View.VISIBLE else View.GONE
         findViewById<View>(R.id.btnMe).visibility = if (Account.signedIn) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.btnDiscover).visibility = if (Account.signedIn) View.VISIBLE else View.GONE
 
         // 焦点行对齐到内容区顶部
         rows.windowAlignment = BaseGridView.WINDOW_ALIGN_BOTH_EDGE
@@ -238,7 +240,7 @@ class HomeActivity : BaseActivity() {
         val picture = data.firstOrNull { it.items.isNotEmpty() }?.items?.first()?.let(::stagePicture).orEmpty()
         stage("guide", "第一次用 Moovie 电视版", "欢迎，${Account.userName.ifEmpty { "你好" }}",
             "↑ ↓ ← → 浏览　OK 打开　返回键 回上一页",
-            "按 ↓ 看推荐和热门；「搜索」可以用手机扫码输入片名；「我的」里能改播放设置。看到一半的片子会出现在最上面的「继续观看」，手机、网页上接着看。", picture,
+            "按 ↓ 看推荐和热门；「搜索」可以用手机扫码输入片名；「发现」按类型、类别、年代筛片；「我的」里能改播放设置。看到一半的片子会出现在最上面的「继续观看」，手机、网页上接着看。", picture,
             "按 ↓ 浏览内容")
         findViewById<View>(R.id.btnSearch).requestFocus()
     }
