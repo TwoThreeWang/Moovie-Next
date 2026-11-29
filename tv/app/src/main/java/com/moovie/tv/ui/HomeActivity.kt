@@ -33,6 +33,7 @@ import com.moovie.tv.data.Config
 import com.moovie.tv.data.Progress
 import com.moovie.tv.data.Repo
 import com.moovie.tv.data.Resume
+import com.moovie.tv.data.Updater
 import com.moovie.tv.data.Vod
 import com.moovie.tv.metrics.Metrics
 import com.moovie.tv.net.Card
@@ -63,6 +64,7 @@ class HomeActivity : BaseActivity() {
     private lateinit var summary: TextView
     private lateinit var hint: TextView
     private lateinit var status: TextView
+    private lateinit var btnUpdate: TextView
     private lateinit var clock: TextView
     private lateinit var debug: TextView
     private lateinit var backdrop: Backdrop
@@ -104,6 +106,12 @@ class HomeActivity : BaseActivity() {
         findViewById<View>(R.id.btnSearch).setOnClickListener { startActivity(Intent(this, SearchActivity::class.java)) }
         findViewById<View>(R.id.btnMe).setOnClickListener { startActivity(Intent(this, MeActivity::class.java)) }
         findViewById<View>(R.id.btnDiscover).setOnClickListener { startActivity(Intent(this, DiscoverActivity::class.java)) }
+        btnUpdate = findViewById(R.id.btnUpdate)
+        btnUpdate.setOnClickListener {
+            val release = Updater.latest?.takeIf { it.newer } ?: return@setOnClickListener
+            startActivity(UpdateActivity.intent(this, release))
+        }
+        refreshUpdateBadge()
         // 登录后才有搜索和「我的」；没登录（只推了测试配置）时还是 P0 的样子
         findViewById<View>(R.id.btnSearch).visibility = if (Account.signedIn) View.VISIBLE else View.GONE
         findViewById<View>(R.id.btnMe).visibility = if (Account.signedIn) View.VISIBLE else View.GONE
@@ -126,7 +134,10 @@ class HomeActivity : BaseActivity() {
         })
         load()
         tick.run()
-        lifecycleScope.launch { UpdateActivity.checkAndShow(this@HomeActivity) }
+        lifecycleScope.launch {
+            UpdateActivity.checkAndShow(this@HomeActivity)
+            refreshUpdateBadge()
+        }
         // 网页上改了订阅：6 小时内自己读一次，不用重新扫码
         if (Account.signedIn) lifecycleScope.launch { if (Account.refreshSubscription(this@HomeActivity)) Config.load(this@HomeActivity) }
     }
@@ -332,6 +343,7 @@ class HomeActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshUpdateBadge()
         if (retryOnResume) { retryOnResume = false; loadRemote(); return }
         if (data.isEmpty()) return
         if (Account.signedIn) { refreshRemoteResume(); return }
@@ -344,6 +356,16 @@ class HomeActivity : BaseActivity() {
         } else if (recent.isNotEmpty()) {
             data.add(0, Row("继续观看", true, recent.toMutableList()))
             rows.adapter?.notifyItemInserted(0)
+        }
+    }
+
+    private fun refreshUpdateBadge() {
+        val release = Updater.latest?.takeIf { it.newer }
+        if (release != null) {
+            btnUpdate.text = "有更新 ${release.versionName}"
+            btnUpdate.visibility = View.VISIBLE
+        } else {
+            btnUpdate.visibility = View.GONE
         }
     }
 

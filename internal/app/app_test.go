@@ -230,7 +230,7 @@ func TestLoginWall(t *testing.T) {
 	if r := s.json(http.MethodPost, "/api/ad-fingerprints/vote", map[string]any{"fingerprint": strings.Repeat("ab", 32), "vote": "confirm"}); r.status != http.StatusUnauthorized {
 		t.Errorf("游客不能投票，实际 %d", r.status)
 	}
-	for _, path := range []string{"/play/1", "/play/local", "/me", "/settings", "/admin", "/foryou", "/notifications", "/feedback", "/cinema?tab=following"} {
+	for _, path := range []string{"/play/1", "/play/local", "/me", "/settings", "/settings/source-test", "/admin", "/foryou", "/notifications", "/feedback", "/cinema?tab=following"} {
 		r := s.get(path)
 		if r.status != http.StatusFound || !strings.HasPrefix(r.header.Get("Location"), "/auth/login?redirect=") {
 			t.Errorf("%s 未登录时应该跳到登录页，实际 %d %q", path, r.status, r.header.Get("Location"))
@@ -359,7 +359,8 @@ func TestAllPagesRender(t *testing.T) {
 		"/me/watched":                         {"回声", "★★★★★"},
 		"/me/history":                         {"雾港 第二季", "第 1 集"},
 		"/notifications":                      {"还没有通知"},
-		"/settings":                           {"播放源", "订阅地址", "播放源会自动同步过去", "豆瓣同步", "公开我的观影主页"},
+		"/settings":                           {"播放源", "订阅地址", "测试播放源", "播放源会自动同步过去", "豆瓣同步", "公开我的观影主页"},
+		"/settings/source-test":               {"播放源测试", "播放源地址", "搜索词", "开始测试"},
 		"/cinema":                             {"镜头相信观众", "回声"},
 		"/cinema?tab=following":               {"你关注的人还没有写短评"},
 		"/list":                               {"2026 最佳"},
@@ -844,7 +845,7 @@ func TestInstallSupport(t *testing.T) {
 func TestBackButtonOnSubPages(t *testing.T) {
 	s := newSite(t)
 	s.register("evan")
-	for path, want := range map[string]string{"/settings": "/me", "/me/wish": "/me", "/list": "/discover", "/cinema": "/discover", "/admin/users": "/admin"} {
+	for path, want := range map[string]string{"/settings": "/me", "/settings/source-test": "/settings", "/me/wish": "/me", "/list": "/discover", "/cinema": "/discover", "/admin/users": "/admin"} {
 		mustContain(t, s.get(path), `class="app-back" href="`+want+`"`)
 	}
 	for _, path := range []string{"/", "/discover", "/search", "/me"} {

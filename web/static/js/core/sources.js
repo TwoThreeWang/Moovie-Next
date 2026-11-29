@@ -5,7 +5,7 @@
 // 播放链接不经过这里，由播放器直接加载。返回的内容一律当作不可信数据。
 import * as idb from './idb.js';
 import { userKey } from './api.js';
-import { checkURL, searchURL, parseResponse, parseSubscription } from '../lib/cms.js';
+import { checkURL, searchURL, parseResponse, inspectResponse, parseSubscription } from '../lib/cms.js';
 import { bestMatch, hiddenMatch, searchKeyword } from '../lib/match.js';
 
 const QUERY_TIMEOUT = 8000; // 转发要多走一段路，给够时间
@@ -17,8 +17,9 @@ const FETCH_OPTIONS = { credentials: 'omit', referrerPolicy: 'no-referrer', mode
 
 /** 读取一个地址的文本：本站和本机的地址直接访问，其他的走本站转发。 */
 function fetchText(url, { signal, timeout = QUERY_TIMEOUT } = {}) {
-  const target = new URL(url, location.href);
-  const local = target.origin === location.origin || target.hostname === 'localhost' || target.hostname === '127.0.0.1';
+  const origin = globalThis.location?.origin;
+  const target = new URL(url, globalThis.location?.href ?? 'https://moovie.test/');
+  const local = (origin && target.origin === origin) || target.hostname === 'localhost' || target.hostname === '127.0.0.1';
   return local ? direct(target.href, { signal, timeout }) : relay(target.href, { signal, timeout });
 }
 
@@ -153,6 +154,21 @@ async function recordHealth(key, ok, ms) {
   if (stats.ok + stats.fail > 40) { stats.ok = Math.ceil(stats.ok / 2); stats.fail = Math.floor(stats.fail / 2); }
   health[key] = stats;
   await idb.set('kv', userKey('health'), health);
+}
+
+/**
+ * 测试单个播放源地址：用关键词发一次搜索请求，返回连通耗时、原始格式和可播条目，不写入健康统计。
+ * 地址格式不对时抛错；请求失败时抛出带 code 的错误（timeout / network / http）。
+ */
+export async function testSource(api, keyword, { signal } = {}) {
+  const checked = checkURL(api);
+  if (!checked.url) throw new Error('播放源地址格式不正确，请填写 http:// 或 https:// 开头的完整地址');
+  const requestUrl = searchURL(checked.url, keyword);
+  const started = performance.now();
+  const text = await fetchText(requestUrl, { signal });
+  const ms = Math.round(performance.now() - started);
+  const parsed = inspectResponse(text);
+  return { requestUrl, checked, ms, ...parsed, preview: String(text ?? '').slice(0, 800) };
 }
 
 /** 在一个源里搜索。返回 { items, ms }；失败时抛出带 code 的错误（timeout / network / http）。 */

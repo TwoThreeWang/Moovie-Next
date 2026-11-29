@@ -20,7 +20,6 @@ data class P0Config(val site: String, val sources: List<Source>)
 
 object Config {
     const val FILE_NAME = "p0.json"
-    private const val MAX_SOURCES = 8
 
     @Volatile var current: P0Config? = null
         private set
@@ -35,7 +34,7 @@ object Config {
         Account.load(context)
         if (Account.signedIn) {
             if (Account.sources.isEmpty()) return "账号里还没有播放源：在手机网页的「设置 → 播放源」添加订阅，再在电视上重新扫码"
-            current = P0Config(BuildConfig.SITE_URL, Account.sources.take(MAX_SOURCES))
+            current = P0Config(BuildConfig.SITE_URL, Account.sources)
             return null
         }
         if (!BuildConfig.DEV_TOOLS) return "还没有登录"
@@ -60,7 +59,7 @@ object Config {
         val list = obj.optJSONArray("sources") ?: JSONArray()
         val sources = mutableListOf<Source>()
         val seen = HashSet<String>()
-        for (i in 0 until minOf(list.length(), MAX_SOURCES)) {
+        for (i in 0 until list.length()) {
             val o = list.optJSONObject(i) ?: continue
             val api = o.optString("api").trim()
             if (!api.startsWith("http://") && !api.startsWith("https://")) continue

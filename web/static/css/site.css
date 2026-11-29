@@ -709,3 +709,21 @@ main:not(.narrow, .detail) .comments { max-width: none; }
 @media (hover: hover) and (pointer: fine) { .side-pick > a:hover .side-pick-text { color: var(--text); background: var(--surface-2); } }
 /* 电视版下载区的 SHA-256 很长：允许在任意位置换行，手机上不撑出横向滚动 */
 .tv-download .key { display: inline; white-space: normal; word-break: break-all; }
+
+/* ---------- 播放源测试页（/settings/source-test） ---------- */
+#test-status.ok { color: var(--ok); }
+#test-status.error { color: var(--new); }
+.src-test-meta { display: grid; gap: 8px; }
+.src-test-meta code { overflow-wrap: anywhere; font-size: 12.5px; color: var(--text-2); }
+.src-test-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.src-test-item { display: grid; gap: 6px; padding: 12px 14px; border-radius: 12px; background: var(--bg-2); }
+.src-test-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.src-test-lines { display: grid; gap: 10px; margin-top: 8px; }
+.src-test-line { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+.src-test-line-head { display: flex; align-items: center; gap: 8px; }
+.src-test-eps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.src-test-eps li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; }
+.src-test-ep-label { font-weight: 600; }
+.src-test-ep-url { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 12px; }
+.src-test-play { height: 28px; min-height: 28px; padding: 0 10px; font-size: 12px; }
+.src-test-raw { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }

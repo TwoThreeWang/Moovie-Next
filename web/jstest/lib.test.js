@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeTitle, splitSeason, chineseNumber, plainText } from '../static/js/lib/title.js';
 import { parseEpisodeLabel, numberEpisodes } from '../static/js/lib/episode.js';
-import { searchURL, checkURL, typeFromName, parsePlayLists, parseResponse, parseSubscription } from '../static/js/lib/cms.js';
+import { searchURL, checkURL, typeFromName, parsePlayLists, parseResponse, inspectResponse, parseSubscription } from '../static/js/lib/cms.js';
 import { scoreItem, bestMatch, findEpisode, searchKeyword, sameWork, incompleteKind, hiddenMatch } from '../static/js/lib/match.js';
 
 test('片名规范化和服务器端一致', () => {
@@ -241,4 +241,19 @@ test('正片里夹带的预告、花絮不进选集', () => {
   assert.equal(lines.length, 1, '整条都是预告的线路去掉');
   assert.deepEqual(lines[0].episodes.map((e) => [e.label, e.number]), [['第1集', 1], ['第2集', 2]], '预告、花絮不占集数');
   assert.equal(parsePlayLists('', '预告片$https://a.example/t.m3u8').length, 0, '只有预告的电影没有可播的线路');
+});
+
+test('诊断接口响应能区分格式、空结果与不可播条目', () => {
+  assert.deepEqual(inspectResponse('<html><body>blocked</body></html>'), { format: 'unknown', rawCount: 0, items: [] });
+  assert.deepEqual(inspectResponse(JSON.stringify({ code: 1, list: [] })), { format: 'json', rawCount: 0, items: [] });
+  const unplayable = inspectResponse(JSON.stringify({
+    list: [{ vod_id: 1, vod_name: '测试', vod_play_from: 'web', vod_play_url: '正片$https://example.com/parse?id=1' }],
+  }));
+  assert.equal(unplayable.format, 'json');
+  assert.equal(unplayable.rawCount, 1);
+  assert.equal(unplayable.items.length, 0);
+  const xml = inspectResponse('<rss><list><video><id>2</id><name><![CDATA[回声]]></name><dl><dd flag="量子"><![CDATA[正片$https://cdn.example/1.m3u8]]></dd></dl></video></list></rss>');
+  assert.equal(xml.format, 'xml');
+  assert.equal(xml.rawCount, 1);
+  assert.equal(xml.items.length, 1);
 });

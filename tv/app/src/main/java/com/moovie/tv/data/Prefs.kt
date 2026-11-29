@@ -19,4 +19,8 @@ object Prefs {
     /** 帮影牛补全资料（空闲时取豆瓣详情，见 Collector）。 */
     fun contribute(context: Context) = prefs(context).getBoolean("contribute", true)
     fun setContribute(context: Context, on: Boolean) = prefs(context).edit().putBoolean("contribute", on).apply()
+
+    /** 实验：把倍速音频时间拉伸交给系统 AudioTrack（部分盒子可能更稳或更省 CPU）。 */
+    fun audioTrackSpeed(context: Context) = prefs(context).getBoolean("audio_track_speed", false)
+    fun setAudioTrackSpeed(context: Context, on: Boolean) = prefs(context).edit().putBoolean("audio_track_speed", on).apply()
 }

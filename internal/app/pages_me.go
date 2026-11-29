@@ -228,6 +228,12 @@ var settingsMessages = map[string]string{
 	"last_admin":          "你是唯一的管理员，先在后台把别人设为管理员再注销",
 }
 
+func (a *App) sourceTestPage(c *gin.Context) {
+	a.render.Page(c, http.StatusOK, "source_test.html", gin.H{
+		"Title": "播放源测试", "Nav": "me", "Scripts": []string{"pages/source-test.js"},
+	})
+}
+
 func (a *App) settingsPage(c *gin.Context) {
 	data := gin.H{
 		"Title": "设置", "Nav": "me", "Avatars": auth.Avatars, "Welcome": c.Query("welcome") == "1",

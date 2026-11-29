@@ -23,6 +23,8 @@ import java.security.MessageDigest
 object Updater {
     /** 这次打开 App 查过没有（每次打开只查一次）。 */
     @Volatile var checked = false
+    /** 最近一次查到的版本信息，用来在菜单栏提示有更新。 */
+    @Volatile var latest: Release? = null
 
     data class Release(val versionCode: Int, val versionName: String, val apkUrl: String, val sha256: String, val minVersionCode: Int, val notes: String) {
         val newer get() = versionCode > BuildConfig.VERSION_CODE
@@ -37,7 +39,7 @@ object Updater {
                 val o = JSONObject(r.body?.string().orEmpty())
                 if (o.optInt("version_code") <= 0) return@use null
                 Release(o.optInt("version_code"), o.optString("version_name"), o.optString("apk_url"), o.optString("sha256").lowercase(),
-                    o.optInt("min_version_code"), o.optString("notes"))
+                    o.optInt("min_version_code"), o.optString("notes")).also { latest = it }
             }
         }.getOrNull()
     }

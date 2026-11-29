@@ -6,7 +6,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
@@ -20,21 +22,25 @@ data class Found(val source: Source, val vod: Vod?, val ms: Long, val error: Str
  */
 object Finder {
     private const val TIMEOUT_MS = 8_000L
+    private const val MAX_CONCURRENT = 24
 
     /** 并行查所有源，每查完一个调一次 onUpdate（找到的在前，快的在前）。返回最终结果。 */
     suspend fun find(wanted: Wanted, sources: List<Source>, onUpdate: (List<Found>, Boolean) -> Unit): List<Found> = coroutineScope {
         val results = mutableListOf<Found>()
         val lock = Mutex()
+        val gate = Semaphore(MAX_CONCURRENT)
         val keyword = Match.keyword(wanted)
         sources.map { source ->
             async {
-                val started = System.currentTimeMillis()
-                val found = try {
-                    val items = withTimeout(TIMEOUT_MS) { search(source, keyword) }
-                    Found(source, Match.best(wanted, items), System.currentTimeMillis() - started)
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                    Found(source, null, System.currentTimeMillis() - started, NetError.describe(e).text)
+                val found = gate.withPermit {
+                    val started = System.currentTimeMillis()
+                    try {
+                        val items = withTimeout(TIMEOUT_MS) { search(source, keyword) }
+                        Found(source, Match.best(wanted, items), System.currentTimeMillis() - started)
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                        Found(source, null, System.currentTimeMillis() - started, NetError.describe(e).text)
+                    }
                 }
                 lock.withLock {
                     results += found

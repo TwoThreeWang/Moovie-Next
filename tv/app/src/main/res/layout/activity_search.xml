@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 搜索：左上是输入框、语音、搜索记录；右上是「用手机输入」二维码；下面是结果海报 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg">
@@ -40,7 +41,9 @@
             android:paddingStart="@dimen/safe_x"
             android:paddingTop="12dp"
             android:paddingEnd="@dimen/safe_x"
-            android:paddingBottom="12dp" />
+            android:paddingBottom="12dp"
+            app:focusOutEnd="false"
+            app:focusOutFront="true" />
         <TextView android:id="@+id/tip" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginStart="@dimen/safe_x" android:layout_marginEnd="@dimen/safe_x" android:layout_marginBottom="@dimen/safe_y" android:maxLines="1" android:ellipsize="end" android:textSize="@dimen/fs_label" />
     </LinearLayout>
 

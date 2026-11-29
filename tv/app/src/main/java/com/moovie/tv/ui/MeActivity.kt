@@ -186,13 +186,16 @@ class MeActivity : BaseActivity() {
         val (today, total) = Collector.stats(this)
         toggle("空闲时帮影牛补全资料", { Prefs.contribute(this) }, { Prefs.setContribute(this, it) },
             "电视开着、没在播放、遥控器 2 分钟没动时，慢慢从豆瓣取几部作品的资料交给影牛（每天最多 60 部，豆瓣一拒绝就停）。今天 $today 部，一共 $total 部。")
+        toggle("实验：系统音频变速", { Prefs.audioTrackSpeed(this) }, { Prefs.setAudioTrackSpeed(this, it) },
+            "把倍速时的音频拉伸交给系统 AudioTrack（部分老盒子开启后可能更稳、更省 CPU，也可能破音）。默认关闭，改完下次开播生效。")
     }
 
     private fun about() {
         title("关于与更新")
         line("Moovie 电视版 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）", dim = false)
         line("连接的站点：${BuildConfig.SITE_URL.removePrefix("https://")}")
-        val status = line("")
+        val initial = Updater.latest?.takeIf { it.newer }?.let { "有新版本 ${it.versionName}" } ?: ""
+        val status = line(initial)
         button("检查更新") { b ->
             b.isEnabled = false
             status.text = "正在检查…"

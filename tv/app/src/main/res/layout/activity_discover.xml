@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 发现：顶栏是四个筛选（类型、类别、年代、排序），按 OK 从下面升起选项；上半屏是焦点那部片的舞台，下半屏海报墙。和片单页同一个版式 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg">
@@ -55,7 +56,9 @@
         android:paddingStart="@dimen/safe_x"
         android:paddingTop="12dp"
         android:paddingEnd="@dimen/safe_x"
-        android:paddingBottom="40dp" />
+        android:paddingBottom="40dp"
+        app:focusOutEnd="false"
+        app:focusOutFront="true" />
 
     <!-- 某个筛选的选项：从下面升起，左右选，OK 确定，返回关掉 -->
     <FrameLayout

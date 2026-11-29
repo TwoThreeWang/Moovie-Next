@@ -115,6 +115,7 @@ func (a *App) memberRoutes(r gin.IRouter) {
 	r.POST("/api/notifications/:id/read", a.readNotification)
 	r.DELETE("/api/notifications/:id", a.deleteNotification)
 	r.GET("/settings", a.settingsPage)
+	r.GET("/settings/source-test", a.sourceTestPage)
 	r.POST("/settings/douban/bind", a.doubanBind)
 	r.POST("/settings/douban/unbind", a.doubanUnbind)
 	r.POST("/settings/douban/sync", a.doubanSync)

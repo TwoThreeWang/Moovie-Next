@@ -30,6 +30,7 @@
         <TextView android:id="@+id/btnDiscover" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:minHeight="30dp" android:text="发现" />
         <TextView android:id="@+id/btnMe" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:minHeight="30dp" android:text="我的" />
         <TextView android:id="@+id/btnCheck" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:minHeight="30dp" android:text="连通性自检" />
+        <TextView android:id="@+id/btnUpdate" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:background="@drawable/bg_pill_update" android:ellipsize="end" android:maxLines="1" android:minHeight="30dp" android:text="有更新" android:visibility="gone" />
         <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
         <TextView android:id="@+id/debug" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="16dp" android:textSize="@dimen/fs_small" />
         <TextView android:id="@+id/clock" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="14sp" />

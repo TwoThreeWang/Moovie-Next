@@ -83,6 +83,8 @@ func backTarget(path string) string {
 		return ""
 	case strings.HasPrefix(path, "/list") || path == "/cinema" || path == "/foryou":
 		return "/discover"
+	case strings.HasPrefix(path, "/settings/"):
+		return "/settings"
 	case strings.HasPrefix(path, "/admin/"):
 		return "/admin"
 	}

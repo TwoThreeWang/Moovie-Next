@@ -126,17 +126,38 @@ function parseXML(text) {
   return items;
 }
 
-/** 解析接口返回的文本（JSON 或 XML）。格式不认识或内容损坏时返回空数组，不抛错。 */
-export function parseResponse(text) {
+/**
+ * 检查接口返回的原始文本：区分 JSON / XML / 未识别内容，
+ * 返回 { format: 'json' | 'xml' | 'unknown', rawCount, items }。
+ */
+export function inspectResponse(text) {
   const body = String(text ?? '').trim();
-  if (!body) return [];
+  if (!body) return { format: 'unknown', rawCount: 0, items: [] };
   if (body[0] === '{' || body[0] === '[') {
-    try { return parseJSON(JSON.parse(body)); } catch { return []; }
+    try {
+      const data = JSON.parse(body);
+      const list = Array.isArray(data?.list) ? data.list : null;
+      if (!list) return { format: 'unknown', rawCount: 0, items: [] };
+      return { format: 'json', rawCount: list.length, items: parseJSON(data) };
+    } catch {
+      return { format: 'unknown', rawCount: 0, items: [] };
+    }
   }
   if (body[0] === '<') {
-    try { return parseXML(body); } catch { return []; }
+    try {
+      const videos = body.match(/<video>[\s\S]*?<\/video>/gi) ?? [];
+      if (!videos.length && !/<(rss|list)\b/i.test(body)) return { format: 'unknown', rawCount: 0, items: [] };
+      return { format: 'xml', rawCount: videos.length, items: parseXML(body) };
+    } catch {
+      return { format: 'unknown', rawCount: 0, items: [] };
+    }
   }
-  return [];
+  return { format: 'unknown', rawCount: 0, items: [] };
+}
+
+/** 解析接口返回的文本（JSON 或 XML）。格式不认识或内容损坏时返回空数组，不抛错。 */
+export function parseResponse(text) {
+  return inspectResponse(text).items;
 }
 
 /**

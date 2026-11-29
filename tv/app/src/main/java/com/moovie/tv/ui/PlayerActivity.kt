@@ -199,6 +199,9 @@ class PlayerActivity : BaseActivity() {
     private var startedAt = 0L
     private var firstFrameMs = -1L
     private var dropped = 0
+    private var lastDropSampleAt = 0L
+    private var lastDropTotal = 0
+    private var droppedPerSec = 0
     private var decoder = ""
     private val triedRoutes = HashSet<Int>()
     private val streamFormats = LruCache<String, Boolean>(32)
@@ -295,10 +298,14 @@ class PlayerActivity : BaseActivity() {
 
     private fun createPlayer() {
         // 视频分片也走同一个 OkHttp：Android 6 上和图片、接口一样用内置根证书
-        val p = ExoPlayer.Builder(this, DefaultRenderersFactory(this).setEnableDecoderFallback(true)) // 硬解初始化失败时退到软解
+        val renderers = DefaultRenderersFactory(this)
+            .setEnableDecoderFallback(true) // 硬解初始化失败时退到软解
+            .setEnableAudioTrackPlaybackParams(Prefs.audioTrackSpeed(this))
+        val p = ExoPlayer.Builder(this, renderers)
             .setLoadControl(loadControl())
             .build()
         p.setPlaybackSpeed(speed)
+        applySpeedConstraints(p)
         findViewById<PlayerView>(R.id.video).player = p
         p.addListener(object : Player.Listener {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -452,6 +459,9 @@ class PlayerActivity : BaseActivity() {
         p.playWhenReady = autoPlay
         firstFrameMs = -1
         dropped = 0
+        lastDropSampleAt = 0L
+        lastDropTotal = 0
+        droppedPerSec = 0
         findViewById<TextView>(R.id.title).text = vod.name
         findViewById<TextView>(R.id.episode).text = episodeLabel()
         showCenter("正在连接 · 线路 ${route + 1}")
@@ -641,7 +651,7 @@ class PlayerActivity : BaseActivity() {
             KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { if (first) switchEpisode(step(-1)); return true }
             KeyEvent.KEYCODE_MENU -> { if (first) openSheet(Sheet.LINES, "line"); return true }
             KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_BLUE -> {
-                if (BuildConfig.DEV_TOOLS && first) stats.visibility = if (stats.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                if (first) toggleStats()
                 return true
             }
         }
@@ -720,6 +730,7 @@ class PlayerActivity : BaseActivity() {
             "eps" -> openSheet(Sheet.EPISODES, id)
             "line" -> openSheet(Sheet.LINES, id)
             "speed" -> openSheet(Sheet.SPEED, id)
+            "stats" -> toggleStats()
             "ad" -> adAction?.let { runAdAction(it) }
         }
     }
@@ -783,6 +794,7 @@ class PlayerActivity : BaseActivity() {
         adButton?.let { if (adAction != null) list += Btn("ad", it) }
         list += Btn("line", "线路 ${route + 1}", quality(), right = true)
         list += Btn("speed", "倍速", speedLabel(speed), right = true)
+        list += Btn("stats", "信息", if (stats.visibility == View.VISIBLE) "开" else "", right = true)
         buttons = list
         buttonIndex = list.indexOfFirst { it.id == keep }.takeIf { it >= 0 } ?: buttonIndex.coerceIn(0, list.size - 1)
 
@@ -963,7 +975,10 @@ class PlayerActivity : BaseActivity() {
             }
             Sheet.SPEED -> {
                 speed = SPEEDS[value]
-                player?.setPlaybackSpeed(speed)
+                player?.let {
+                    it.setPlaybackSpeed(speed)
+                    applySpeedConstraints(it)
+                }
                 renderButtons()
             }
             Sheet.NONE -> {}
@@ -1050,6 +1065,49 @@ class PlayerActivity : BaseActivity() {
 
     private fun dp(v: Int) = (v * density).roundToInt()
 
+    private fun toggleStats() {
+        stats.visibility = if (stats.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        if (stats.visibility == View.VISIBLE) player?.let { updateStats(it) }
+        if (uiShown) renderButtons()
+    }
+
+    private fun applySpeedConstraints(p: ExoPlayer) {
+        // 多码率流开倍速时把最高清晰度压到 720p，减轻老盒子解码和带宽压力；切回正常或慢放时放开
+        val builder = p.trackSelectionParameters.buildUpon()
+        if (speed > 1f) builder.setMaxVideoSize(1280, 720) else builder.clearVideoSizeConstraints()
+        p.trackSelectionParameters = builder.build()
+    }
+
+    private fun totalDropped(p: ExoPlayer): Int = maxOf(dropped, p.videoDecoderCounters?.droppedBufferCount ?: 0)
+
+    private fun sampleDropped(p: ExoPlayer) {
+        val now = SystemClock.uptimeMillis()
+        val total = totalDropped(p)
+        if (lastDropSampleAt == 0L) {
+            lastDropSampleAt = now
+            lastDropTotal = total
+            droppedPerSec = 0
+            return
+        }
+        val elapsedMs = now - lastDropSampleAt
+        if (elapsedMs < 1000L) return
+        val delta = (total - lastDropTotal).coerceAtLeast(0)
+        droppedPerSec = ((delta * 1000.0) / elapsedMs).roundToInt()
+        lastDropSampleAt = now
+        lastDropTotal = total
+    }
+
+    private fun updateStats(p: ExoPlayer) {
+        val f = p.videoFormat
+        stats.text = listOf(
+            "首帧 " + if (firstFrameMs >= 0) "%.1f 秒".format(firstFrameMs / 1000f) else "…",
+            if (f != null) "${f.width}×${f.height} · ${f.sampleMimeType?.removePrefix("video/") ?: ""}" else "",
+            "解码器 ${decoder.ifEmpty { "…" }}",
+            "丢帧 $droppedPerSec/秒（共 ${totalDropped(p)}） · 缓冲 ${((p.bufferedPosition - p.currentPosition) / 1000).coerceAtLeast(0)} 秒",
+            if (Metrics.lastPssMb > 0) "内存 ${Metrics.lastPssMb} MB" else "",
+        ).filter { it.isNotEmpty() }.joinToString("\n")
+    }
+
     // ---------------- 每秒 ----------------
 
     private var lastSave = 0L
@@ -1057,17 +1115,9 @@ class PlayerActivity : BaseActivity() {
         override fun run() {
             val p = player
             if (p != null) {
+                sampleDropped(p)
                 if (uiShown) { updateBar(); clock.text = clockFormat.format(Date()) }
-                if (stats.visibility == View.VISIBLE) {
-                    val f = p.videoFormat
-                    stats.text = listOf(
-                        "首帧 " + if (firstFrameMs >= 0) "%.1f 秒".format(firstFrameMs / 1000f) else "…",
-                        if (f != null) "${f.width}×${f.height} · ${f.sampleMimeType?.removePrefix("video/") ?: ""}" else "",
-                        "解码器 ${decoder.ifEmpty { "…" }}",
-                        "丢帧 $dropped · 缓冲 ${((p.bufferedPosition - p.currentPosition) / 1000).coerceAtLeast(0)} 秒",
-                        "内存 ${Metrics.lastPssMb} MB",
-                    ).filter { it.isNotEmpty() }.joinToString("\n")
-                }
+                if (stats.visibility == View.VISIBLE) updateStats(p)
                 // 每 15 秒存一次进度
                 if (SystemClock.uptimeMillis() - lastSave > 15_000 && p.isPlaying) saveProgress()
             }

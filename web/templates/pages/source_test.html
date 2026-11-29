@@ -1,0 +1,25 @@
+{{define "content"}}<main class="settings">
+<header class="page-head"><h1 class="page-title">播放源测试</h1></header>
+
+<section class="card-panel" id="source-test">
+<h2>测试单个播放源</h2>
+<p class="hint">输入苹果 CMS 播放源接口地址和搜索词，通过本站转发发起一次搜索，检查接口能否连通、返回格式是否正确、能否解析出可直接播放的线路。测试不会修改已保存的订阅。</p>
+<div id="saved-sources-wrap" hidden>
+<label>从当前订阅选择（可选）<select id="saved-sources"></select></label>
+</div>
+<form class="form" id="source-test-form">
+<label>播放源地址<input type="url" id="test-api" placeholder="https://example.com/api.php/provide/vod/" autocomplete="off" spellcheck="false" required></label>
+<label>搜索词<input type="text" id="test-kw" value="流浪地球" placeholder="输入片名或关键词，例如：流浪地球" autocomplete="off" required></label>
+<div class="form-actions"><button class="btn btn-primary" id="test-submit">开始测试</button><a class="btn btn-glass" href="/settings#sources">返回播放源设置</a></div>
+</form>
+<p class="hint" id="test-status" role="status"></p>
+<div class="src-test-meta" id="test-meta" hidden></div>
+</section>
+
+<section class="card-panel" id="test-results-card" hidden>
+<h2>测试结果</h2>
+<ul class="src-test-list" id="test-results"></ul>
+<details id="test-raw-wrap" hidden><summary>查看接口返回片段</summary><pre class="src-test-raw" id="test-raw"></pre></details>
+</section>
+{{template "footer" .}}
+</main>{{end}}

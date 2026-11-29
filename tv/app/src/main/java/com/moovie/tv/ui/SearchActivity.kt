@@ -25,6 +25,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 
 /**
@@ -165,16 +167,19 @@ class SearchActivity : BaseActivity() {
     /** 在各个资源站里直接搜片名，每个源最多等 6 秒；同名同年的只留一条。 */
     private suspend fun searchSources(q: String): List<com.moovie.tv.net.Card> = kotlinx.coroutines.coroutineScope {
         val sources = com.moovie.tv.data.Config.current?.sources.orEmpty()
+        val gate = Semaphore(24)
         val found = sources.map { source ->
             async {
-                runCatching {
-                    kotlinx.coroutines.withTimeout(6_000) {
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            val url = com.moovie.tv.data.Cms.searchUrl(source.api, q) ?: return@withContext emptyList()
-                            com.moovie.tv.data.Cms.parse(source, com.moovie.tv.data.Repo.get(url)).onEach { com.moovie.tv.data.Repo.remember(it) }
+                gate.withPermit {
+                    runCatching {
+                        kotlinx.coroutines.withTimeout(6_000) {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                val url = com.moovie.tv.data.Cms.searchUrl(source.api, q) ?: return@withContext emptyList()
+                                com.moovie.tv.data.Cms.parse(source, com.moovie.tv.data.Repo.get(url)).onEach { com.moovie.tv.data.Repo.remember(it) }
+                            }
                         }
-                    }
-                }.getOrDefault(emptyList())
+                    }.getOrDefault(emptyList())
+                }
             }
         }.flatMap { it.await() }
         val seen = HashSet<String>()
