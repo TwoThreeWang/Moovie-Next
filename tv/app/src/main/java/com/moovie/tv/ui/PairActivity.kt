@@ -1,8 +1,6 @@
 package com.moovie.tv.ui
 
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -10,10 +8,6 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.lifecycle.lifecycleScope
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.EncodeHintType
-import com.google.zxing.qrcode.QRCodeWriter
-import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.moovie.tv.BuildConfig
 import com.moovie.tv.R
 import com.moovie.tv.data.Account
@@ -86,7 +80,7 @@ class PairActivity : BaseActivity() {
                 continue
             }
             code.text = started.code.substring(0, 3) + " " + started.code.substring(3)
-            qr.setImageBitmap(qrBitmap(started.url, 512))
+            qr.setImageBitmap(Qr.bitmap(started.url, 512))
             status.text = "等待手机扫码…"
             if (poll(started, keys)) return
         }
@@ -132,10 +126,4 @@ class PairActivity : BaseActivity() {
         return (named?.takeIf { it.isNotBlank() } ?: "${Build.MANUFACTURER} ${Build.MODEL}").take(40)
     }
 
-    private fun qrBitmap(text: String, size: Int): Bitmap {
-        val hints = mapOf(EncodeHintType.MARGIN to 0, EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M, EncodeHintType.CHARACTER_SET to "UTF-8")
-        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size, hints)
-        val pixels = IntArray(size * size) { i -> if (matrix.get(i % size, i / size)) Color.BLACK else Color.WHITE }
-        return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.RGB_565)
-    }
 }

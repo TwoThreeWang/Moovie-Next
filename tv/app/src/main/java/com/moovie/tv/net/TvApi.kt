@@ -29,7 +29,7 @@ data class RemoteResume(val card: Card, val season: Int, val episode: Int, val p
     val leftMinutes get() = ((duration - position).coerceAtLeast(0.0) / 60).toInt()
     val episodeLabel get() = when {
         card.type == "movie" -> "电影"
-        card.type == "show" -> "第 ${episode / 100} 期"
+        card.type == "show" -> com.moovie.tv.data.Issue.label(episode)
         else -> "第 $episode 集"
     }
 }

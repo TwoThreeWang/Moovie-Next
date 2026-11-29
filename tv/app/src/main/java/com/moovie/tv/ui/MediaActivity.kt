@@ -15,10 +15,10 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import com.moovie.tv.R
-import com.moovie.tv.data.Cms
 import com.moovie.tv.data.Config
 import com.moovie.tv.data.Finder
 import com.moovie.tv.data.Found
+import com.moovie.tv.data.Issue
 import com.moovie.tv.data.Match
 import com.moovie.tv.net.MediaDetail
 import com.moovie.tv.net.NetError
@@ -180,18 +180,38 @@ class MediaActivity : BaseActivity() {
         episodes.adapter = EpisodeAdapter()
         val last = lastWatched()
         val index = last?.let { indexOf(it.episode) } ?: -1
-        if (index >= 0) episodes.selectedPosition = index
+        val position = entries().indexOf(index)
+        if (position >= 0) episodes.selectedPosition = position
         tip.text = if (m.isMovie) "${found[selected].vod!!.lines.size} 条线路，起播慢会自动换线路" else ""
     }
 
-    /** 当前片源第一条线路的各集，以及每集在账号里记作第几集。 */
+    /** 当前片源第一条线路。 */
     private fun currentLine() = found.getOrNull(selected)?.vod?.lines?.firstOrNull()
-    private fun numbers(): List<Int> {
+    private val isShow get() = media?.type == "show"
+
+    /**
+     * 当前线路每一集在账号里记作什么：剧集是集数；综艺是期号编码（Issue），各个片源一起投票对齐，片段为 null。
+     */
+    private fun numbers(): List<Int?> {
         val line = currentLine() ?: return emptyList()
-        val parsed = Match.numberEpisodes(line.episodes.map { it.label })
-        return if (media?.type == "show") parsed.map { it * 100 } else parsed
+        if (!isShow) return Match.numberEpisodes(line.episodes.map { it.label })
+        val lines = found.mapNotNull { it.vod?.lines?.firstOrNull() }
+        return Issue.assign(lines.map { l -> l.episodes.map { it.label } }).getOrNull(selected).orEmpty()
     }
-    private fun indexOf(episode: Int): Int = numbers().indexOf(episode)
+
+    /** 选集里列出的集（线路里的序号）：综艺去掉片段，按期号排。 */
+    private fun entries(): List<Int> {
+        val nums = numbers()
+        val indices = nums.indices.filter { nums[it] != null }
+        return if (isShow) indices.sortedBy { nums[it] } else indices
+    }
+
+    /** 账号里的集号对应线路里第几集；综艺的「第 n 期，哪段都行」换成实际有的段落。找不到返回 -1。 */
+    private fun indexOf(episode: Int): Int {
+        val nums = numbers()
+        val target = if (isShow) Issue.resolve(episode, nums.filterNotNull()) else episode
+        return nums.indexOf(target)
+    }
     private fun lastWatched(): PositionInfo? = media?.lastPosition
 
     private fun bindButtons() {
@@ -202,7 +222,7 @@ class MediaActivity : BaseActivity() {
         val label = when {
             last == null -> null
             m.isMovie -> ""
-            m.type == "show" -> "第 ${last.episode / 100} 期 · "
+            m.type == "show" -> "${Issue.label(last.episode)} · "
             else -> "第 ${last.episode} 集 · "
         }
         play.text = when {
@@ -224,7 +244,8 @@ class MediaActivity : BaseActivity() {
         val f = found.getOrNull(selected)
         val vod = f?.vod
         if (vod == null) { toast(if (findDone) "没有可播的片源" else "还在找片源，请稍等"); return }
-        val target = index ?: (if (resume) lastWatched()?.let { indexOf(it.episode) }?.takeIf { it >= 0 } else null) ?: 0
+        // 从头：剧集是第 1 集，综艺是排在最前的一期（跳过片段）
+        val target = index ?: (if (resume) lastWatched()?.let { indexOf(it.episode) }?.takeIf { it >= 0 } else null) ?: entries().firstOrNull() ?: 0
         // 接着看：电影看最近一条进度，剧集看这一集自己的进度；看完了、只看了开头的从头放
         val record = when {
             !resume -> null
@@ -240,27 +261,38 @@ class MediaActivity : BaseActivity() {
 
         private val list = currentLine()?.episodes.orEmpty()
         private val nums = numbers()
+        private val shown = entries()
+        private val flat = Issue.flat(nums.filterNotNull())
 
-        override fun getItemCount() = list.size
+        override fun getItemCount() = shown.size
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
             VH(LayoutInflater.from(parent.context).inflate(R.layout.item_episode, parent, false) as TextView)
 
         override fun onBindViewHolder(holder: VH, position: Int) {
-            val episode = list[position]
-            val number = nums.getOrElse(position) { position + 1 }
+            val index = shown[position] // 线路里的序号
+            val episode = list[index]
+            val number = nums.getOrNull(index) ?: (index + 1)
             val record = media?.positions?.filter { it.episode == number }?.maxByOrNull { it.at }
-            val current = lastWatched()?.episode == number
-            holder.text.text = if (media?.type == "show") Cms.shortLabel(episode.label) else number.toString()
+            val last = lastWatched()?.episode
+            val current = last != null && (last == number || (isShow && Issue.resolve(last, nums.filterNotNull()) == number))
+            holder.text.text = when {
+                !isShow -> number.toString()
+                Issue.issueOf(number) == 0 -> if (flat) "先导" else "先导 ${Issue.partName(number)}"
+                flat -> Issue.issueOf(number).toString()
+                Issue.variantOf(number) == 0 && Issue.halfOf(number) == 1 -> "${Issue.issueOf(number)}"
+                else -> "${Issue.issueOf(number)} ${Issue.partName(number)}"
+            }
             holder.text.isSelected = current
             holder.text.alpha = if (record?.completed == true && !current) 0.55f else 1f
+            val name = if (isShow) Issue.label(number) else episode.label
             Focus.card(holder.text, 1.08f) {
                 tip.text = when {
-                    record?.completed == true -> "${episode.label} · 看过了"
-                    record != null && record.duration > 0 -> "${episode.label} · 看到 ${(record.position * 100 / record.duration).toInt()}%，按 OK 接着看"
-                    else -> episode.label
+                    record?.completed == true -> "$name · 看过了"
+                    record != null && record.duration > 0 -> "$name · 看到 ${(record.position * 100 / record.duration).toInt()}%，按 OK 接着看"
+                    else -> name
                 }
             }
-            holder.text.setOnClickListener { play(resume = record != null && !record.completed, index = position) }
+            holder.text.setOnClickListener { play(resume = record != null && !record.completed, index = index) }
         }
     }
 

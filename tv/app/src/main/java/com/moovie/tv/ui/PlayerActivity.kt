@@ -206,12 +206,24 @@ class PlayerActivity : BaseActivity() {
 
     private fun current() = vod.lines[line].episodes[episode]
 
-    /** 这一集在账号里记成第几集：电影记 1，综艺按期编码（第 n 期 = n×100），其他按集名认出的集数。 */
+    /** 当前线路每一集在账号里记作什么：剧集是集数；综艺是期号编码（Issue，-1 表示片段）。 */
+    private fun lineNumbers(): List<Int> {
+        if (numbers.size != vod.lines[line].episodes.size) {
+            numbers = if (mediaType == "show") {
+                // 同一个片源的各条线路一起对齐，只有日期的集名能借别的线路的期号
+                com.moovie.tv.data.Issue.assign(vod.lines.map { l -> l.episodes.map { it.label } })[line].map { it ?: -1 }
+            } else {
+                com.moovie.tv.data.Match.numberEpisodes(vod.lines[line].episodes.map { it.label })
+            }
+        }
+        return numbers
+    }
+
+    /** 这一集在账号里记成第几集：电影记 1；认不出来的综艺片段返回 0（不上报）。 */
     private fun episodeNumber(): Int {
         if (mediaType == "movie") return 1
-        if (numbers.size != vod.lines[line].episodes.size) numbers = com.moovie.tv.data.Match.numberEpisodes(vod.lines[line].episodes.map { it.label })
-        val n = numbers.getOrElse(episode) { episode + 1 }
-        return if (mediaType == "show") n * 100 else n
+        val n = lineNumbers().getOrElse(episode) { episode + 1 }
+        return if (n < 0) 0 else n
     }
     private fun host() = runCatching { android.net.Uri.parse(current().url).host ?: "" }.getOrDefault("")
 
@@ -220,8 +232,9 @@ class PlayerActivity : BaseActivity() {
         firstFrameMs = -1
         dropped = 0
         findViewById<TextView>(R.id.title).text = vod.name
+        val shown = if (mediaType == "show" && mediaId > 0) lineNumbers().getOrNull(episode)?.takeIf { it >= 0 }?.let { com.moovie.tv.data.Issue.label(it) } else null
         findViewById<TextView>(R.id.episode).text = listOf(
-            if (vod.isSeries) current().label else null, vod.lines[line].name, "${vod.source.name}",
+            if (vod.isSeries) (shown ?: current().label) else null, vod.lines[line].name, "${vod.source.name}",
         ).filterNotNull().joinToString(" · ")
         p.setMediaItem(MediaItem.fromUri(current().url), startMs)
         p.prepare()
@@ -253,7 +266,16 @@ class PlayerActivity : BaseActivity() {
         play(position)
     }
 
-    private fun nextEpisode(auto: Boolean) = switchEpisode(episode + 1, auto)
+    private fun nextEpisode(auto: Boolean) = switchEpisode(step(+1), auto)
+
+    /** 下一集 / 上一集在线路里的序号。综艺按期号顺序走，跳过纯享、彩蛋这些片段。 */
+    private fun step(direction: Int): Int {
+        if (mediaType != "show" || mediaId <= 0) return episode + direction
+        val nums = lineNumbers()
+        val order = nums.indices.filter { nums[it] >= 0 }.sortedBy { nums[it] }
+        val at = order.indexOf(episode)
+        return if (at < 0) episode + direction else order.getOrElse(at + direction) { -1 }.let { if (it < 0) (if (direction > 0) Int.MAX_VALUE else -1) else it }
+    }
 
     private fun switchEpisode(target: Int, auto: Boolean = false) {
         val list = vod.lines[line].episodes
@@ -276,7 +298,7 @@ class PlayerActivity : BaseActivity() {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> seekBy(if (event.repeatCount > 0) -30_000L else -10_000L)
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> seekBy(if (event.repeatCount > 0) 30_000L else 10_000L)
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT -> if (event.repeatCount == 0) nextEpisode(false)
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (event.repeatCount == 0) switchEpisode(episode - 1)
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (event.repeatCount == 0) switchEpisode(step(-1))
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> stats.visibility = if (stats.visibility == View.VISIBLE) View.GONE else View.VISIBLE
             else -> return super.dispatchKeyEvent(event)
         }
@@ -338,6 +360,7 @@ class PlayerActivity : BaseActivity() {
         if (!::vod.isInitialized || p.duration <= 0) return
         lastSave = SystemClock.uptimeMillis()
         if (mediaId > 0) {
+            if (episodeNumber() == 0) return
             val position = p.currentPosition / 1000.0
             val duration = p.duration / 1000.0
             com.moovie.tv.data.Sync.report(com.moovie.tv.data.Sync.Item(

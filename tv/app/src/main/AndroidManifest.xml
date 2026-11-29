@@ -9,6 +9,13 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
     <!-- usesCleartextTraffic：部分资源站和片源只有 http；Android 6 默认就允许，这里是给 9 以上的盒子用的 -->
+    <!-- 搜索页的语音按钮：Android 11 起要声明才能查到装没装语音识别 -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
+
     <application
         android:name=".App"
         android:allowBackup="false"
