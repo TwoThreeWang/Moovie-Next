@@ -51,6 +51,10 @@ class PlayerActivity : BaseActivity() {
         private const val EXTRA_EPISODE = "episode"
         private const val EXTRA_RESUME = "resume"
         private const val EXTRA_T0 = "t0"
+        private const val EXTRA_MEDIA = "media"
+        private const val EXTRA_SEASON = "season"
+        private const val EXTRA_TYPE = "type"
+        private const val EXTRA_START_MS = "start_ms"
         private const val STARTUP_TIMEOUT_MS = 8_000L
 
         fun intent(context: Context, source: String, vod: String, line: Int, episode: Int, resume: Boolean): Intent =
@@ -59,7 +63,18 @@ class PlayerActivity : BaseActivity() {
                 .putExtra(EXTRA_LINE, line).putExtra(EXTRA_EPISODE, episode)
                 .putExtra(EXTRA_RESUME, resume)
                 .putExtra(EXTRA_T0, SystemClock.uptimeMillis()) // 从按下 OK 开始计首帧时间
+
+        /** 登录后的播放：带上影牛作品编号，进度同步到账号。episode 是线路里的序号，startMs 小于 0 表示从头。 */
+        fun forMedia(context: Context, source: String, vod: String, line: Int, episode: Int, mediaId: Long, season: Int, type: String, startMs: Long): Intent =
+            intent(context, source, vod, line, episode, false)
+                .putExtra(EXTRA_MEDIA, mediaId).putExtra(EXTRA_SEASON, season).putExtra(EXTRA_TYPE, type).putExtra(EXTRA_START_MS, startMs)
     }
+
+    // 登录后的播放：影牛作品编号、季、类型（没有时为 0 / 空，只记在本机）
+    private var mediaId = 0L
+    private var season = 1
+    private var mediaType = ""
+    private var numbers: List<Int> = emptyList()
 
     private var player: ExoPlayer? = null
     private lateinit var vod: Vod
@@ -106,6 +121,9 @@ class PlayerActivity : BaseActivity() {
         val source = Config.source(intent.getStringExtra(EXTRA_SOURCE) ?: "")
         if (source == null) { finish(); return }
         startedAt = intent.getLongExtra(EXTRA_T0, SystemClock.uptimeMillis())
+        mediaId = intent.getLongExtra(EXTRA_MEDIA, 0L)
+        season = intent.getIntExtra(EXTRA_SEASON, 1).coerceAtLeast(1)
+        mediaType = intent.getStringExtra(EXTRA_TYPE) ?: ""
         lifecycleScope.launch {
             val v = runCatching { Repo.detail(source, intent.getStringExtra(EXTRA_VOD) ?: "") }.getOrNull()
             if (v == null) { toast("读不到这部片的播放地址"); finish(); return@launch }
@@ -113,8 +131,13 @@ class PlayerActivity : BaseActivity() {
             line = intent.getIntExtra(EXTRA_LINE, 0).coerceIn(0, v.lines.size - 1)
             episode = intent.getIntExtra(EXTRA_EPISODE, 0).coerceIn(0, v.lines[line].episodes.size - 1)
             createPlayer()
+            val start = intent.getLongExtra(EXTRA_START_MS, -1L)
             val saved = if (intent.getBooleanExtra(EXTRA_RESUME, false)) Progress.get(this@PlayerActivity, v.key) else null
-            play(if (saved != null && saved.line == line && saved.episode == episode) saved.positionMs else 0L)
+            play(when {
+                start >= 0 -> start
+                saved != null && saved.line == line && saved.episode == episode -> saved.positionMs
+                else -> 0L
+            })
         }
         ui.post(tick)
     }
@@ -182,6 +205,14 @@ class PlayerActivity : BaseActivity() {
     }
 
     private fun current() = vod.lines[line].episodes[episode]
+
+    /** 这一集在账号里记成第几集：电影记 1，综艺按期编码（第 n 期 = n×100），其他按集名认出的集数。 */
+    private fun episodeNumber(): Int {
+        if (mediaType == "movie") return 1
+        if (numbers.size != vod.lines[line].episodes.size) numbers = com.moovie.tv.data.Match.numberEpisodes(vod.lines[line].episodes.map { it.label })
+        val n = numbers.getOrElse(episode) { episode + 1 }
+        return if (mediaType == "show") n * 100 else n
+    }
     private fun host() = runCatching { android.net.Uri.parse(current().url).host ?: "" }.getOrDefault("")
 
     private fun play(startMs: Long) {
@@ -217,6 +248,7 @@ class PlayerActivity : BaseActivity() {
         toast("$reason，换到「${vod.lines[next].name}」")
         val position = player?.currentPosition ?: 0L
         line = next
+        numbers = emptyList() // 换了线路，集数按新线路的集名重新认
         startedAt = SystemClock.uptimeMillis()
         play(position)
     }
@@ -305,6 +337,14 @@ class PlayerActivity : BaseActivity() {
         val p = player ?: return
         if (!::vod.isInitialized || p.duration <= 0) return
         lastSave = SystemClock.uptimeMillis()
+        if (mediaId > 0) {
+            val position = p.currentPosition / 1000.0
+            val duration = p.duration / 1000.0
+            com.moovie.tv.data.Sync.report(com.moovie.tv.data.Sync.Item(
+                mediaId, season, episodeNumber(), position, duration, position / duration > 0.93, System.currentTimeMillis(),
+            ))
+            return
+        }
         Progress.save(this, Resume(
             vod.source.key, vod.id, vod.name, vod.pic, line, episode,
             if (vod.isSeries) current().label else "电影", p.currentPosition, p.duration, System.currentTimeMillis(),

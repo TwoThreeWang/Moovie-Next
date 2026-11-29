@@ -29,6 +29,15 @@ abstract class BaseActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /** 凭证失效：清掉本机账号，回到扫码页。 */
+    fun signedOut() {
+        com.moovie.tv.data.Account.clear(this)
+        toast("登录已经失效，请重新扫码")
+        startActivity(android.content.Intent(this, PairActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        finish()
+    }
+
     private var toast: Toast? = null
     fun toast(text: String) {
         toast?.cancel()

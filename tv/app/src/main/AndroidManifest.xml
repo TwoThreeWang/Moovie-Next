@@ -38,5 +38,9 @@
         <activity android:name=".ui.CheckActivity" android:screenOrientation="landscape" />
         <activity android:name=".ui.SetupActivity" android:screenOrientation="landscape" />
         <activity android:name=".ui.PairActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.MediaActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.SearchActivity" android:screenOrientation="landscape" android:windowSoftInputMode="stateHidden|adjustNothing" />
+        <activity android:name=".ui.ListActivity" android:screenOrientation="landscape" />
+        <activity android:name=".ui.MeActivity" android:screenOrientation="landscape" />
     </application>
 </manifest>

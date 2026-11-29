@@ -17,6 +17,9 @@ data class Vod(
     val remarks: String,
     val summary: String,
     val lines: List<Line>,
+    val doubanId: String = "",
+    /** 从分类名判断：movie、series，判断不出来为空。 */
+    val kind: String = "",
 ) {
     val key get() = "${source.key}:$id"
     val isSeries get() = lines.any { it.episodes.size > 1 }
@@ -47,6 +50,17 @@ object Cms {
     fun detailUrl(api: String, id: String): HttpUrl? = api.toHttpUrlOrNull()?.newBuilder()
         ?.setQueryParameter("ac", "detail")?.setQueryParameter("ids", id)?.build()
 
+    fun searchUrl(api: String, keyword: String): HttpUrl? = api.toHttpUrlOrNull()?.newBuilder()
+        ?.setQueryParameter("ac", "detail")?.setQueryParameter("wd", keyword)?.setQueryParameter("pg", "1")?.build()
+
+    /** 根据资源站的分类名判断是电影还是分集的，和网页端 typeFromName 一致。 */
+    fun kindFromType(typeName: String): String = when {
+        typeName.contains("纪录") -> "" // 纪录片既有电影也有剧集，不猜
+        typeName.endsWith("片") || typeName.contains("电影") -> "movie"
+        Regex("剧|动漫|动画|番|综艺|连续").containsMatchIn(typeName) -> "series"
+        else -> ""
+    }
+
     fun parse(source: Source, body: String): List<Vod> {
         val text = body.trim()
         if (!text.startsWith("{")) return emptyList()
@@ -59,16 +73,20 @@ object Cms {
             if (name.isEmpty() || lines.isEmpty()) continue
             val year = v.optString("vod_year").take(4).toIntOrNull()?.takeIf { it in 1881..2099 } ?: 0
             val pic = v.optString("vod_pic").trim().takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: ""
+            val typeName = plain(v.optString("type_name"))
+            val douban = v.optString("vod_douban_id").trim().takeIf { Regex("^\\d{6,9}$").matches(it) } ?: ""
             out += Vod(
                 source = source,
                 id = v.optString("vod_id"),
                 name = name,
                 year = year,
-                typeName = plain(v.optString("type_name")),
+                typeName = typeName,
                 pic = pic,
                 remarks = plain(v.optString("vod_remarks")).take(40),
                 summary = plain(v.optString("vod_content")).take(400),
                 lines = lines,
+                doubanId = douban,
+                kind = kindFromType(typeName),
             )
         }
         return out

@@ -25,7 +25,9 @@
         android:orientation="horizontal">
         <TextView style="@style/Text" android:layout_width="24dp" android:layout_height="24dp" android:background="@drawable/bg_brand" android:gravity="center" android:text="M" android:textColor="@color/bg" android:textSize="13sp" android:textStyle="bold" />
         <TextView style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:text="Moovie" android:textSize="15sp" android:textStyle="bold" />
-        <TextView android:id="@+id/btnCheck" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="24dp" android:minHeight="30dp" android:text="连通性自检" />
+        <TextView android:id="@+id/btnSearch" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="24dp" android:minHeight="30dp" android:text="搜索" />
+        <TextView android:id="@+id/btnMe" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:minHeight="30dp" android:text="我的" />
+        <TextView android:id="@+id/btnCheck" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:minHeight="30dp" android:text="连通性自检" />
         <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
         <TextView android:id="@+id/debug" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="16dp" android:textSize="@dimen/fs_small" />
         <TextView android:id="@+id/clock" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="14sp" />

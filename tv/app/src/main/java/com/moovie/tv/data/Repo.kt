@@ -14,6 +14,9 @@ object Repo {
 
     fun cached(key: String): Vod? = cache[key]
 
+    /** 搜索结果里已经带着完整的播放列表，记下来，起播时不用再请求一次。 */
+    fun remember(vod: Vod) { cache[vod.key] = vod }
+
     suspend fun latest(source: Source): List<Vod> = withContext(Dispatchers.IO) {
         val url = Cms.latestUrl(source.api) ?: throw IOException("接口地址不对：${source.api}")
         Cms.parse(source, get(url)).onEach { cache[it.key] = it }

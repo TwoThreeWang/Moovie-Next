@@ -31,7 +31,12 @@ import com.moovie.tv.data.Repo
 import com.moovie.tv.data.Resume
 import com.moovie.tv.data.Vod
 import com.moovie.tv.metrics.Metrics
+import com.moovie.tv.net.Card
+import com.moovie.tv.net.ListSummary
 import com.moovie.tv.net.NetError
+import com.moovie.tv.net.RemoteResume
+import com.moovie.tv.net.SignedOutException
+import com.moovie.tv.net.TvApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
@@ -40,8 +45,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 一行内容：海报行，或者继续观看（剧照卡）。 */
-class Row(val title: String, val wide: Boolean, val items: MutableList<Any>)
+/** 一行内容：海报行，或者横版卡片行（继续观看、片单）。key 为 resume 的是继续观看。 */
+class Row(val title: String, val wide: Boolean, val items: MutableList<Any>, val key: String = "")
 
 class HomeActivity : BaseActivity() {
     private lateinit var rows: VerticalGridView
@@ -80,6 +85,11 @@ class HomeActivity : BaseActivity() {
         debug = findViewById(R.id.debug)
         backdrop = Backdrop(findViewById(R.id.backA), findViewById(R.id.backB))
         findViewById<View>(R.id.btnCheck).setOnClickListener { startActivity(Intent(this, CheckActivity::class.java)) }
+        findViewById<View>(R.id.btnSearch).setOnClickListener { startActivity(Intent(this, SearchActivity::class.java)) }
+        findViewById<View>(R.id.btnMe).setOnClickListener { startActivity(Intent(this, MeActivity::class.java)) }
+        // 登录后才有搜索和「我的」；没登录（只推了测试配置）时还是 P0 的样子
+        findViewById<View>(R.id.btnSearch).visibility = if (Account.signedIn) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.btnMe).visibility = if (Account.signedIn) View.VISIBLE else View.GONE
 
         // 焦点行对齐到内容区顶部
         rows.windowAlignment = BaseGridView.WINDOW_ALIGN_BOTH_EDGE
@@ -99,6 +109,7 @@ class HomeActivity : BaseActivity() {
     }
 
     private fun load() {
+        if (Account.signedIn) { loadRemote(); return }
         val config = Config.current ?: return
         status.visibility = View.VISIBLE
         lifecycleScope.launch {
@@ -132,10 +143,80 @@ class HomeActivity : BaseActivity() {
         }
     }
 
+    /** 登录后的首页：/api/tv/home。 */
+    private fun loadRemote() {
+        status.visibility = View.VISIBLE
+        status.text = "正在读取…"
+        lifecycleScope.launch {
+            val started = SystemClock.uptimeMillis()
+            val home = try {
+                TvApi.home()
+            } catch (e: SignedOutException) {
+                signedOut(); return@launch
+            } catch (e: Exception) {
+                status.text = "读不到首页：${NetError.describe(e).text}\n按 ↑ 到「连通性自检」看是哪一步出了问题，或者按 OK 重试。"
+                findViewById<View>(R.id.btnCheck).apply { requestFocus(); setOnClickListener { loadRemote() } }
+                return@launch
+            }
+            Metrics.event("home_load_ms", (SystemClock.uptimeMillis() - started).toString())
+            findViewById<View>(R.id.btnCheck).setOnClickListener { startActivity(Intent(this@HomeActivity, CheckActivity::class.java)) }
+            data.clear()
+            if (home.resume.isNotEmpty()) data += Row("继续观看", true, home.resume.toMutableList(), "resume")
+            home.rows.forEach { data += Row(it.title, false, it.items.toMutableList(), it.key) }
+            if (home.lists.isNotEmpty()) data += Row("片单", true, home.lists.toMutableList(), "lists")
+            rows.adapter?.notifyDataSetChanged()
+            status.visibility = View.GONE
+            rows.requestFocus()
+        }
+    }
+
+    /** 从播放器、详情回来：只换继续观看这一行，焦点留在原处。 */
+    private fun refreshRemoteResume() {
+        lifecycleScope.launch {
+            val home = runCatching { TvApi.home() }.getOrNull() ?: return@launch
+            val index = data.indexOfFirst { it.key == "resume" }
+            when {
+                index >= 0 && home.resume.isNotEmpty() -> {
+                    data[index].items.clear(); data[index].items.addAll(home.resume)
+                    rows.adapter?.notifyItemChanged(index, "items")
+                }
+                index >= 0 -> { data.removeAt(index); rows.adapter?.notifyItemRemoved(index) }
+                home.resume.isNotEmpty() -> { data.add(0, Row("继续观看", true, home.resume.toMutableList(), "resume")); rows.adapter?.notifyItemInserted(0) }
+            }
+        }
+    }
+
+    /** 长按继续观看里的一项：从继续观看移除（设计稿 home.html 的长按菜单）。 */
+    private fun askRemove(item: RemoteResume) {
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(item.card.title)
+            .setItems(arrayOf("从继续观看移除", "取消")) { _, which ->
+                if (which != 0) return@setItems
+                lifecycleScope.launch {
+                    try {
+                        TvApi.removePosition(item.card.id)
+                        val index = data.indexOfFirst { it.key == "resume" }
+                        if (index >= 0) {
+                            data[index].items.remove(item)
+                            if (data[index].items.isEmpty()) { data.removeAt(index); rows.adapter?.notifyItemRemoved(index) }
+                            else rows.adapter?.notifyItemChanged(index, "items")
+                        }
+                        toast("已从继续观看移除")
+                    } catch (e: SignedOutException) {
+                        signedOut()
+                    } catch (e: Exception) {
+                        toast("没移除成功：${NetError.describe(e).text}")
+                    }
+                }
+            }
+            .show()
+    }
+
     override fun onResume() {
         super.onResume()
-        // 从播放器回来：刷新继续观看（不重建整行，焦点留在原处）
         if (data.isEmpty()) return
+        if (Account.signedIn) { refreshRemoteResume(); return }
+        // 从播放器回来：刷新继续观看（不重建整行，焦点留在原处）
         val recent = Progress.recent(this)
         val first = data.first()
         if (first.wide) {
@@ -193,6 +274,22 @@ class HomeActivity : BaseActivity() {
         stage(v.key, "${v.source.name}${if (v.remarks.isNotEmpty()) " · ${v.remarks}" else ""}", v.name, m, v.summary, v.pic)
     }
 
+    private fun onCardFocused(c: Card, row: String) {
+        val m = listOfNotNull(
+            c.year.takeIf { it > 0 }?.toString(), c.typeLabel.ifEmpty { null }, c.genres.take(2).joinToString(" / ").ifEmpty { null },
+            if (c.episodes > 0 && c.type != "movie") "${c.episodes} 集" else null, if (c.rating > 0) "%.1f 分".format(c.rating) else null,
+        ).joinToString(" · ")
+        stage("c:${c.id}", listOf(row, c.sub).filter { it.isNotEmpty() }.joinToString(" · "), c.title, m, c.summary, c.backdrop.ifEmpty { c.poster })
+    }
+
+    private fun onRemoteResumeFocused(r: RemoteResume) {
+        stage("r:${r.card.id}", "继续观看 · ${r.episodeLabel}", r.card.title, "剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%", r.card.summary, r.card.backdrop.ifEmpty { r.still })
+    }
+
+    private fun onListFocused(l: ListSummary) {
+        stage("l:${l.slug}", "片单 · ${l.author}", l.title, "${l.count} 部", "", l.covers.firstOrNull() ?: "")
+    }
+
     private fun onResumeFocused(r: Resume) {
         val s = Repo.cached(r.key)?.summary ?: ""
         stage("r:" + r.key, "继续观看 · ${r.episodeLabel}", r.name, "剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%", s, r.pic)
@@ -204,6 +301,10 @@ class HomeActivity : BaseActivity() {
                 .putExtra(DetailActivity.EXTRA_SOURCE, item.source.key).putExtra(DetailActivity.EXTRA_VOD, item.id))
             // 继续观看：直接起播，不经过详情页
             is Resume -> startActivity(PlayerActivity.intent(this, item.sourceKey, item.vodId, item.line, item.episode, resume = true))
+            is Card -> startActivity(MediaActivity.intent(this, item.id))
+            // 继续观看：找到片源就直接起播
+            is RemoteResume -> startActivity(MediaActivity.intent(this, item.card.id, autoplay = true))
+            is ListSummary -> startActivity(ListActivity.intent(this, item.slug, item.title))
         }
     }
 
@@ -292,9 +393,34 @@ class HomeActivity : BaseActivity() {
                     holder.progress.progress = item.percent
                     Focus.card(holder.itemView) { onResumeFocused(item) }
                 }
+                is Card -> {
+                    pic = item.poster
+                    holder.initial.text = item.title.take(1)
+                    holder.progress.visibility = View.GONE
+                    Focus.card(holder.itemView) { onCardFocused(item, row.title) }
+                }
+                is RemoteResume -> {
+                    pic = item.still.ifEmpty { item.card.backdrop.ifEmpty { item.card.poster } }
+                    holder.initial.text = item.card.title.take(1)
+                    holder.name.text = item.card.title
+                    holder.sub.text = "${item.episodeLabel} · 剩 ${item.leftMinutes} 分钟"
+                    holder.progress.visibility = View.VISIBLE
+                    holder.progress.progress = item.percent
+                    Focus.card(holder.itemView) { onRemoteResumeFocused(item) }
+                }
+                is ListSummary -> {
+                    pic = item.covers.firstOrNull() ?: ""
+                    holder.initial.text = item.title.take(1)
+                    holder.name.text = item.title
+                    holder.sub.text = "${item.author} · ${item.count} 部"
+                    holder.progress.visibility = View.GONE
+                    Focus.card(holder.itemView) { onListFocused(item) }
+                }
                 else -> pic = ""
             }
             holder.itemView.setOnClickListener { open(item) }
+            holder.itemView.setOnLongClickListener(if (item is RemoteResume) View.OnLongClickListener { askRemove(item); true } else null)
+            holder.itemView.isLongClickable = item is RemoteResume
             holder.image.setImageDrawable(null)
             if (pic.isNotEmpty()) Glide.with(holder.image).load(pic).centerCrop().into(holder.image)
         }
