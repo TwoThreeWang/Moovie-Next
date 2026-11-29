@@ -88,3 +88,44 @@ func TestClaimRejectsChangedPassword(t *testing.T) {
 		t.Fatalf("作废的会话应该被删掉，得到 %v", err)
 	}
 }
+
+func TestTokenStats(t *testing.T) {
+	pool := testdb.Pool(t)
+	ctx := context.Background()
+	for id, name := range map[int64]string{1: "alice", 2: "bob", 3: "carol"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO users (id, email, username, password_hash) VALUES ($1, $2, $3, 'x')`, id, name+"@example.com", name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := tvapi.NewStore(pool)
+	claimUser := func(uid int64, device string) {
+		code, poll, _, err := store.CreatePairing(ctx, "KEY", device)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Confirm(ctx, code, uid, 0, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Claim(ctx, poll, func(int64, int) (bool, error) { return true, nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claimUser(1, "客厅")
+	claimUser(1, "卧室")
+	claimUser(2, "书房")
+	claimUser(3, "老盒子")
+	if _, err := pool.Exec(ctx, `UPDATE tv_tokens SET last_used_at = now() - interval '10 days' WHERE user_id = 2`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE tv_tokens SET last_used_at = now() - interval '40 days' WHERE user_id = 3`); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.Stats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st != (tvapi.TokenStats{Users: 3, Devices: 4, Active7d: 1, Active30d: 2}) {
+		t.Fatalf("电视版统计不对: %+v", st)
+	}
+}

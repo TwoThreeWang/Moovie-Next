@@ -124,9 +124,20 @@ func (a *App) adminDashboard(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
+	extStats, err := a.Ext.Stats(ctx)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	tvStats, err := a.TV.Stats(ctx)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
 	doubanLane, backlog := a.laneStatus(ctx, doubanKinds, ingest.KindRefresh, "等待采集的作品 %d 部")
 	hongguoLane, shortBacklog := a.laneStatus(ctx, ingest.ShortKinds, ingest.KindShortRefresh, "等待抓取的短剧 %d 部")
 	a.adminPage(c, "admin.html", "概览", "dashboard", gin.H{
+		"ExtStats": extStats, "TVStats": tvStats,
 		"Shorts": shorts, "ShortsComplete": shortsComplete, "ShortsWaiting": shortsWaiting, "ShortSync": a.Ingest.ShortSync,
 		"HongguoLane": hongguoLane, "ShortBacklog": shortBacklog,
 		"Trends":   trends,

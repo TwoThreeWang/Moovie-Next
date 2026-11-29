@@ -78,6 +78,26 @@ func (s *Store) Connected(ctx context.Context, userID int64) (count int, last *t
 	return
 }
 
+// TokenStats 是浏览器插件的连接和活跃统计。
+type TokenStats struct {
+	Users     int
+	Devices   int
+	Active7d  int
+	Active30d int
+}
+
+// Stats 返回插件的独立用户数、有效连接数和近 7 天、30 天活跃用户数。
+func (s *Store) Stats(ctx context.Context) (TokenStats, error) {
+	var st TokenStats
+	err := s.pool.QueryRow(ctx, `SELECT
+  count(DISTINCT user_id),
+  count(*),
+  count(DISTINCT user_id) FILTER (WHERE last_used_at >= now() - interval '7 days'),
+  count(DISTINCT user_id) FILTER (WHERE last_used_at >= now() - interval '30 days')
+FROM extension_tokens`).Scan(&st.Users, &st.Devices, &st.Active7d, &st.Active30d)
+	return st, err
+}
+
 // ---------- 贡献 ----------
 
 // RecordContribution 记下用户用插件补全了一部作品的资料。

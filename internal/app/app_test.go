@@ -1513,7 +1513,11 @@ func TestModerationTools(t *testing.T) {
 	// 内容审核：按关键词搜，批量删除，作者收到通知
 	s.client = admin
 	s.app.Ingest.EnqueueRefresh(context.Background(), film, 0)
-	mustContain(t, s.get("/admin"), "最近 30 天", "新用户", "观影人数", "class=\"spark\"", "等待采集的作品", "最早的已经等了", "停滞", "一个也没做完")
+	if _, err := s.app.Ext.Issue(context.Background(), 2, 0, "Chrome"); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, s.get("/admin"), "最近 30 天", "新用户", "观影人数", "class=\"spark\"", "等待采集的作品", "最早的已经等了", "停滞", "一个也没做完",
+		"电视版用户（0 台设备，7 天活跃 0 · 30 天 0）", "插件用户（1 个连接，7 天活跃 1 · 30 天 1）")
 	page := s.get("/admin/content?q=" + url.QueryEscape("微信"))
 	mustContain(t, page, "加微信看全集", "lin")
 	id := regexp.MustCompile(`name="ids" value="(\d+)"`).FindStringSubmatch(page.body)[1]

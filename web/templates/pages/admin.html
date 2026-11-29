@@ -1,6 +1,8 @@
 {{define "content"}}<main class="admin">{{template "admin_nav" .}}
 <div class="stats pad">
 <div><b>{{.Users}}</b><span>用户</span></div>
+<div><b>{{.TVStats.Users}}</b><span>电视版用户（{{.TVStats.Devices}} 台设备，7 天活跃 {{.TVStats.Active7d}} · 30 天 {{.TVStats.Active30d}}）</span></div>
+<div><b>{{.ExtStats.Users}}</b><span>插件用户（{{.ExtStats.Devices}} 个连接，7 天活跃 {{.ExtStats.Active7d}} · 30 天 {{.ExtStats.Active30d}}）</span></div>
 <div><b>{{.MediaTotal}}</b><span>作品</span></div>
 <div><b>{{.MediaComplete}}</b><span>资料完整</span></div>
 <div><b>{{.MediaHidden}}</b><span>已隐藏</span></div>
