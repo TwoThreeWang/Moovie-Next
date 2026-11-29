@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 播放器：SurfaceView + 硬解优先。平时画面上什么都没有，按键时出现上下两条信息 -->
+<!-- 播放器（设计稿 tv/design-demos/player.html）：平时画面上什么都没有；按键时出现标题和底部控制栏，
+     控制栏是进度条、时间和一排按钮（暂停 / 下一集 / 选集 …… 线路 / 倍速）。选集、线路、倍速从下面升起一个面板。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -16,95 +17,121 @@
         app:surface_type="surface_view"
         app:use_controller="false" />
 
+    <!-- 暂停且控制栏收起时，画面中间一个暂停标记 -->
+    <FrameLayout
+        android:id="@+id/pausemark"
+        android:layout_width="70dp"
+        android:layout_height="70dp"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_pausemark"
+        android:visibility="gone">
+        <ImageView android:layout_width="28dp" android:layout_height="28dp" android:layout_gravity="center" android:src="@drawable/ic_pause" android:contentDescription="@null" />
+    </FrameLayout>
+
+    <!-- 缓冲、连接中 -->
     <LinearLayout
-        android:id="@+id/top"
-        android:layout_width="match_parent"
-        android:layout_height="130dp"
-        android:background="@drawable/scrim_top"
+        android:id="@+id/center"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:paddingStart="@dimen/safe_x"
-        android:paddingTop="@dimen/safe_y">
-        <TextView android:id="@+id/title" style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="22sp" android:textStyle="bold" />
-        <TextView android:id="@+id/episode" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" />
+        android:visibility="gone">
+        <ProgressBar android:id="@+id/spinner" android:layout_width="36dp" android:layout_height="36dp" android:indeterminateTint="#FFFFFFFF" />
+        <TextView android:id="@+id/centerText" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="11dp" android:gravity="center" android:lineSpacingExtra="4dp" android:shadowColor="#CC000000" android:shadowRadius="4" android:textSize="13sp" />
     </LinearLayout>
 
+    <!-- 控制栏：标题在上，进度和按钮在下 -->
+    <FrameLayout
+        android:id="@+id/controls"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone">
+        <View android:layout_width="match_parent" android:layout_height="130dp" android:background="@drawable/scrim_top" />
+        <View android:layout_width="match_parent" android:layout_height="240dp" android:layout_gravity="bottom" android:background="@drawable/scrim_player_bottom" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="@dimen/safe_x"
+            android:layout_marginTop="@dimen/safe_y"
+            android:orientation="vertical">
+            <TextView android:id="@+id/title" style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="22sp" android:textStyle="bold" />
+            <TextView android:id="@+id/episode" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:textSize="13sp" />
+        </LinearLayout>
+        <TextView android:id="@+id/clock" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="end|top" android:layout_marginTop="@dimen/safe_y" android:layout_marginEnd="@dimen/safe_x" android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginStart="@dimen/safe_x"
+            android:layout_marginEnd="@dimen/safe_x"
+            android:layout_marginBottom="@dimen/safe_y"
+            android:orientation="vertical">
+            <com.moovie.tv.ui.PlayBar android:id="@+id/bar" android:layout_width="match_parent" android:layout_height="26dp" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:orientation="horizontal">
+                <TextView android:id="@+id/position" style="@style/Text" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:fontFeatureSettings="tnum" android:textSize="13sp" android:textStyle="bold" />
+                <TextView android:id="@+id/duration" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFeatureSettings="tnum" android:textSize="13sp" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/buttons" android:layout_width="match_parent" android:layout_height="38dp" android:layout_marginTop="11dp" android:clipChildren="false" android:clipToPadding="false" android:gravity="center_vertical" android:orientation="horizontal" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- 广告提示：「已跳过 15 秒广告 · 按 OK 撤销」「这一段像是广告 · 按 OK 跳过」；下一集倒计时也用它。控制栏出来时收起，改成按钮行里的一个按钮 -->
+    <TextView
+        android:id="@+id/adBox"
+        style="@style/Text"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:layout_gravity="start|bottom"
+        android:layout_marginStart="@dimen/safe_x"
+        android:layout_marginBottom="70dp"
+        android:background="@drawable/bg_pill_dark"
+        android:gravity="center_vertical"
+        android:paddingLeft="16dp"
+        android:paddingRight="16dp"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <!-- 面板：选集 / 线路 / 倍速 -->
+    <LinearLayout
+        android:id="@+id/sheet"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@drawable/bg_sheet"
+        android:clickable="true"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/safe_x"
+        android:paddingTop="22dp"
+        android:paddingEnd="@dimen/safe_x"
+        android:paddingBottom="36dp"
+        android:visibility="gone">
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:baselineAligned="true" android:orientation="horizontal">
+            <TextView android:id="@+id/sheetTitle" style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="16sp" android:textStyle="bold" />
+            <TextView android:id="@+id/sheetHint" style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="9dp" android:textColor="@color/text3" android:textSize="12sp" />
+        </LinearLayout>
+        <HorizontalScrollView android:id="@+id/sheetRow" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:clipChildren="false" android:clipToPadding="false" android:paddingTop="4dp" android:paddingBottom="4dp" android:scrollbars="none">
+            <LinearLayout android:id="@+id/sheetChips" android:layout_width="wrap_content" android:layout_height="wrap_content" android:clipChildren="false" android:orientation="horizontal" />
+        </HorizontalScrollView>
+        <ScrollView android:id="@+id/sheetCol" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:scrollbars="none">
+            <LinearLayout android:id="@+id/sheetLines" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" />
+        </ScrollView>
+    </LinearLayout>
+
+    <!-- 调试信息：只有开发版（DEV_TOOLS）按信息键才显示 -->
     <TextView
         android:id="@+id/stats"
         style="@style/Text"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="end|top"
-        android:layout_marginTop="@dimen/safe_y"
+        android:layout_marginTop="60dp"
         android:layout_marginEnd="@dimen/safe_x"
         android:background="@drawable/bg_panel"
         android:lineSpacingExtra="3dp"
         android:padding="10dp"
-        android:textSize="@dimen/fs_small" />
-
-    <TextView
-        android:id="@+id/center"
-        style="@style/Text"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:background="@drawable/bg_panel"
-        android:paddingLeft="18dp"
-        android:paddingTop="10dp"
-        android:paddingRight="18dp"
-        android:paddingBottom="10dp"
-        android:textSize="14sp"
+        android:textSize="@dimen/fs_small"
         android:visibility="gone" />
-
-    <!-- 广告提示：「已跳过 15 秒广告 · 按 OK 撤销」「这一段是广告吗？按 OK 跳过」；下一集倒计时也用它 -->
-    <TextView
-        android:id="@+id/adBox"
-        style="@style/Text"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="start|bottom"
-        android:layout_marginStart="@dimen/safe_x"
-        android:layout_marginBottom="132dp"
-        android:background="@drawable/bg_panel"
-        android:paddingLeft="16dp"
-        android:paddingTop="10dp"
-        android:paddingRight="16dp"
-        android:paddingBottom="10dp"
-        android:textSize="14sp"
-        android:visibility="gone" />
-
-    <!-- 换线路：菜单键打开，↑ ↓ 选，OK 换，返回关掉 -->
-    <LinearLayout
-        android:id="@+id/picker"
-        android:layout_width="280dp"
-        android:layout_height="match_parent"
-        android:layout_gravity="end"
-        android:background="@drawable/bg_panel"
-        android:orientation="vertical"
-        android:paddingStart="20dp"
-        android:paddingTop="@dimen/safe_y"
-        android:paddingEnd="20dp"
-        android:visibility="gone">
-        <TextView style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="换线路" android:textSize="18sp" android:textStyle="bold" />
-        <TextView style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="↑ ↓ 选择，OK 换过去，返回关闭" android:textSize="@dimen/fs_small" />
-        <LinearLayout android:id="@+id/pickerList" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:orientation="vertical" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:id="@+id/bottom"
-        android:layout_width="match_parent"
-        android:layout_height="120dp"
-        android:layout_gravity="bottom"
-        android:background="@drawable/scrim_bottom"
-        android:gravity="bottom"
-        android:orientation="vertical"
-        android:paddingStart="@dimen/safe_x"
-        android:paddingEnd="@dimen/safe_x"
-        android:paddingBottom="@dimen/safe_y">
-        <TextView android:id="@+id/hint" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="10dp" android:textSize="@dimen/fs_small" android:text="OK 暂停　← → 快退快进 10 秒　↓ 下一集　↑ 上一集　菜单键 换线路　返回两次 退出" />
-        <ProgressBar android:id="@+id/seek" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="4dp" android:max="1000" android:progressDrawable="@drawable/progress_bar" />
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:orientation="horizontal">
-            <TextView android:id="@+id/position" style="@style/Text" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:textSize="@dimen/fs_body" />
-            <TextView android:id="@+id/duration" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" />
-        </LinearLayout>
-    </LinearLayout>
 </FrameLayout>

@@ -280,7 +280,7 @@ class MediaActivity : BaseActivity() {
             else -> numbers().getOrNull(target)?.let { n -> m.positions.filter { it.episode == n }.maxByOrNull { it.at } }
         }
         val startMs = record?.takeIf { !it.completed && it.position > 30 }?.let { (it.position * 1000).toLong() } ?: -1L
-        startActivity(PlayerActivity.forMedia(this, vod.source.key, vod.id, 0, target, m.id, m.season, m.type, startMs))
+        startActivity(PlayerActivity.forMedia(this, vod.source.key, vod.id, 0, target, m.id, m.season, m.type, startMs, found))
     }
 
     inner class EpisodeAdapter : RecyclerView.Adapter<EpisodeAdapter.VH>() {

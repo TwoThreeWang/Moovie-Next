@@ -1,16 +1,25 @@
 package com.moovie.tv.ui
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
@@ -27,11 +36,16 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.ui.PlayerView
+import com.moovie.tv.BuildConfig
 import com.moovie.tv.R
 import com.moovie.tv.data.Account
 import com.moovie.tv.data.AdSkip
 import com.moovie.tv.data.Config
+import com.moovie.tv.data.Found
+import com.moovie.tv.data.Issue
+import com.moovie.tv.data.Match
 import com.moovie.tv.data.Prefs
 import com.moovie.tv.data.Progress
 import com.moovie.tv.data.Repo
@@ -42,11 +56,20 @@ import com.moovie.tv.net.Net
 import com.moovie.tv.net.NetError
 import com.moovie.tv.net.TvApi
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * P0 播放器：验证 H.264/AAC 的 HLS 和 MP4 能不能在老盒子上稳定播放。
- * 记录：首帧时间、解码器（硬解还是软解）、分辨率、丢帧、缓冲、内存。
+ * 播放器（设计稿 tv/design-demos/player.html）。
+ *
+ * 控制栏收起时：OK 暂停/继续，← → 快退快进 10 秒（按住 30 秒），↑ ↓ 呼出控制栏，菜单键换线路，返回两次退出。
+ * 控制栏出来时：焦点先在进度条上，← → 拖进度；↓ 到按钮行（暂停 / 下一集 / 选集 …… 线路 / 倍速），OK 按下，返回收起。
+ * 播放器里不用系统焦点，焦点在哪由这里自己记、自己画，按键行为是确定的。
+ *
+ * 线路：详情页找到的所有片源（Finder）都会交过来，每个片源的每一条播放列表算一条线路。
+ * 起播 8 秒没画面、播放出错时，自动换下一条有这一集的线路。
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : BaseActivity() {
@@ -61,7 +84,10 @@ class PlayerActivity : BaseActivity() {
         private const val EXTRA_SEASON = "season"
         private const val EXTRA_TYPE = "type"
         private const val EXTRA_START_MS = "start_ms"
+        private const val EXTRA_OTHERS = "others"
         private const val STARTUP_TIMEOUT_MS = 8_000L
+        private const val HIDE_MS = 5_000L
+        private val SPEEDS = floatArrayOf(0.75f, 1f, 1.25f, 1.5f, 2f)
 
         fun intent(context: Context, source: String, vod: String, line: Int, episode: Int, resume: Boolean): Intent =
             Intent(context, PlayerActivity::class.java)
@@ -70,17 +96,37 @@ class PlayerActivity : BaseActivity() {
                 .putExtra(EXTRA_RESUME, resume)
                 .putExtra(EXTRA_T0, SystemClock.uptimeMillis()) // 从按下 OK 开始计首帧时间
 
-        /** 登录后的播放：带上影牛作品编号，进度同步到账号。episode 是线路里的序号，startMs 小于 0 表示从头。 */
-        fun forMedia(context: Context, source: String, vod: String, line: Int, episode: Int, mediaId: Long, season: Int, type: String, startMs: Long): Intent =
+        /**
+         * 登录后的播放：带上影牛作品编号，进度同步到账号。episode 是线路里的序号，startMs 小于 0 表示从头。
+         * found 是详情页找到的所有片源（快的在前），都可以在播放器里当线路换。
+         */
+        fun forMedia(context: Context, source: String, vod: String, line: Int, episode: Int, mediaId: Long, season: Int, type: String, startMs: Long, found: List<Found>): Intent =
             intent(context, source, vod, line, episode, false)
                 .putExtra(EXTRA_MEDIA, mediaId).putExtra(EXTRA_SEASON, season).putExtra(EXTRA_TYPE, type).putExtra(EXTRA_START_MS, startMs)
+                .putStringArrayListExtra(EXTRA_OTHERS, ArrayList(found.mapNotNull { f -> f.vod?.let { "${f.source.key}\t${it.id}\t${f.ms}" } }))
     }
+
+    /** 一条线路：某个片源里的某一条播放列表。ms 是查找时这个资源站的响应时间，没有时为 -1。 */
+    private class Route(val vod: Vod, val line: Int, val ms: Long) {
+        val episodes get() = vod.lines[line].episodes
+    }
+
+    private data class Btn(val id: String, val label: String, val small: String = "", val icon: Int = 0, val right: Boolean = false)
+
+    private enum class Spot { BAR, BUTTONS }
+    private enum class Sheet { NONE, EPISODES, LINES, SPEED }
 
     // 登录后的播放：影牛作品编号、季、类型（没有时为 0 / 空，只记在本机）
     private var mediaId = 0L
     private var season = 1
     private var mediaType = ""
-    private var numbers: List<Int> = emptyList()
+
+    private var routes: List<Route> = emptyList()
+    private var route = 0
+    private var episode = 0
+    private var numbers: List<List<Int>> = emptyList() // 每条线路每一集在账号里记作什么（综艺 -1 表示片段）
+    private val vod get() = routes[route].vod
+    private val ready get() = routes.isNotEmpty()
 
     // 广告跳过（AdSkip）：当前这一集的候选片段，换集、换线路时作废
     private var ads: List<AdSkip.Candidate> = emptyList()
@@ -89,60 +135,79 @@ class PlayerActivity : BaseActivity() {
     private val adUndone = HashSet<String>()
     private val adAsked = HashSet<String>()
     private val adYes = HashSet<String>()
-    private var adAction: (() -> Unit)? = null // 提示框显示时按 OK 做什么
-    private lateinit var adBox: TextView
+    private var adText: String? = null
+    private var adButton: String? = null // 控制栏出来时，提示变成按钮行里的这个按钮
+    private var adAction: (() -> Unit)? = null
 
     // 下一集倒计时
     private var countdown = 0
     private var countdownNext = -1
     private val countdownRunnable = Runnable { tickCountdown(countdownNext) }
 
-    // 换线路面板
-    private lateinit var picker: View
-    private var pickerIndex = 0
+    // 控制栏和面板
+    private var uiShown = false
+    private var spot = Spot.BAR
+    private var buttons: List<Btn> = emptyList()
+    private var buttonIndex = 0
+    private var sheet = Sheet.NONE
+    private var sheetFrom = ""
+    private var sheetItems: List<View> = emptyList()
+    private var sheetValues: List<Int> = emptyList()
+    private var sheetOn = -1
+    private var sheetIndex = 0
     private var swallowBackUp = false
+    private var speed = 1f
 
     private var player: ExoPlayer? = null
-    private lateinit var vod: Vod
-    private var line = 0
-    private var episode = 0
     private val ui = Handler(Looper.getMainLooper())
+    private val density by lazy { resources.displayMetrics.density }
+    private val clockFormat = SimpleDateFormat("HH:mm", Locale.US)
 
-    private lateinit var top: View
-    private lateinit var bottom: View
-    private lateinit var center: TextView
+    private lateinit var controls: View
+    private lateinit var bar: PlayBar
+    private lateinit var buttonRow: LinearLayout
+    private lateinit var center: View
+    private lateinit var centerText: TextView
+    private lateinit var spinner: View
+    private lateinit var pausemark: View
+    private lateinit var adBox: TextView
+    private lateinit var sheetView: View
     private lateinit var stats: TextView
-    private lateinit var seek: ProgressBar
     private lateinit var positionText: TextView
     private lateinit var durationText: TextView
+    private lateinit var clock: TextView
 
     // 指标
     private var startedAt = 0L
     private var firstFrameMs = -1L
     private var dropped = 0
     private var decoder = ""
-    private val triedLines = HashSet<Int>()
+    private val triedRoutes = HashSet<Int>()
     private var backPressedAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_player)
-        top = findViewById(R.id.top)
-        bottom = findViewById(R.id.bottom)
+        controls = findViewById(R.id.controls)
+        bar = findViewById(R.id.bar)
+        buttonRow = findViewById(R.id.buttons)
         center = findViewById(R.id.center)
+        centerText = findViewById(R.id.centerText)
+        spinner = findViewById(R.id.spinner)
+        pausemark = findViewById(R.id.pausemark)
+        adBox = findViewById(R.id.adBox)
+        sheetView = findViewById(R.id.sheet)
         stats = findViewById(R.id.stats)
-        seek = findViewById(R.id.seek)
         positionText = findViewById(R.id.position)
         durationText = findViewById(R.id.duration)
-        adBox = findViewById(R.id.adBox)
-        picker = findViewById(R.id.picker)
+        clock = findViewById(R.id.clock)
         adSkipOn = Prefs.adSkip(this)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val now = SystemClock.uptimeMillis()
-                if (now - backPressedAt < 2000) { saveProgress(); finish() } else { backPressedAt = now; toast("再按一次返回退出播放"); showBars() }
+                if (now - backPressedAt < 2000) { saveProgress(); finish() } else { backPressedAt = now; toast("再按一次返回退出播放") }
             }
         })
 
@@ -155,16 +220,17 @@ class PlayerActivity : BaseActivity() {
         mediaType = intent.getStringExtra(EXTRA_TYPE) ?: ""
         lifecycleScope.launch {
             val v = runCatching { Repo.detail(source, intent.getStringExtra(EXTRA_VOD) ?: "") }.getOrNull()
-            if (v == null) { toast("读不到这部片的播放地址"); finish(); return@launch }
-            vod = v
-            line = intent.getIntExtra(EXTRA_LINE, 0).coerceIn(0, v.lines.size - 1)
-            episode = intent.getIntExtra(EXTRA_EPISODE, 0).coerceIn(0, v.lines[line].episodes.size - 1)
+            if (v == null || v.lines.isEmpty()) { toast("读不到这部片的播放地址"); finish(); return@launch }
+            buildRoutes(v)
+            val wantedLine = intent.getIntExtra(EXTRA_LINE, 0)
+            route = routes.indexOfFirst { it.vod === v && it.line == wantedLine }.coerceAtLeast(0)
+            episode = intent.getIntExtra(EXTRA_EPISODE, 0).coerceIn(0, routes[route].episodes.size - 1)
             createPlayer()
             val start = intent.getLongExtra(EXTRA_START_MS, -1L)
             val saved = if (intent.getBooleanExtra(EXTRA_RESUME, false)) Progress.get(this@PlayerActivity, v.key) else null
             play(when {
                 start >= 0 -> start
-                saved != null && saved.line == line && saved.episode == episode -> saved.positionMs
+                saved != null && saved.line == routes[route].line && saved.episode == episode -> saved.positionMs
                 else -> 0L
             })
         }
@@ -172,21 +238,39 @@ class PlayerActivity : BaseActivity() {
         ui.post(adTick)
     }
 
+    /** 当前片源的各条播放列表在前，再接上详情页找到的其他片源（只用已经读到播放列表的，不再发请求）。 */
+    private fun buildRoutes(v: Vod) {
+        val others = intent.getStringArrayListExtra(EXTRA_OTHERS).orEmpty().mapNotNull { row ->
+            val parts = row.split('\t')
+            if (parts.size < 3) null else Triple(parts[0], parts[1], parts[2].toLongOrNull() ?: -1L)
+        }
+        val list = ArrayList<Route>()
+        val mainMs = others.firstOrNull { it.first == v.source.key && it.second == v.id }?.third ?: -1L
+        v.lines.indices.forEach { list += Route(v, it, mainMs) }
+        for ((key, id, ms) in others) {
+            if (key == v.source.key && id == v.id) continue
+            val other = Repo.cached("$key:$id") ?: continue
+            other.lines.indices.forEach { list += Route(other, it, ms) }
+        }
+        routes = list.filter { it.episodes.isNotEmpty() }.ifEmpty { list }
+        numbers = if (mediaType == "show") {
+            // 各条线路一起对齐，只有日期的集名能借别的线路的期号
+            Issue.assign(routes.map { r -> r.episodes.map { it.label } }).map { l -> l.map { it ?: -1 } }
+        } else {
+            routes.map { r -> Match.numberEpisodes(r.episodes.map { it.label }) }
+        }
+    }
+
     private fun createPlayer() {
         // 视频分片也走同一个 OkHttp：Android 6 上和图片、接口一样用内置根证书
         val http = OkHttpDataSource.Factory(Net.client)
         val data = DefaultDataSource.Factory(this, http)
-        // 老盒子内存小：缓冲最多 30 秒、32 MB
-        val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 30_000, 1_500, 3_000)
-            .setTargetBufferBytes(32 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(false)
+        val p = ExoPlayer.Builder(this, DefaultRenderersFactory(this).setEnableDecoderFallback(true)) // 硬解初始化失败时退到软解
+            // 慢的源一个分片可能要重试几次：多重试几次再算出错，免得频繁换线路
+            .setMediaSourceFactory(DefaultMediaSourceFactory(data).setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6)))
+            .setLoadControl(loadControl())
             .build()
-        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true) // 硬解初始化失败时退到软解
-        val p = ExoPlayer.Builder(this, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(data))
-            .setLoadControl(load)
-            .build()
+        p.setPlaybackSpeed(speed)
         findViewById<PlayerView>(R.id.video).player = p
         p.addListener(object : Player.Listener {
             override fun onRenderedFirstFrame() {
@@ -201,18 +285,20 @@ class PlayerActivity : BaseActivity() {
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
                     Player.STATE_BUFFERING -> {
-                        showCenter("缓冲中…")
+                        showCenter("正在缓冲 · 线路 ${route + 1}")
                         ui.removeCallbacks(slowBuffer)
                         if (firstFrameMs >= 0) ui.postDelayed(slowBuffer, 4000)
                     }
-                    Player.STATE_READY -> { ui.removeCallbacks(slowBuffer); if (p.playWhenReady) hideCenter() }
+                    Player.STATE_READY -> { ui.removeCallbacks(slowBuffer); hideCenter() }
                     Player.STATE_ENDED -> finishEpisode()
                     else -> {}
                 }
+                updatePauseMark()
             }
 
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (!isPlaying && p.playbackState == Player.STATE_READY) { showCenter("已暂停"); showBars(keep = true) }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (uiShown) { renderButtons(); scheduleHide() }
+                updatePauseMark()
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -233,49 +319,73 @@ class PlayerActivity : BaseActivity() {
 
             override fun onVideoInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: androidx.media3.common.Format, decoderReuseEvaluation: DecoderReuseEvaluation?) {
                 Metrics.event("video_format", "${format.width}x${format.height} ${format.sampleMimeType} ${format.codecs ?: ""}")
+                if (uiShown) renderButtons() // 线路按钮上的清晰度
             }
         })
         player = p
     }
 
-    private fun current() = vod.lines[line].episodes[episode]
-
-    /** 当前线路每一集在账号里记作什么：剧集是集数；综艺是期号编码（Issue，-1 表示片段）。 */
-    private fun lineNumbers(): List<Int> {
-        if (numbers.size != vod.lines[line].episodes.size) {
-            numbers = if (mediaType == "show") {
-                // 同一个片源的各条线路一起对齐，只有日期的集名能借别的线路的期号
-                com.moovie.tv.data.Issue.assign(vod.lines.map { l -> l.episodes.map { it.label } })[line].map { it ?: -1 }
-            } else {
-                com.moovie.tv.data.Match.numberEpisodes(vod.lines[line].episodes.map { it.label })
-            }
-        }
-        return numbers
+    /**
+     * 往前多缓冲一些（网页端 hls.js 是 60 秒）：慢的源下载速度只比码率快一点时，多攒的缓冲能扛过网络的低谷，少卡几次。
+     * min 和 max 设成一样，边播边补满，不会攒满了停下、等快耗光了再突然猛下。
+     * 内存小的盒子少缓冲一点；总量还受字节数限制，高码率的片子先碰到字节上限。
+     */
+    private fun loadControl(): DefaultLoadControl {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memory = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        val roomy = !am.isLowRamDevice && memory.totalMem >= 1_500L * 1024 * 1024
+        val ahead = if (roomy) 90_000 else 50_000
+        return DefaultLoadControl.Builder()
+            .setBufferDurationsMs(ahead, ahead, 1_500, 4_000) // 起播只要 1.5 秒；卡住以后攒 4 秒再接着放，免得刚放就又卡
+            .setTargetBufferBytes((if (roomy) 96 else 40) * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(if (roomy) 20_000 else 0, true) // 往回退一小段不用重新下载
+            .build()
     }
+
+    private fun current() = routes[route].episodes[episode]
+    private fun host() = runCatching { android.net.Uri.parse(current().url).host ?: "" }.getOrDefault("")
+    private val isSeries get() = mediaType != "movie" && routes[route].episodes.size > 1
 
     /** 这一集在账号里记成第几集：电影记 1；认不出来的综艺片段返回 0（不上报）。 */
     private fun episodeNumber(): Int {
         if (mediaType == "movie") return 1
-        val n = lineNumbers().getOrElse(episode) { episode + 1 }
+        val n = numbers.getOrNull(route)?.getOrNull(episode) ?: (episode + 1)
         return if (n < 0) 0 else n
     }
-    private fun host() = runCatching { android.net.Uri.parse(current().url).host ?: "" }.getOrDefault("")
+
+    /** 当前这一集在另一条线路里是第几个；那条线路没有这一集时返回 -1。 */
+    private fun episodeIn(target: Int): Int {
+        val list = routes[target].episodes
+        if (!isSeries) return if (episode < list.size) episode else 0
+        val n = numbers.getOrNull(route)?.getOrNull(episode) ?: return -1
+        if (n < 0) return -1
+        return numbers.getOrNull(target)?.indexOf(n) ?: -1
+    }
+
+    private fun episodeLabel(): String {
+        if (!isSeries) return listOfNotNull(vod.year.takeIf { it > 0 }?.toString(), vod.typeName.ifEmpty { null }).joinToString(" · ")
+        val n = numbers.getOrNull(route)?.getOrNull(episode) ?: -1
+        val name = when {
+            mediaType == "show" && n >= 0 -> Issue.label(n)
+            mediaType != "show" && n > 0 && mediaId > 0 -> "第 $n 集"
+            else -> current().label
+        }
+        return if (season > 1) "第 $season 季 · $name" else name
+    }
 
     private fun play(startMs: Long) {
         val p = player ?: return
         firstFrameMs = -1
         dropped = 0
         findViewById<TextView>(R.id.title).text = vod.name
-        val shown = if (mediaType == "show" && mediaId > 0) lineNumbers().getOrNull(episode)?.takeIf { it >= 0 }?.let { com.moovie.tv.data.Issue.label(it) } else null
-        findViewById<TextView>(R.id.episode).text = listOf(
-            if (vod.isSeries) (shown ?: current().label) else null, vod.lines[line].name, "${vod.source.name}",
-        ).filterNotNull().joinToString(" · ")
+        findViewById<TextView>(R.id.episode).text = episodeLabel()
         p.setMediaItem(MediaItem.fromUri(current().url), startMs)
         p.prepare()
         p.playWhenReady = true
         prepareAds(current().url)
-        showCenter("正在连接 ${host()}…")
-        showBars()
+        showCenter("正在连接 · 线路 ${route + 1}")
+        if (uiShown) renderButtons()
         ui.removeCallbacks(startupWatchdog)
         ui.postDelayed(startupWatchdog, STARTUP_TIMEOUT_MS)
     }
@@ -287,123 +397,485 @@ class PlayerActivity : BaseActivity() {
     }
 
     private fun failover(reason: String) {
-        triedLines += line
-        val next = vod.lines.indices.firstOrNull { it !in triedLines && episode < vod.lines[it].episodes.size }
+        triedRoutes += route
+        val next = routes.indices.firstOrNull { it !in triedRoutes && episodeIn(it) >= 0 }
         if (next == null) {
-            showCenter("$reason，所有线路都试过了。\n按返回键退出，可以在首页打开「连通性自检」看是哪一步不通。")
+            showCenter("$reason，所有线路都试过了。\n按返回键退出，可以在「我的」里打开「连通性自检」看是哪一步不通。", spin = false)
             return
         }
-        toast("$reason，换到「${vod.lines[next].name}」")
-        val position = player?.currentPosition ?: 0L
-        line = next
-        numbers = emptyList() // 换了线路，集数按新线路的集名重新认
+        toast("$reason，换到线路 ${next + 1}")
+        switchRoute(next, keepPosition = true)
+    }
+
+    private fun switchRoute(target: Int, keepPosition: Boolean) {
+        val mapped = episodeIn(target)
+        val position = if (mapped >= 0 && keepPosition) player?.currentPosition ?: 0L else 0L
+        route = target
+        episode = if (mapped >= 0) mapped else episode.coerceIn(0, routes[route].episodes.size - 1)
         startedAt = SystemClock.uptimeMillis()
         play(position)
     }
 
-    private fun nextEpisode(auto: Boolean) = switchEpisode(step(+1), auto)
-
     /** 下一集 / 上一集在线路里的序号。综艺按期号顺序走，跳过纯享、彩蛋这些片段。 */
     private fun step(direction: Int): Int {
         if (mediaType != "show" || mediaId <= 0) return episode + direction
-        val nums = lineNumbers()
+        val nums = numbers.getOrNull(route).orEmpty()
         val order = nums.indices.filter { nums[it] >= 0 }.sortedBy { nums[it] }
         val at = order.indexOf(episode)
         return if (at < 0) episode + direction else order.getOrElse(at + direction) { -1 }.let { if (it < 0) (if (direction > 0) Int.MAX_VALUE else -1) else it }
     }
 
+    private fun hasNext() = ready && isSeries && step(+1) in routes[route].episodes.indices
+
     private fun switchEpisode(target: Int, auto: Boolean = false) {
-        val list = vod.lines[line].episodes
+        val list = routes[route].episodes
         if (target !in list.indices) { if (auto) { toast("已经是最后一集"); finish() } else toast(if (target < 0) "已经是第一集" else "已经是最后一集"); return }
         saveProgress()
         episode = target
-        triedLines.clear()
+        triedRoutes.clear()
         startedAt = SystemClock.uptimeMillis()
         Metrics.event("switch_episode", list[target].label)
         play(0L)
     }
 
+    // ---------------- 按键 ----------------
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val p = player
         if (p == null || event.action != KeyEvent.ACTION_DOWN) {
-            // 返回键关掉了换线路面板：抬起时也吃掉，免得触发「再按一次退出」
-            if (event.keyCode == KeyEvent.KEYCODE_BACK && swallowBackUp) { swallowBackUp = false; return true }
+            // 返回键关掉了面板或控制栏：抬起时也吃掉，免得触发「再按一次退出」
+            if (event.keyCode == KeyEvent.KEYCODE_BACK && swallowBackUp) { if (event.action == KeyEvent.ACTION_UP) swallowBackUp = false; return true }
             return super.dispatchKeyEvent(event)
         }
-        if (picker.visibility == View.VISIBLE) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> { pickerIndex = (pickerIndex - 1).coerceAtLeast(0); renderPicker() }
-                KeyEvent.KEYCODE_DPAD_DOWN -> { pickerIndex = (pickerIndex + 1).coerceAtMost(vod.lines.size - 1); renderPicker() }
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> selectLine(pickerIndex)
-                KeyEvent.KEYCODE_BACK -> { picker.visibility = View.GONE; swallowBackUp = true }
-                KeyEvent.KEYCODE_MENU -> picker.visibility = View.GONE
+        val key = event.keyCode
+        val confirm = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER
+        val first = event.repeatCount == 0
+        if (sheet != Sheet.NONE) { sheetKey(key, confirm, first); return true }
+        if (key == KeyEvent.KEYCODE_BACK && uiShown) { if (first) hideUi(); swallowBackUp = true; return true }
+
+        when (key) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (first) togglePlay(); return true }
+            KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(if (first) -10_000L else -30_000L); return true }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(if (first) 10_000L else 30_000L); return true }
+            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT -> { if (first) switchEpisode(step(+1)); return true }
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { if (first) switchEpisode(step(-1)); return true }
+            KeyEvent.KEYCODE_MENU -> { if (first) openSheet(Sheet.LINES, "line"); return true }
+            KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_BLUE -> {
+                if (BuildConfig.DEV_TOOLS && first) stats.visibility = if (stats.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                return true
+            }
+        }
+
+        if (!uiShown) {
+            // 提示框（撤销广告、跳过广告、播下一集）显示时，OK 先给它
+            adAction?.let { action -> if (confirm && first) { runAdAction(action); return true } }
+            if (countdown > 0 && key == KeyEvent.KEYCODE_DPAD_LEFT) { cancelCountdown(); toast("已取消自动播放下一集"); return true }
+            when (key) {
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE -> if (first) {
+                    togglePlay()
+                    if (!p.playWhenReady) showUi(Spot.BUTTONS, "play")
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(if (first) -10_000L else -30_000L); showUi(Spot.BAR) }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { seekBy(if (first) 10_000L else 30_000L); showUi(Spot.BAR) }
+                KeyEvent.KEYCODE_DPAD_UP -> if (first) showUi(Spot.BAR)
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (first) showUi(Spot.BUTTONS, "play")
+                else -> return super.dispatchKeyEvent(event)
             }
             return true
         }
-        val confirm = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
-        adAction?.let { action ->
-            if (confirm && event.repeatCount == 0) { hideAdBox(); action(); return true }
-        }
-        if (countdown > 0 && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-            cancelCountdown(); toast("已取消自动播放下一集"); return true
-        }
-        when (event.keyCode) {
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                if (event.repeatCount == 0) { p.playWhenReady = !p.playWhenReady; if (p.playWhenReady) { hideCenter(); showBars() } }
+
+        scheduleHide()
+        if (spot == Spot.BAR) {
+            when (key) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> seekBy(if (first) -10_000L else -30_000L)
+                KeyEvent.KEYCODE_DPAD_RIGHT -> seekBy(if (first) 10_000L else 30_000L)
+                KeyEvent.KEYCODE_DPAD_DOWN -> { spot = Spot.BUTTONS; buttonIndex = 0; renderFocus() }
+                KeyEvent.KEYCODE_DPAD_UP -> {}
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE -> if (first) togglePlay()
+                else -> return super.dispatchKeyEvent(event)
             }
-            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> seekBy(if (event.repeatCount > 0) -30_000L else -10_000L)
-            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> seekBy(if (event.repeatCount > 0) 30_000L else 10_000L)
-            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT -> if (event.repeatCount == 0) nextEpisode(false)
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (event.repeatCount == 0) switchEpisode(step(-1))
-            KeyEvent.KEYCODE_MENU -> if (event.repeatCount == 0) openPicker()
-            KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_BLUE -> stats.visibility = if (stats.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            return true
+        }
+        when (key) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> { buttonIndex = (buttonIndex - 1).coerceAtLeast(0); renderButtons() }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { buttonIndex = (buttonIndex + 1).coerceAtMost(buttons.size - 1); renderButtons() }
+            KeyEvent.KEYCODE_DPAD_UP -> { spot = Spot.BAR; renderFocus() }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {}
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE -> if (first) buttons.getOrNull(buttonIndex)?.let { press(it.id) }
             else -> return super.dispatchKeyEvent(event)
         }
         return true
+    }
+
+    private fun togglePlay() {
+        val p = player ?: return
+        p.playWhenReady = !p.playWhenReady
     }
 
     private fun seekBy(ms: Long) {
         val p = player ?: return
         val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
         p.seekTo((p.currentPosition + ms).coerceIn(0, dur))
-        showBars()
+        updateBar()
     }
 
-    // ---------------- 界面 ----------------
-    private val hideBars = Runnable { if (player?.playWhenReady == true) { top.visibility = View.GONE; bottom.visibility = View.GONE } }
-
-    private fun showBars(keep: Boolean = false) {
-        top.visibility = View.VISIBLE
-        bottom.visibility = View.VISIBLE
-        ui.removeCallbacks(hideBars)
-        if (!keep) ui.postDelayed(hideBars, 4000)
+    private fun press(id: String) {
+        when (id) {
+            "play" -> togglePlay()
+            "next" -> switchEpisode(step(+1))
+            "eps" -> openSheet(Sheet.EPISODES, id)
+            "line" -> openSheet(Sheet.LINES, id)
+            "speed" -> openSheet(Sheet.SPEED, id)
+            "ad" -> adAction?.let { runAdAction(it) }
+        }
     }
 
-    private fun showCenter(text: String) { center.text = text; center.visibility = View.VISIBLE }
+    // ---------------- 控制栏 ----------------
+
+    private val hideRunnable = Runnable { if (player?.playWhenReady == true && sheet == Sheet.NONE) hideUi() }
+
+    private fun scheduleHide() {
+        ui.removeCallbacks(hideRunnable)
+        ui.postDelayed(hideRunnable, HIDE_MS)
+    }
+
+    private fun showUi(at: Spot, buttonId: String? = null) {
+        if (!ready) return
+        uiShown = true
+        spot = at
+        controls.visibility = View.VISIBLE
+        renderButtons()
+        if (buttonId != null) buttonIndex = buttons.indexOfFirst { it.id == buttonId }.coerceAtLeast(0)
+        renderFocus()
+        updateBar()
+        updateAdBox()
+        updatePauseMark()
+        scheduleHide()
+    }
+
+    private fun hideUi() {
+        uiShown = false
+        controls.visibility = View.GONE
+        ui.removeCallbacks(hideRunnable)
+        updateAdBox()
+        updatePauseMark()
+    }
+
+    private fun quality(): String {
+        val h = player?.videoFormat?.height ?: return ""
+        return when {
+            h <= 0 -> ""
+            h >= 2000 -> "4K"
+            h >= 1000 -> "1080P"
+            h >= 700 -> "720P"
+            h >= 470 -> "480P"
+            else -> "${h}P"
+        }
+    }
+
+    private fun speedLabel(v: Float) = if (v == 1f) "正常" else "${if (v == v.toInt().toFloat()) v.toInt().toString() else v.toString()}×"
+
+    /** 按钮行：左边暂停、下一集、选集（还有提示框变成的按钮），右边线路和倍速。保持焦点在同一个按钮上。 */
+    private fun renderButtons() {
+        if (!ready) return
+        val keep = buttons.getOrNull(buttonIndex)?.id
+        val playing = player?.playWhenReady == true
+        val list = ArrayList<Btn>()
+        list += Btn("play", if (playing) "暂停" else "播放", icon = if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        if (hasNext()) list += Btn("next", "下一集")
+        if (isSeries) list += Btn("eps", "选集")
+        adButton?.let { if (adAction != null) list += Btn("ad", it) }
+        list += Btn("line", "线路 ${route + 1}", quality(), right = true)
+        list += Btn("speed", "倍速", speedLabel(speed), right = true)
+        buttons = list
+        buttonIndex = list.indexOfFirst { it.id == keep }.takeIf { it >= 0 } ?: buttonIndex.coerceIn(0, list.size - 1)
+
+        buttonRow.removeAllViews()
+        var spacer = false
+        list.forEachIndexed { i, b ->
+            if (b.right && !spacer) { spacer = true; buttonRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+            val focused = uiShown && spot == Spot.BUTTONS && i == buttonIndex
+            buttonRow.addView(buttonView(b, focused), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply {
+                if (i > 0) marginStart = dp(7)
+            })
+        }
+    }
+
+    private fun buttonView(b: Btn, focused: Boolean): TextView = TextView(this).apply {
+        val fg = if (focused) 0xFF0A0A0C.toInt() else 0xFFF5F5F7.toInt()
+        val text = SpannableStringBuilder(b.label)
+        if (b.small.isNotEmpty()) {
+            val start = text.length
+            text.append("  ").append(b.small)
+            text.setSpan(RelativeSizeSpan(0.85f), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            text.setSpan(ForegroundColorSpan((fg and 0x00FFFFFF) or 0xB0000000.toInt()), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        this.text = text
+        textSize = 13f
+        includeFontPadding = false
+        paint.isFakeBoldText = true
+        setTextColor(fg)
+        gravity = Gravity.CENTER
+        setPadding(dp(15), 0, dp(15), 0)
+        background = rounded(if (focused) 0xFFF5F5F7.toInt() else 0x24FFFFFF, 17f)
+        if (b.icon != 0) {
+            val icon = resources.getDrawable(b.icon, theme).mutate()
+            icon.setTint(fg)
+            icon.setBounds(0, 0, dp(14), dp(14))
+            setCompoundDrawables(icon, null, null, null)
+            compoundDrawablePadding = dp(6)
+        }
+        scaleX = if (focused) 1.05f else 1f
+        scaleY = scaleX
+    }
+
+    private fun renderFocus() {
+        bar.focused = uiShown && spot == Spot.BAR
+        renderButtons()
+    }
+
+    private fun updateBar() {
+        val p = player ?: return
+        val pos = p.currentPosition
+        val dur = p.duration
+        bar.update(pos, p.bufferedPosition, dur.coerceAtLeast(0))
+        positionText.text = time(pos)
+        durationText.text = if (dur > 0) "剩 ${time(dur - pos)} · 共 ${time(dur)}" else ""
+    }
+
+    private fun updatePauseMark() {
+        val p = player
+        val paused = p != null && !p.playWhenReady && p.playbackState == Player.STATE_READY
+        pausemark.visibility = if (paused && !uiShown && sheet == Sheet.NONE) View.VISIBLE else View.GONE
+    }
+
+    private fun showCenter(text: String, spin: Boolean = true) {
+        centerText.text = text
+        spinner.visibility = if (spin) View.VISIBLE else View.GONE
+        center.visibility = View.VISIBLE
+    }
+
     private fun hideCenter() { center.visibility = View.GONE }
+
+    // ---------------- 面板：选集 / 线路 / 倍速 ----------------
+
+    private fun openSheet(kind: Sheet, from: String) {
+        if (!ready) return
+        sheet = kind
+        sheetFrom = from
+        ui.removeCallbacks(hideRunnable)
+        val title = findViewById<TextView>(R.id.sheetTitle)
+        val hint = findViewById<TextView>(R.id.sheetHint)
+        val row = findViewById<HorizontalScrollView>(R.id.sheetRow)
+        val col = findViewById<ScrollView>(R.id.sheetCol)
+        val chips = findViewById<LinearLayout>(R.id.sheetChips)
+        val lines = findViewById<LinearLayout>(R.id.sheetLines)
+        chips.removeAllViews()
+        lines.removeAllViews()
+        val items = ArrayList<View>()
+        val values = ArrayList<Int>()
+        when (kind) {
+            Sheet.EPISODES -> {
+                val nums = numbers.getOrNull(route).orEmpty()
+                val show = mediaType == "show"
+                val shown = if (show) nums.indices.filter { nums[it] >= 0 }.sortedBy { nums[it] } else routes[route].episodes.indices.toList()
+                val flat = show && Issue.flat(nums.filter { it >= 0 })
+                title.text = "选集"
+                hint.text = listOfNotNull(if (season > 1) "第 $season 季" else null, if (show) "共 ${shown.size} 期" else "共 ${shown.size} 集").joinToString(" · ")
+                for (index in shown) {
+                    val n = nums.getOrNull(index) ?: (index + 1)
+                    val label = when {
+                        !show -> (if (n > 0) n else index + 1).toString()
+                        Issue.issueOf(n) == 0 -> if (flat) "先导" else "先导 ${Issue.partName(n)}"
+                        flat || (Issue.variantOf(n) == 0 && Issue.halfOf(n) == 1) -> Issue.issueOf(n).toString()
+                        else -> "${Issue.issueOf(n)} ${Issue.partName(n)}"
+                    }
+                    items += chip(label).also { chips.addView(it, chipParams(chips.childCount)) }
+                    values += index
+                }
+                sheetOn = values.indexOf(episode)
+            }
+            Sheet.LINES -> {
+                title.text = "线路"
+                hint.text = if (routes.size > 1) "共 ${routes.size} 条 · 起播慢或出错会自动换下一条" else "这部片只找到一条线路"
+                routes.forEachIndexed { i, r ->
+                    items += lineRow(i, r).also { lines.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { if (i > 0) topMargin = dp(6) }) }
+                    values += i
+                }
+                sheetOn = route
+            }
+            Sheet.SPEED -> {
+                title.text = "倍速"
+                hint.text = ""
+                SPEEDS.forEachIndexed { i, v ->
+                    items += chip(speedLabel(v)).also { chips.addView(it, chipParams(i)) }
+                    values += i
+                }
+                sheetOn = SPEEDS.indexOfFirst { it == speed }
+            }
+            Sheet.NONE -> return
+        }
+        val vertical = kind == Sheet.LINES
+        row.visibility = if (vertical) View.GONE else View.VISIBLE
+        col.visibility = if (vertical) View.VISIBLE else View.GONE
+        if (vertical) col.layoutParams = col.layoutParams.apply { height = if (items.size > 6) dp(6 * 46) else ViewGroup.LayoutParams.WRAP_CONTENT }
+        sheetItems = items
+        sheetValues = values
+        sheetIndex = sheetOn.coerceAtLeast(0)
+        sheetView.visibility = View.VISIBLE
+        controls.visibility = View.GONE
+        adBox.visibility = View.GONE
+        updatePauseMark()
+        renderSheet()
+    }
+
+    private fun closeSheet() {
+        sheet = Sheet.NONE
+        sheetView.visibility = View.GONE
+        if (uiShown) {
+            controls.visibility = View.VISIBLE
+            spot = Spot.BUTTONS
+            renderButtons()
+            buttonIndex = buttons.indexOfFirst { it.id == sheetFrom }.coerceAtLeast(0)
+            renderFocus()
+            scheduleHide()
+        }
+        updateAdBox()
+        updatePauseMark()
+    }
+
+    private fun sheetKey(key: Int, confirm: Boolean, first: Boolean) {
+        val vertical = sheet == Sheet.LINES
+        when {
+            key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_MENU -> { if (first) closeSheet(); if (key == KeyEvent.KEYCODE_BACK) swallowBackUp = true }
+            confirm -> if (first) chooseInSheet(sheetValues.getOrNull(sheetIndex) ?: return)
+            key == (if (vertical) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_LEFT) -> { sheetIndex = (sheetIndex - 1).coerceAtLeast(0); renderSheet() }
+            key == (if (vertical) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_RIGHT) -> { sheetIndex = (sheetIndex + 1).coerceAtMost(sheetItems.size - 1); renderSheet() }
+        }
+    }
+
+    private fun chooseInSheet(value: Int) {
+        val kind = sheet
+        closeSheet()
+        when (kind) {
+            Sheet.EPISODES -> if (value != episode) switchEpisode(value)
+            Sheet.LINES -> if (value != route) {
+                saveProgress()
+                triedRoutes.clear()
+                switchRoute(value, keepPosition = true)
+                toast("已换到线路 ${value + 1}" + (player?.currentPosition?.takeIf { it > 1000 }?.let { "，从 ${time(it)} 接着播" } ?: ""))
+            }
+            Sheet.SPEED -> {
+                speed = SPEEDS[value]
+                player?.setPlaybackSpeed(speed)
+                renderButtons()
+            }
+            Sheet.NONE -> {}
+        }
+    }
+
+    private fun renderSheet() {
+        sheetItems.forEachIndexed { i, item ->
+            val focused = i == sheetIndex
+            val on = i == sheetOn
+            if (item is TextView) styleChip(item, focused, on) else styleLine(item as LinearLayout, focused, on)
+        }
+        val item = sheetItems.getOrNull(sheetIndex) ?: return
+        item.post {
+            if (sheet == Sheet.LINES) {
+                val col = findViewById<ScrollView>(R.id.sheetCol)
+                col.smoothScrollTo(0, (item.top - col.height / 2 + item.height / 2).coerceAtLeast(0))
+            } else {
+                val row = findViewById<HorizontalScrollView>(R.id.sheetRow)
+                row.smoothScrollTo((item.left - row.width / 2 + item.width / 2).coerceAtLeast(0), 0)
+            }
+        }
+    }
+
+    private fun chip(label: String) = TextView(this).apply {
+        text = label
+        textSize = 15f
+        includeFontPadding = false
+        paint.isFakeBoldText = true
+        gravity = Gravity.CENTER
+        minWidth = dp(58)
+        setPadding(dp(13), 0, dp(13), 0)
+    }
+
+    private fun chipParams(index: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)).apply { if (index > 0) marginStart = dp(8) }
+
+    private fun styleChip(view: TextView, focused: Boolean, on: Boolean) {
+        view.setTextColor(if (focused) 0xFF0A0A0C.toInt() else 0xFFF5F5F7.toInt())
+        view.background = when {
+            focused -> rounded(0xFFF5F5F7.toInt(), 7f)
+            on -> rounded(0xFF34343D.toInt(), 7f, 0x80FFFFFF.toInt())
+            else -> rounded(0xFF24242B.toInt(), 7f)
+        }
+        view.scaleX = if (focused) 1.06f else 1f
+        view.scaleY = view.scaleX
+    }
+
+    /** 线路一行：「线路 2 · 资源站名」「40 集 · 响应 320 毫秒」「正在用」。 */
+    private fun lineRow(index: Int, r: Route) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(15), 0, dp(15), 0)
+        val name = listOfNotNull("线路 ${index + 1}", r.vod.source.name, r.vod.lines[r.line].name.takeIf { r.vod.lines.size > 1 }).joinToString(" · ")
+        val info = listOfNotNull(
+            if (isSeries) "${r.episodes.size} 集" else null,
+            if (r.ms >= 0) "响应 ${r.ms} 毫秒" else null,
+        ).joinToString(" · ")
+        val state = when {
+            index == route -> "正在用"
+            index in triedRoutes -> "刚才没播成"
+            isSeries && episodeIn(index) < 0 -> "没有这一集"
+            else -> ""
+        }
+        addView(TextView(context).apply { text = name; textSize = 14f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(TextView(context).apply { text = info; textSize = 12f }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(15) })
+        addView(TextView(context).apply { text = state; textSize = 11f; paint.isFakeBoldText = true; gravity = Gravity.END; minWidth = dp(60) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(15) })
+    }
+
+    private fun styleLine(row: LinearLayout, focused: Boolean, on: Boolean) {
+        row.background = rounded(if (focused) 0xFFF5F5F7.toInt() else 0xFF24242B.toInt(), 8f)
+        (row.getChildAt(0) as TextView).setTextColor(if (focused) 0xFF0A0A0C.toInt() else 0xFFF5F5F7.toInt())
+        (row.getChildAt(1) as TextView).setTextColor(if (focused) 0x990A0A0C.toInt() else 0xADF5F5F7.toInt())
+        (row.getChildAt(2) as TextView).setTextColor(when {
+            on -> if (focused) 0xFF12822F.toInt() else 0xFF30D158.toInt()
+            else -> if (focused) 0x990A0A0C.toInt() else 0x75F5F5F7
+        })
+    }
+
+    private fun rounded(color: Int, radiusDp: Float, stroke: Int = 0) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = radiusDp * density
+        if (stroke != 0) setStroke((1.5f * density).roundToInt(), stroke)
+    }
+
+    private fun dp(v: Int) = (v * density).roundToInt()
+
+    // ---------------- 每秒 ----------------
 
     private var lastSave = 0L
     private val tick = object : Runnable {
         override fun run() {
             val p = player
             if (p != null) {
-                val pos = p.currentPosition
-                val dur = p.duration
-                if (dur > 0) seek.progress = (pos * 1000 / dur).toInt()
-                positionText.text = time(pos)
-                durationText.text = if (dur > 0) "剩 ${time(dur - pos)} · 共 ${time(dur)}" else ""
-                val f = p.videoFormat
-                stats.text = listOf(
-                    "首帧 " + if (firstFrameMs >= 0) "%.1f 秒".format(firstFrameMs / 1000f) else "…",
-                    if (f != null) "${f.width}×${f.height} · ${f.sampleMimeType?.removePrefix("video/") ?: ""}" else "",
-                    "解码器 ${decoder.ifEmpty { "…" }}",
-                    "丢帧 $dropped · 缓冲 ${((p.bufferedPosition - pos) / 1000).coerceAtLeast(0)} 秒",
-                    "内存 ${Metrics.lastPssMb} MB",
-                ).filter { it.isNotEmpty() }.joinToString("\n")
+                if (uiShown) { updateBar(); clock.text = clockFormat.format(Date()) }
+                if (stats.visibility == View.VISIBLE) {
+                    val f = p.videoFormat
+                    stats.text = listOf(
+                        "首帧 " + if (firstFrameMs >= 0) "%.1f 秒".format(firstFrameMs / 1000f) else "…",
+                        if (f != null) "${f.width}×${f.height} · ${f.sampleMimeType?.removePrefix("video/") ?: ""}" else "",
+                        "解码器 ${decoder.ifEmpty { "…" }}",
+                        "丢帧 $dropped · 缓冲 ${((p.bufferedPosition - p.currentPosition) / 1000).coerceAtLeast(0)} 秒",
+                        "内存 ${Metrics.lastPssMb} MB",
+                    ).filter { it.isNotEmpty() }.joinToString("\n")
+                }
                 // 每 15 秒存一次进度
                 if (SystemClock.uptimeMillis() - lastSave > 15_000 && p.isPlaying) saveProgress()
             }
-            ui.postDelayed(this, 1000)
+            ui.postDelayed(this, 500)
         }
     }
 
@@ -414,7 +886,7 @@ class PlayerActivity : BaseActivity() {
 
     private fun saveProgress() {
         val p = player ?: return
-        if (!::vod.isInitialized || p.duration <= 0) return
+        if (!ready || p.duration <= 0) return
         lastSave = SystemClock.uptimeMillis()
         if (mediaId > 0) {
             if (episodeNumber() == 0) return
@@ -426,7 +898,7 @@ class PlayerActivity : BaseActivity() {
             return
         }
         Progress.save(this, Resume(
-            vod.source.key, vod.id, vod.name, vod.pic, line, episode,
+            vod.source.key, vod.id, vod.name, vod.pic, routes[route].line, episode,
             if (vod.isSeries) current().label else "电影", p.currentPosition, p.duration, System.currentTimeMillis(),
         ))
     }
@@ -436,12 +908,16 @@ class PlayerActivity : BaseActivity() {
     private fun prepareAds(url: String) {
         adsToken++
         ads = emptyList()
+        bar.ads = emptyList()
         hideAdBox()
         cancelCountdown()
         val token = adsToken
         lifecycleScope.launch {
             val found = runCatching { AdSkip.prepare(this@PlayerActivity, url) }.getOrDefault(emptyList())
-            if (token == adsToken) ads = found
+            if (token != adsToken) return@launch
+            ads = found
+            bar.ads = found.filter { it.status == "confirmed" }.map { it.start to it.end }
+            bar.invalidate()
         }
     }
 
@@ -460,7 +936,7 @@ class PlayerActivity : BaseActivity() {
         // 结构上很像广告，但还没有足够多的人确认：问一句，同一段只问一次。登录了才能投票
         if (c.status != "unknown" || confirmed || c.hex in adAsked || c.hex in adUndone || !Account.signedIn) return
         adAsked += c.hex
-        showAdBox("这一段像是广告 · 按 OK 跳过", 10_000) {
+        showAdBox("这一段像是广告 · 按 OK 跳过", 10_000, "跳过这段广告") {
             lifecycleScope.launch { TvApi.voteAd(c.hex, "confirm") }
             adYes += c.hex
             skipAd(c, announce = false)
@@ -480,31 +956,49 @@ class PlayerActivity : BaseActivity() {
         }
         p.seekTo((c.end * 1000 + 200).toLong())
         if (!announce) return
-        showAdBox("已跳过 ${c.dur.roundToInt()} 秒广告 · 按 OK 撤销", 5000) {
+        showAdBox("已跳过 ${c.dur.roundToInt()} 秒广告 · 按 OK 撤销", 6000, "撤销跳过广告") {
             adUndone += c.hex
             p.seekTo((c.start * 1000).toLong())
             p.playWhenReady = true
-            if (Account.signedIn) showAdBox("跳错了吗？按 OK 标记「这段不是广告」", 8000) {
+            if (Account.signedIn) showAdBox("跳错了吗？按 OK 标记「这段不是广告」", 8000, "这段不是广告") {
                 lifecycleScope.launch { TvApi.voteAd(c.hex, "reject") }
                 toast("谢谢，已记下")
             }
         }
     }
 
+    private fun runAdAction(action: () -> Unit) {
+        hideAdBox()
+        action()
+    }
+
     private val hideAd = Runnable { hideAdBox() }
 
-    private fun showAdBox(text: String, ms: Long, action: (() -> Unit)?) {
-        adBox.text = text
-        adBox.visibility = View.VISIBLE
+    /** 提示框：控制栏收起时显示在左下角，按 OK 执行；控制栏出来时变成按钮行里的 button 按钮。ms 为 0 表示不自动消失。 */
+    private fun showAdBox(text: String, ms: Long, button: String?, action: (() -> Unit)?) {
+        adText = text
+        adButton = button
         adAction = action
         ui.removeCallbacks(hideAd)
         if (ms > 0) ui.postDelayed(hideAd, ms)
+        updateAdBox()
+        if (uiShown) renderButtons()
     }
 
     private fun hideAdBox() {
-        adBox.visibility = View.GONE
+        val had = adAction != null || adText != null
+        adText = null
+        adButton = null
         adAction = null
         ui.removeCallbacks(hideAd)
+        updateAdBox()
+        if (had && uiShown) renderButtons()
+    }
+
+    private fun updateAdBox() {
+        val text = adText
+        adBox.text = text ?: ""
+        adBox.visibility = if (text != null && !uiShown && sheet == Sheet.NONE) View.VISIBLE else View.GONE
     }
 
     // ---------------- 播完 ----------------
@@ -513,8 +1007,8 @@ class PlayerActivity : BaseActivity() {
     private fun finishEpisode() {
         saveProgress()
         val next = step(+1)
-        if (next !in vod.lines[line].episodes.indices) { showCenter("全部播完了，按返回键退出"); showBars(keep = true); return }
-        if (!Prefs.autoNext(this)) { showAdBox("这一集播完了 · 按 OK 播放下一集", 0) { switchEpisode(next) }; return }
+        if (next !in routes[route].episodes.indices) { showCenter("全部播完了，按返回键退出", spin = false); showUi(Spot.BUTTONS, "play"); return }
+        if (!Prefs.autoNext(this)) { showAdBox("这一集播完了 · 按 OK 播放下一集", 0, null) { switchEpisode(next) }; return }
         countdown = 5
         tickCountdown(next)
     }
@@ -522,7 +1016,7 @@ class PlayerActivity : BaseActivity() {
     private fun tickCountdown(next: Int) {
         if (countdown <= 0) { hideAdBox(); switchEpisode(next, auto = true); return }
         countdownNext = next
-        showAdBox("$countdown 秒后播放下一集 · 按 OK 立即播放 · 按 ← 取消", 0) { cancelCountdown(); switchEpisode(next) }
+        showAdBox("$countdown 秒后播放下一集 · 按 OK 立即播放 · 按 ← 取消", 0, null) { cancelCountdown(); switchEpisode(next) }
         countdown--
         ui.postDelayed(countdownRunnable, 1000)
     }
@@ -535,52 +1029,8 @@ class PlayerActivity : BaseActivity() {
     }
 
     /** 缓冲超过 4 秒：多半是这条线路慢，提示可以换线路。 */
-    private val slowBuffer = Runnable { showCenter("网络有点慢，正在缓冲…\n按菜单键可以换一条线路") }
-
-    // ---------------- 换线路 ----------------
-
-    private fun openPicker() {
-        if (!::vod.isInitialized) return
-        val list = findViewById<LinearLayout>(R.id.pickerList)
-        list.removeAllViews()
-        val density = resources.displayMetrics.density
-        vod.lines.forEachIndexed { i, l ->
-            list.addView(TextView(this).apply {
-                text = "${l.name} · ${l.episodes.size} 集" + if (i == line) "（正在用）" else ""
-                setTextAppearance(R.style.Text)
-                textSize = 15f
-                setPadding((12 * density).toInt(), (9 * density).toInt(), (12 * density).toInt(), (9 * density).toInt())
-            })
-        }
-        pickerIndex = line
-        picker.visibility = View.VISIBLE
-        renderPicker()
-    }
-
-    private fun renderPicker() {
-        val list = findViewById<LinearLayout>(R.id.pickerList)
-        for (i in 0 until list.childCount) {
-            val item = list.getChildAt(i) as TextView
-            item.setBackgroundColor(if (i == pickerIndex) 0xFFF5F5F7.toInt() else 0)
-            item.setTextColor(if (i == pickerIndex) 0xFF0A0A0C.toInt() else 0xFFF5F5F7.toInt())
-        }
-    }
-
-    /** 换到另一条线路，停在同一集、同一个位置。 */
-    private fun selectLine(target: Int) {
-        picker.visibility = View.GONE
-        if (target == line || target !in vod.lines.indices) return
-        val number = lineNumbers().getOrNull(episode)
-        val position = player?.currentPosition ?: 0L
-        saveProgress()
-        line = target
-        numbers = emptyList()
-        val index = if (number != null && number >= 0) lineNumbers().indexOf(number) else -1
-        episode = if (index >= 0) index else episode.coerceIn(0, vod.lines[line].episodes.size - 1)
-        triedLines.clear()
-        startedAt = SystemClock.uptimeMillis()
-        toast("换到「${vod.lines[line].name}」")
-        play(position)
+    private val slowBuffer = Runnable {
+        showCenter(if (routes.size > 1) "网络有点慢，正在缓冲…\n按菜单键可以换一条线路" else "网络有点慢，正在缓冲…")
     }
 
     override fun onResume() {
