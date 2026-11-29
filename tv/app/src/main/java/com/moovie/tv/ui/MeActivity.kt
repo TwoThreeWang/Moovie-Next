@@ -47,6 +47,14 @@ class MeActivity : BaseActivity() {
         }
         tabs.getChildAt(0).requestFocus()
         show(0)
+        // 返回键：焦点在右边内容里时先回到左边的菜单，在菜单上才退出这一页
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                var v: android.view.View? = currentFocus
+                while (v != null && v !== panel) v = v.parent as? android.view.View
+                if (v != null && current >= 0) tabs.getChildAt(current).requestFocus() else finish()
+            }
+        })
     }
 
     private fun show(index: Int) {
@@ -97,7 +105,11 @@ class MeActivity : BaseActivity() {
         title("账号")
         line("已登录：${Account.userName}", dim = false)
         line("这台电视用的是扫码时手机交给它的一个单独凭证，不是你的密码。改密码、在网页「设置 → 电视」里退出所有电视，都会让它失效。")
-        button("退出登录") {
+        var armedAt = 0L
+        button("退出登录") { b ->
+            // 退出以后要重新扫码，按两次才退，免得手滑
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - armedAt > 3000) { armedAt = now; b.text = "再按一次 OK 确认退出"; b.postDelayed({ b.text = "退出登录" }, 3000); return@button }
             lifecycleScope.launch {
                 TvApi.logout()
                 Account.clear(this@MeActivity)
@@ -131,12 +143,38 @@ class MeActivity : BaseActivity() {
         }
     }
 
+    /** 开关行（设计稿 me.html）：左边名称和说明，右边一个开关；按 OK 切换。 */
     private fun toggle(label: String, get: () -> Boolean, set: (Boolean) -> Unit, note: String) {
-        button("$label：${if (get()) "开" else "关"}") { b ->
-            set(!get())
-            b.text = "$label：${if (get()) "开" else "关"}"
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+        val knob = android.view.View(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0xFFFFFFFF.toInt()) }
         }
-        line(note)
+        val track = android.widget.FrameLayout(this).apply { setPadding(dp(2), dp(2), dp(2), dp(2)); addView(knob, android.widget.FrameLayout.LayoutParams(dp(18), dp(18))) }
+        fun render() {
+            val on = get()
+            track.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(11).toFloat(); setColor(if (on) 0xFF30D158.toInt() else 0xFF48484F.toInt()) }
+            (knob.layoutParams as android.widget.FrameLayout.LayoutParams).gravity = if (on) android.view.Gravity.END else android.view.Gravity.START
+            knob.requestLayout()
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_row)
+            setPadding(dp(16), dp(11), dp(16), dp(11))
+            isFocusable = true
+            isClickable = true
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(context).apply { text = label; setTextAppearance(R.style.Text); textSize = 14f; paint.isFakeBoldText = true })
+                addView(TextView(context).apply { text = note; setTextAppearance(R.style.Text_Dim); textSize = 11f; setLineSpacing(3 * density, 1f) },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(track, LinearLayout.LayoutParams(dp(40), dp(22)).apply { marginStart = dp(16) })
+            setOnClickListener { set(!get()); render() }
+        }
+        render()
+        panel.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) })
     }
 
     private fun playback() {

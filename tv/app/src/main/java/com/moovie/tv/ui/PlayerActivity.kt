@@ -472,8 +472,8 @@ class PlayerActivity : BaseActivity() {
             if (countdown > 0 && key == KeyEvent.KEYCODE_DPAD_LEFT) { cancelCountdown(); toast("已取消自动播放下一集"); return true }
             when (key) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE -> if (first) togglePlay()
-                KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(if (first) -10_000L else -30_000L); showUi(Spot.BAR) }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> { seekBy(if (first) 10_000L else 30_000L); showUi(Spot.BAR) }
+                KeyEvent.KEYCODE_DPAD_LEFT -> seekBy(if (first) -10_000L else -30_000L)
+                KeyEvent.KEYCODE_DPAD_RIGHT -> seekBy(if (first) 10_000L else 30_000L)
                 KeyEvent.KEYCODE_DPAD_UP -> if (first) showUi(Spot.BAR)
                 KeyEvent.KEYCODE_DPAD_DOWN -> if (first) showUi(Spot.BUTTONS, "play")
                 else -> return super.dispatchKeyEvent(event)
@@ -516,6 +516,21 @@ class PlayerActivity : BaseActivity() {
         val dur = p.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
         p.seekTo((p.currentPosition + ms).coerceIn(0, dur))
         updateBar()
+        if (!uiShown) showSeekStrip()
+    }
+
+    // 控制栏收起时快进快退：只出现时间和细进度条（设计稿的 .seek），不把整个控制栏叫出来挡画面
+    private val seekStrip by lazy { findViewById<View>(R.id.seekStrip) }
+    private val hideSeekStrip = Runnable { seekStrip.visibility = View.GONE }
+
+    private fun showSeekStrip() {
+        val p = player ?: return
+        val dur = p.duration.coerceAtLeast(0)
+        findViewById<TextView>(R.id.seekTime).text = if (dur > 0) "${time(p.currentPosition)} / ${time(dur)}" else time(p.currentPosition)
+        findViewById<PlayBar>(R.id.seekBar).apply { ads = bar.ads; update(p.currentPosition, p.bufferedPosition, dur) }
+        seekStrip.visibility = View.VISIBLE
+        ui.removeCallbacks(hideSeekStrip)
+        ui.postDelayed(hideSeekStrip, 1500)
     }
 
     private fun press(id: String) {
@@ -540,6 +555,8 @@ class PlayerActivity : BaseActivity() {
 
     private fun showUi(at: Spot, buttonId: String? = null) {
         if (!ready) return
+        ui.removeCallbacks(hideSeekStrip)
+        seekStrip.visibility = View.GONE
         uiShown = true
         spot = at
         controls.visibility = View.VISIBLE

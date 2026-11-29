@@ -78,6 +78,21 @@
         </LinearLayout>
     </FrameLayout>
 
+    <!-- 控制栏收起时快进快退：只出现时间和一条细进度，1.5 秒后消失，不挡画面 -->
+    <LinearLayout
+        android:id="@+id/seekStrip"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginStart="@dimen/safe_x"
+        android:layout_marginEnd="@dimen/safe_x"
+        android:layout_marginBottom="24dp"
+        android:orientation="vertical"
+        android:visibility="gone">
+        <TextView android:id="@+id/seekTime" style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:background="@drawable/bg_panel" android:fontFeatureSettings="tnum" android:paddingLeft="10dp" android:paddingTop="4dp" android:paddingRight="10dp" android:paddingBottom="4dp" android:textSize="15sp" android:textStyle="bold" />
+        <com.moovie.tv.ui.PlayBar android:id="@+id/seekBar" android:layout_width="match_parent" android:layout_height="16dp" android:layout_marginTop="4dp" />
+    </LinearLayout>
+
     <!-- 广告提示：「已跳过 15 秒广告 · 按 OK 撤销」「这一段像是广告 · 按 OK 跳过」；下一集倒计时也用它。控制栏出来时收起，改成按钮行里的一个按钮 -->
     <TextView
         android:id="@+id/adBox"

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 片单（设计稿 tv/design-demos/list.html）：上半屏是焦点那部片的舞台（剧照、资料、整理者的推荐语），下半屏是海报墙 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg">
+
+    <FrameLayout
+        android:layout_width="@dimen/backdrop_w"
+        android:layout_height="@dimen/backdrop_h"
+        android:layout_gravity="end|top">
+        <ImageView android:id="@+id/backA" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:importantForAccessibility="no" />
+        <ImageView android:id="@+id/backB" android:layout_width="match_parent" android:layout_height="match_parent" android:alpha="0" android:scaleType="centerCrop" android:importantForAccessibility="no" />
+        <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/scrim_stage" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="32dp"
+        android:layout_marginStart="@dimen/safe_x"
+        android:layout_marginTop="@dimen/safe_y"
+        android:layout_marginEnd="@dimen/safe_x"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+        <TextView android:id="@+id/name" style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxWidth="420dp" android:maxLines="1" android:ellipsize="end" android:textSize="18sp" android:textStyle="bold" />
+        <TextView android:id="@+id/sub" style="@style/Text.Dim" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="12dp" android:layout_weight="1" android:maxLines="1" android:ellipsize="end" android:textSize="@dimen/fs_label" />
+        <TextView android:id="@+id/clock" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="14sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="@dimen/stage_w"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/safe_x"
+        android:layout_marginTop="80dp"
+        android:orientation="vertical">
+        <TextView android:id="@+id/kicker" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end" android:textSize="@dimen/fs_label" android:textStyle="bold" />
+        <TextView android:id="@+id/title" style="@style/Text" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:maxLines="1" android:ellipsize="end" android:textSize="34sp" android:textStyle="bold" />
+        <TextView android:id="@+id/meta" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/summary" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:ellipsize="end" android:lineSpacingExtra="3dp" android:maxLines="2" />
+    </LinearLayout>
+
+    <TextView android:id="@+id/count" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="end|top" android:layout_marginTop="226dp" android:layout_marginEnd="@dimen/safe_x" android:fontFeatureSettings="tnum" android:textColor="@color/text3" android:textSize="@dimen/fs_label" />
+    <TextView android:id="@+id/status" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="@dimen/safe_x" android:layout_marginTop="260dp" />
+
+    <androidx.leanback.widget.VerticalGridView
+        android:id="@+id/grid"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginTop="236dp"
+        android:clipToPadding="false"
+        android:paddingStart="@dimen/safe_x"
+        android:paddingTop="12dp"
+        android:paddingEnd="@dimen/safe_x"
+        android:paddingBottom="40dp" />
+</FrameLayout>

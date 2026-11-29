@@ -61,6 +61,7 @@ class HomeActivity : BaseActivity() {
     private lateinit var title: TextView
     private lateinit var meta: TextView
     private lateinit var summary: TextView
+    private lateinit var hint: TextView
     private lateinit var status: TextView
     private lateinit var clock: TextView
     private lateinit var debug: TextView
@@ -91,6 +92,7 @@ class HomeActivity : BaseActivity() {
         title = findViewById(R.id.title)
         meta = findViewById(R.id.meta)
         summary = findViewById(R.id.summary)
+        hint = findViewById(R.id.hint)
         status = findViewById(R.id.status)
         clock = findViewById(R.id.clock)
         debug = findViewById(R.id.debug)
@@ -114,6 +116,8 @@ class HomeActivity : BaseActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (removeSheet.visibility == View.VISIBLE) { closeRemoveSheet(); return }
+                if (stepBack()) return
                 val now = SystemClock.uptimeMillis()
                 if (now - backPressedAt < 2000) finish() else { backPressedAt = now; toast("再按一次返回键退出") }
             }
@@ -234,7 +238,8 @@ class HomeActivity : BaseActivity() {
         val picture = data.firstOrNull { it.items.isNotEmpty() }?.items?.first()?.let(::stagePicture).orEmpty()
         stage("guide", "第一次用 Moovie 电视版", "欢迎，${Account.userName.ifEmpty { "你好" }}",
             "↑ ↓ ← → 浏览　OK 打开　返回键 回上一页",
-            "按 ↓ 看推荐和热门；「搜索」可以用手机扫码输入片名；「我的」里能改播放设置。看到一半的片子会出现在最上面的「继续观看」，手机、网页上接着看。", picture)
+            "按 ↓ 看推荐和热门；「搜索」可以用手机扫码输入片名；「我的」里能改播放设置。看到一半的片子会出现在最上面的「继续观看」，手机、网页上接着看。", picture,
+            "按 ↓ 浏览内容")
         findViewById<View>(R.id.btnSearch).requestFocus()
     }
 
@@ -262,30 +267,63 @@ class HomeActivity : BaseActivity() {
         }
     }
 
-    /** 长按继续观看里的一项：从继续观看移除（设计稿 home.html 的长按菜单）。 */
-    private fun askRemove(item: RemoteResume) {
-        android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(item.card.title)
-            .setItems(arrayOf("从继续观看移除", "取消")) { _, which ->
-                if (which != 0) return@setItems
-                lifecycleScope.launch {
-                    try {
-                        TvApi.removePosition(item.card.id)
-                        val index = data.indexOfFirst { it.key == "resume" }
-                        if (index >= 0) {
-                            data[index].items.remove(item)
-                            if (data[index].items.isEmpty()) { data.removeAt(index); rows.adapter?.notifyItemRemoved(index) }
-                            else rows.adapter?.notifyItemChanged(index, "items")
-                        }
-                        toast("已从继续观看移除")
-                    } catch (e: SignedOutException) {
-                        signedOut()
-                    } catch (e: Exception) {
-                        toast("没移除成功：${NetError.describe(e).text}")
-                    }
+    /** 长按继续观看里的一项：从下面升起一个小面板（设计稿 home.html 的长按菜单），不用系统对话框。 */
+    private val removeSheet by lazy { findViewById<View>(R.id.removeSheet) }
+    private var removeFor: RemoteResume? = null
+    private var removeFrom: View? = null
+
+    private fun askRemove(item: RemoteResume, from: View) {
+        removeFor = item
+        removeFrom = from
+        findViewById<TextView>(R.id.removeTitle).text = item.card.title
+        findViewById<TextView>(R.id.removeMeta).text = "${item.episodeLabel} · 剩 ${item.leftMinutes} 分钟"
+        val art = findViewById<android.widget.ImageView>(R.id.removeArt)
+        val pic = stagePicture(item)
+        if (pic.isNotEmpty()) Glide.with(art).load(pic).centerCrop().into(art) else art.setImageDrawable(null)
+        removeSheet.visibility = View.VISIBLE
+        findViewById<View>(R.id.removeYes).apply { setOnClickListener { removeResume() } }.requestFocus()
+        findViewById<View>(R.id.removeNo).setOnClickListener { closeRemoveSheet() }
+    }
+
+    private fun closeRemoveSheet() {
+        removeSheet.visibility = View.GONE
+        removeFrom?.takeIf { it.isAttachedToWindow }?.requestFocus() ?: rows.requestFocus()
+        removeFrom = null
+    }
+
+    private fun removeResume() {
+        val item = removeFor ?: return
+        removeSheet.visibility = View.GONE
+        rows.requestFocus()
+        lifecycleScope.launch {
+            try {
+                TvApi.removePosition(item.card.id)
+                val index = data.indexOfFirst { it.key == "resume" }
+                if (index >= 0) {
+                    data[index].items.remove(item)
+                    if (data[index].items.isEmpty()) { data.removeAt(index); rows.adapter?.notifyItemRemoved(index) }
+                    else rows.adapter?.notifyItemChanged(index, "items")
                 }
+                toast("已把《${item.card.title}》从继续观看移除")
+            } catch (e: SignedOutException) {
+                signedOut()
+            } catch (e: Exception) {
+                toast("没移除成功：${NetError.describe(e).text}")
             }
-            .show()
+        }
+    }
+
+    /**
+     * 返回键先往回走一步（设计稿 home.html）：下面的行 → 回到第一行；第一行往右翻过了 → 回到行首；都在开头了才「再按一次退出」。
+     */
+    private fun stepBack(): Boolean {
+        var v: View? = currentFocus
+        while (v != null && v !== rows) v = v.parent as? View
+        if (v == null || data.isEmpty()) return false
+        if (rows.selectedPosition > 0) { rows.setSelectedPositionSmooth(0); return true }
+        val grid = rows.findViewHolderForAdapterPosition(0)?.itemView?.findViewById<HorizontalGridView>(R.id.grid) ?: return false
+        if (grid.selectedPosition > 0) { grid.setSelectedPositionSmooth(0); return true }
+        return false
     }
 
     private var retryOnResume = false
@@ -334,11 +372,11 @@ class HomeActivity : BaseActivity() {
     private val swap = Runnable { backdrop.show(pendingPic) }
     private var pendingPic = ""
 
-    private fun stage(key: String, k: String, t: String, m: String, s: String, pic: String) {
+    private fun stage(key: String, k: String, t: String, m: CharSequence, s: String, pic: String, h: String = "") {
         if (key == stageKey) return
         val firstPreview = stageKey.isEmpty()
         stageKey = key
-        kicker.text = k; title.text = t; meta.text = m; summary.text = s
+        kicker.text = k; title.text = t; meta.text = m; summary.text = s; hint.text = h
         if (pic == pendingPic) return
         // 首张图立即加载，后续等焦点停稳。连按时取消还没显示的旧图。
         pendingPic = pic
@@ -378,28 +416,33 @@ class HomeActivity : BaseActivity() {
             v.year.takeIf { it > 0 }?.toString(), v.typeName.ifEmpty { null },
             if (v.isSeries) "$eps 集" else null, "${v.lines.size} 条线路",
         ).joinToString(" · ")
-        stage(v.key, "${v.source.name}${if (v.remarks.isNotEmpty()) " · ${v.remarks}" else ""}", v.name, m, v.summary, stagePicture(v))
+        stage(v.key, "${v.source.name}${if (v.remarks.isNotEmpty()) " · ${v.remarks}" else ""}", v.name, m, v.summary, stagePicture(v),
+            if (v.isSeries) "OK 查看详情与选集" else "OK 查看详情")
     }
 
+    /** 片子的资料行：年份 · 类型 · 类别 · 集数 · 评分（金色）。 */
+    private fun cardMeta(c: Card): CharSequence = Stage.meta(listOfNotNull(
+        c.year.takeIf { it > 0 }?.toString(), c.typeLabel.ifEmpty { null }, c.genres.take(2).joinToString(" / ").ifEmpty { null },
+        if (c.episodes > 0 && c.type != "movie") "${c.episodes} 集" else null,
+    ), Stage.rating(c.rating, "评分"))
+
     private fun onCardFocused(c: Card, row: String) {
-        val m = listOfNotNull(
-            c.year.takeIf { it > 0 }?.toString(), c.typeLabel.ifEmpty { null }, c.genres.take(2).joinToString(" / ").ifEmpty { null },
-            if (c.episodes > 0 && c.type != "movie") "${c.episodes} 集" else null, if (c.rating > 0) "%.1f 分".format(c.rating) else null,
-        ).joinToString(" · ")
-        stage("c:${c.id}", listOf(row, c.sub).filter { it.isNotEmpty() }.joinToString(" · "), c.title, m, c.summary, stagePicture(c))
+        stage("c:${c.id}", listOf(row, c.sub).filter { it.isNotEmpty() }.joinToString(" · "), c.title, cardMeta(c), c.summary, stagePicture(c),
+            if (c.type == "movie") "OK 查看详情" else "OK 查看详情与选集")
     }
 
     private fun onRemoteResumeFocused(r: RemoteResume) {
-        stage("r:${r.card.id}", "继续观看 · ${r.episodeLabel}", r.card.title, "剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%", r.card.summary, stagePicture(r))
+        stage("r:${r.card.id}", "继续观看 · ${r.episodeLabel}", r.card.title, cardMeta(r.card), r.card.summary, stagePicture(r),
+            "OK 继续播放 · 剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%　长按 OK 可以移除")
     }
 
     private fun onListFocused(l: ListSummary) {
-        stage("l:${l.slug}", "片单 · ${l.author}", l.title, "${l.count} 部", "", stagePicture(l))
+        stage("l:${l.slug}", "片单 · ${l.author}", l.title, "${l.count} 部", "", stagePicture(l), "OK 打开片单")
     }
 
     private fun onResumeFocused(r: Resume) {
         val s = Repo.cached(r.key)?.summary ?: ""
-        stage("r:" + r.key, "继续观看 · ${r.episodeLabel}", r.name, "剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%", s, stagePicture(r))
+        stage("r:" + r.key, "继续观看 · ${r.episodeLabel}", r.name, "", s, stagePicture(r), "OK 继续播放 · 剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%")
     }
 
     private fun open(item: Any) {
@@ -530,7 +573,7 @@ class HomeActivity : BaseActivity() {
             }
             if (item !== Placeholder) Focus.card(holder.itemView) { previewCard(item, row.title) }
             holder.itemView.setOnClickListener { open(item) }
-            holder.itemView.setOnLongClickListener(if (item is RemoteResume) View.OnLongClickListener { askRemove(item); true } else null)
+            holder.itemView.setOnLongClickListener(if (item is RemoteResume) View.OnLongClickListener { v -> askRemove(item, v); true } else null)
             holder.itemView.isLongClickable = item is RemoteResume
             holder.image.setImageDrawable(null)
             if (pic.isNotEmpty()) Glide.with(holder.image).load(pic).centerCrop().into(holder.image)

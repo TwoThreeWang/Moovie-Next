@@ -145,23 +145,23 @@ class DetailActivity : BaseActivity() {
     }
 
     inner class EpisodeAdapter : RecyclerView.Adapter<EpisodeAdapter.VH>() {
-        inner class VH(val text: TextView) : RecyclerView.ViewHolder(text)
+        inner class VH(view: View) : RecyclerView.ViewHolder(view) { val text: TextView = view.findViewById(R.id.label) }
 
         private val list get() = vod.lines[line].episodes
         override fun getItemCount() = list.size
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
-            VH(LayoutInflater.from(parent.context).inflate(R.layout.item_episode, parent, false) as TextView)
+            VH(LayoutInflater.from(parent.context).inflate(R.layout.item_episode, parent, false))
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val ep = list[position]
             val r = resume
             val current = r != null && r.line == line && r.episode == position
             holder.text.text = Cms.shortLabel(ep.label)
-            holder.text.isSelected = current
-            Focus.card(holder.text, 1.08f) {
+            holder.itemView.isSelected = current
+            Focus.card(holder.itemView, 1.08f) {
                 tip.text = if (current) "${ep.label} · 看到 ${r!!.percent}%，按 OK 接着看" else ep.label
             }
-            holder.text.setOnClickListener { play(line, position, current) }
+            holder.itemView.setOnClickListener { play(line, position, current) }
         }
     }
 }

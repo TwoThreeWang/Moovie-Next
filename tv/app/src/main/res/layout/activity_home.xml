@@ -44,6 +44,8 @@
         <TextView android:id="@+id/title" style="@style/Text" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:maxLines="1" android:ellipsize="end" android:textSize="@dimen/fs_title" android:textStyle="bold" />
         <TextView android:id="@+id/meta" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:maxLines="1" android:ellipsize="end" />
         <TextView android:id="@+id/summary" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:ellipsize="end" android:lineSpacingExtra="3dp" android:maxLines="2" />
+        <!-- 按 OK 会怎样：「OK 继续播放 · 剩 12 分钟」「OK 查看详情与选集」「OK 打开片单」 -->
+        <TextView android:id="@+id/hint" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:maxLines="1" android:ellipsize="end" android:textColor="@color/text3" android:textSize="@dimen/fs_label" />
     </LinearLayout>
 
     <androidx.leanback.widget.VerticalGridView
@@ -65,4 +67,33 @@
         android:layout_marginTop="330dp"
         android:lineSpacingExtra="4dp"
         android:text="正在从资源站读取…" />
+
+    <!-- 长按继续观看：从下面升起的小面板（从继续观看移除 / 取消） -->
+    <FrameLayout
+        android:id="@+id/removeSheet"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#99000000"
+        android:clickable="true"
+        android:visibility="gone">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="@drawable/bg_sheet"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/safe_x"
+            android:paddingTop="22dp"
+            android:paddingEnd="@dimen/safe_x"
+            android:paddingBottom="30dp">
+            <ImageView android:id="@+id/removeArt" android:layout_width="128dp" android:layout_height="72dp" android:background="@drawable/bg_card" android:scaleType="centerCrop" android:importantForAccessibility="no" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="18dp" android:layout_weight="1" android:orientation="vertical">
+                <TextView android:id="@+id/removeTitle" style="@style/Text" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end" android:textSize="18sp" android:textStyle="bold" />
+                <TextView android:id="@+id/removeMeta" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" />
+            </LinearLayout>
+            <TextView android:id="@+id/removeYes" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="38dp" android:nextFocusLeft="@id/removeYes" android:nextFocusUp="@id/removeYes" android:nextFocusDown="@id/removeYes" android:nextFocusRight="@+id/removeNo" android:text="从继续观看移除" />
+            <TextView android:id="@+id/removeNo" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="38dp" android:layout_marginStart="10dp" android:nextFocusLeft="@id/removeYes" android:nextFocusUp="@id/removeNo" android:nextFocusDown="@id/removeNo" android:nextFocusRight="@id/removeNo" android:text="取消" />
+        </LinearLayout>
+    </FrameLayout>
 </FrameLayout>
