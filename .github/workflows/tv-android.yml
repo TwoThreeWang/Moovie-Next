@@ -77,9 +77,14 @@ jobs:
           set -o pipefail
           # 先跑单元测试（配对加密和网页端的互通校验在 SealTest 里），再打包
           if ! gradle --no-daemon --stacktrace testReleaseUnitTest assembleRelease 2>&1 | tee "$RUNNER_TEMP/build.log"; then
-            grep -E '^e: |error:|ERROR:|What went wrong|FAILED|AssertionError|Exception at' -A2 "$RUNNER_TEMP/build.log" | head -40 | while IFS= read -r line; do
+            # 一个步骤最多显示 10 条错误注解：先放 Kotlin 编译错误（e: 开头）和测试失败，没有时再放 Gradle 的概要
+            { grep -E '^e: ' "$RUNNER_TEMP/build.log"; grep -E 'FAILED$|AssertionError|ComparisonFailure|expected:<' "$RUNNER_TEMP/build.log" | grep -v '^> Task'; } > "$RUNNER_TEMP/errors.txt" || true
+            [ -s "$RUNNER_TEMP/errors.txt" ] || grep -E 'error:|ERROR:|What went wrong' -A2 "$RUNNER_TEMP/build.log" > "$RUNNER_TEMP/errors.txt" || true
+            head -10 "$RUNNER_TEMP/errors.txt" | while IFS= read -r line; do
               [ -n "$line" ] && echo "::error::${line}"
             done
+            # 全部错误也写进运行摘要（不受 10 条的限制）
+            { echo "### 编译 / 测试错误"; echo '```'; head -60 "$RUNNER_TEMP/errors.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
 

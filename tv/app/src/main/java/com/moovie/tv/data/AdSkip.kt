@@ -240,6 +240,7 @@ object AdSkip {
                             }
                         }
                         304 -> file.setLastModified(System.currentTimeMillis())
+                        else -> {}
                     }
                 }
                 listAt = System.currentTimeMillis()
