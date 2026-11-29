@@ -46,6 +46,7 @@ import (
 	"moovie/internal/social"
 	"moovie/internal/telegram"
 	"moovie/internal/trends"
+	"moovie/internal/tvapi"
 	"moovie/internal/ui"
 	"moovie/internal/vault"
 	"moovie/web"
@@ -76,6 +77,7 @@ type App struct {
 	Mail        *mail.Mailer
 	DoubanSync  *doubansync.Service
 	Ext         *extapi.Store
+	TV          *tvapi.Store
 	Queue       *jobs.Queue
 
 	render          *ui.Renderer
@@ -94,6 +96,10 @@ type App struct {
 	extZip          extensionState
 	extCalls        *httpx.Limiter // 插件每分钟的接口调用
 	extUploads      *httpx.Limiter // 插件每天交的作品资料
+	tvPairs         *httpx.Limiter // 电视每个 IP 开配对会话的次数
+	tvPolls         *httpx.Limiter // 电视轮询配对结果
+	tvCodes         *httpx.Limiter // 手机按 6 位码查配对会话（防止猜码）
+	tvCalls         *httpx.Limiter // 电视每分钟的接口调用
 }
 
 // Options 让测试可以替换外部依赖。
@@ -135,6 +141,11 @@ func New(cfg config.Config, pool *db.Pool, log *slog.Logger, options Options) (*
 		Positions: playback.NewStore(pool), Vault: vault.NewStore(pool), AdSkip: adskip.NewStore(pool),
 		Reports: report.NewService(pool), Queue: jobs.NewQueue(pool), Trends: trends.NewStore(pool), Ads: ads.NewStore(pool),
 		Ext:        extapi.NewStore(pool),
+		TV:         tvapi.NewStore(pool),
+		tvPairs:    httpx.NewLimiter(20, 10*time.Minute),
+		tvPolls:    httpx.NewLimiter(60, time.Minute),
+		tvCodes:    httpx.NewLimiter(10, time.Minute),
+		tvCalls:    httpx.NewLimiter(300, time.Minute),
 		extCalls:   httpx.NewLimiter(300, time.Minute),
 		extUploads: httpx.NewLimiter(1500, 24*time.Hour),
 		assetV:     strconv.FormatInt(time.Now().Unix(), 36),
@@ -324,6 +335,8 @@ func (a *App) RegisterJobs(worker *jobs.Worker) {
 	worker.Every("mail.prune", 24*time.Hour, 0)
 	worker.Handle("extension.prune", func(ctx context.Context, _ jobs.Job) error { return a.Ext.Prune(ctx) })
 	worker.Every("extension.prune", 24*time.Hour, 0)
+	worker.Handle("tv.prune", func(ctx context.Context, _ jobs.Job) error { return a.TV.Prune(ctx) })
+	worker.Every("tv.prune", 24*time.Hour, 0)
 }
 
 // Router 创建路由。HEAD 请求按 GET 处理，见 httpx.HeadAsGet。
@@ -378,6 +391,7 @@ func (a *App) Router() http.Handler {
 	member := site.Group("", auth.Require())
 	a.memberRoutes(member)
 	a.extensionRoutes(router, site, member)
+	a.tvRoutes(router, member)
 	playback.NewHandler(a.Positions).Register(site)
 	vaultHandler := vault.NewHandler(a.Vault)
 	vaultHandler.Register(site)
