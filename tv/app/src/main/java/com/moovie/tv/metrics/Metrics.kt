@@ -85,7 +85,7 @@ object Metrics {
         val w = writer ?: return
         // 不用 ActivityManager.getProcessMemoryInfo：Android 10 起对普通应用 5 分钟内返回同一个缓存值
         val pss = Debug.getPss() // KB，本进程实时值
-        lastPssMb = pss / 1024
+        lastPssMb = (pss / 1024).toInt()
         val rt = Runtime.getRuntime()
         val java = (rt.totalMemory() - rt.freeMemory()) / 1048576
         val native = Debug.getNativeHeapAllocatedSize() / 1048576
