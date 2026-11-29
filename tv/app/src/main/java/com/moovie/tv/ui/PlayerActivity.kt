@@ -471,10 +471,7 @@ class PlayerActivity : BaseActivity() {
             adAction?.let { action -> if (confirm && first) { runAdAction(action); return true } }
             if (countdown > 0 && key == KeyEvent.KEYCODE_DPAD_LEFT) { cancelCountdown(); toast("已取消自动播放下一集"); return true }
             when (key) {
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE -> if (first) {
-                    togglePlay()
-                    if (!p.playWhenReady) showUi(Spot.BUTTONS, "play")
-                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE -> if (first) togglePlay()
                 KeyEvent.KEYCODE_DPAD_LEFT -> { seekBy(if (first) -10_000L else -30_000L); showUi(Spot.BAR) }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> { seekBy(if (first) 10_000L else 30_000L); showUi(Spot.BAR) }
                 KeyEvent.KEYCODE_DPAD_UP -> if (first) showUi(Spot.BAR)
@@ -507,9 +504,11 @@ class PlayerActivity : BaseActivity() {
         return true
     }
 
+    /** 暂停 / 继续。不管是 OK、遥控器的播放暂停键还是按钮，暂停时都把控制栏叫出来（焦点在「播放」上），暂停期间不自动收起。 */
     private fun togglePlay() {
         val p = player ?: return
         p.playWhenReady = !p.playWhenReady
+        if (!p.playWhenReady && !uiShown) showUi(Spot.BUTTONS, "play")
     }
 
     private fun seekBy(ms: Long) {
