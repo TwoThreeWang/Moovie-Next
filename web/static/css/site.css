@@ -553,7 +553,7 @@ img.fade { transition: opacity .7s var(--ease); }
 /* 全宽页面里的内容块：撑满宽度，宽屏上分栏；不再只占左边一截（那是单栏页面留下的最大宽度）。
    单栏阅读页面（.narrow 等）仍然限制宽度并居中。 */
 .admin .card-panel, .admin .flash { max-width: none; }
-.admin-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 18px; padding: 0 var(--gutter); align-items: start; }
+.admin-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 18px; padding: 0 var(--gutter); margin-bottom: 18px; align-items: start; }
 .admin-panels > .card-panel { margin: 0; }
 .menu { max-width: none; }
 @media (min-width: 900px) {
