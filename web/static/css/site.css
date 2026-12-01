@@ -244,16 +244,39 @@ body.bare .doc { margin: 0 auto; }
 .tag.state-user { color: var(--ok); }
 .tag.admin-state-staff { color: var(--new); }
 .thread { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 10px; }
-/* 用户的对话页：左右留和标题、下面的回复面板一样的边距，三者对齐 */
-.narrow > .thread { margin: 0 var(--gutter) 18px; }
+/* 用户的对话页：对话和下面的回复框放在同一块面板里，和后台的反馈一样，和页面背景分开 */
+.fb-chat .thread { margin-bottom: 20px; }
+.fb-chat .thread + .form { padding-top: 18px; border-top: 1px solid var(--line); }
 .msg { display: grid; gap: 6px; max-width: min(640px, 92%); padding: 12px 14px; border-radius: var(--r-m); background: var(--surface); }
-.msg.staff { justify-self: start; background: var(--surface-2); box-shadow: inset 3px 0 0 var(--ok); }
+/* 管理员的回复：淡淡的蓝色底，和用户的灰色气泡区分 */
+.msg.staff { justify-self: start; background: rgba(110, 145, 255, .1); }
 .msg:not(.staff) { justify-self: end; }
-.card-panel .msg:not(.staff) { background: var(--bg-2); }
+.card-panel .msg:not(.staff), .fb-rows .msg:not(.staff) { background: var(--bg-2); }
 .msg-head { display: flex; gap: 10px; align-items: baseline; font-size: 13px; }
 .msg-head time { color: var(--text-3); font-size: 12px; }
 .msg-body { color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .fb-close { display: flex; gap: 10px; align-items: center; margin-left: auto; }
+/* 后台反馈：一条一行（类型、状态、谁、最初提交的内容、几条、最后一条的时间），点开看对话和回复 */
+.fb-rows { list-style: none; margin: 0 var(--gutter); padding: 0; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); overflow: hidden; }
+.fb-rows > li + li { border-top: 1px solid var(--line); }
+.fb-rows > li.empty { padding: 24px; text-align: center; color: var(--text-3); }
+.fb-rows summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px 14px; padding: 12px 16px; cursor: pointer; list-style: none; }
+.fb-rows summary::-webkit-details-marker { display: none; }
+.fb-rows summary:hover, .fb-rows details[open] > summary { background: var(--surface-2); }
+.fb-tags { display: flex; gap: 6px; }
+.fb-tags .tag { margin: 0; }
+.fb-line { display: flex; gap: 10px; align-items: baseline; min-width: 0; }
+.fb-line b { flex: none; }
+.fb-snippet { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.fb-meta { color: var(--text-3); font-size: 12px; white-space: nowrap; }
+.fb-meta::after { content: "›"; display: inline-block; margin-left: 10px; font-size: 16px; line-height: 1; transition: transform var(--t-fast); }
+.fb-rows details[open] .fb-meta::after { transform: rotate(90deg); }
+.fb-detail { display: grid; gap: 12px; padding: 14px 16px 16px; border-top: 1px solid var(--line); }
+.fb-detail .thread { margin: 0; }
+@media (max-width: 700px) {
+  .fb-rows summary { grid-template-columns: minmax(0, 1fr) auto; }
+  .fb-line { grid-column: 1 / -1; grid-row: 2; }
+}
 .form .fb-close select { width: auto; }
 .menu button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 0 12px; border-top: 1px solid var(--line); color: var(--new); }
 

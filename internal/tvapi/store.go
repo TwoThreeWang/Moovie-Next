@@ -253,13 +253,15 @@ func issue(ctx context.Context, tx execer, userID int64, epoch int, device strin
 	return token, err
 }
 
-// Authenticate 校验电视凭证，返回用户 ID 和签发时的密码版本，顺便记下最近使用时间（一小时内只记一次）。
-func (s *Store) Authenticate(ctx context.Context, token string) (userID int64, epoch int, err error) {
+// Authenticate 校验电视凭证，返回用户 ID 和签发时的密码版本，顺便记下最近使用时间（一小时内只记一次）
+// 和电视报的版本（version 为空时不改，2026-12 之前的版本不报）。
+func (s *Store) Authenticate(ctx context.Context, token, version string) (userID int64, epoch int, err error) {
 	if len(token) < 20 || len(token) > 200 {
 		return 0, 0, ErrNoToken
 	}
-	err = s.pool.QueryRow(ctx, `UPDATE tv_tokens SET last_used_at = CASE WHEN last_used_at < now() - interval '1 hour' THEN now() ELSE last_used_at END
-WHERE token_hash = $1 RETURNING user_id, session_epoch`, hash(token)).Scan(&userID, &epoch)
+	err = s.pool.QueryRow(ctx, `UPDATE tv_tokens SET last_used_at = CASE WHEN last_used_at < now() - interval '1 hour' THEN now() ELSE last_used_at END,
+  version = coalesce(nullif($2::text, ''), version)
+WHERE token_hash = $1 RETURNING user_id, session_epoch`, hash(token), version).Scan(&userID, &epoch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, 0, ErrNoToken
 	}

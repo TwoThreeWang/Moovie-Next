@@ -51,4 +51,9 @@
 <form method="post" action="/admin/tasks">{{template "csrf" .CSRF}}<input type="hidden" name="task" value="short-sitemaps"><button class="btn btn-glass">收录新上架的短剧</button></form>{{end}}
 </div></section>
 </div>
+<section class="card-panel"><h2>资料采集（插件、电视帮忙补豆瓣资料）</h2>
+<p class="muted">次数都是「今天 / 最近 7 天」，来领任务的设备是「最近 1 小时 / 24 小时」。设备数是 0：这类客户端都没在干活（版本太旧、没满足空闲条件、被豆瓣暂停了）；领到空的多：服务器那边没有可借的任务；「豆瓣那边」是客户端在豆瓣碰到、没交上来的（插件 1.0.1、2026-12 以后的电视才报）；「没采用」是交上来了但没写进作品库的。</p>
+<div class="table-wrap"><table class="table"><thead><tr><th>途径</th><th>来领任务的设备</th><th>领任务次数</th><th>给出作品</th><th>采用</th><th>豆瓣那边</th><th>没采用</th><th>版本（7 天内用过）</th></tr></thead><tbody>
+{{range .Collector}}<tr><td>{{.Label}}</td><td>{{.Fetching}}</td><td>{{.Tasks}}</td><td>{{.Given}}</td><td>{{.Applied}}</td><td>{{.Douban}}</td><td>{{.Rejected}}</td><td>{{.Versions}}</td></tr>
+{{end}}</tbody></table></div></section>
 </main>{{end}}

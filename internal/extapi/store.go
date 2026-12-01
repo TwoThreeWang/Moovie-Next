@@ -47,13 +47,15 @@ func (s *Store) Issue(ctx context.Context, userID int64, epoch int, userAgent st
 	return token, err
 }
 
-// Authenticate 校验凭证，返回用户 ID 和签发时的密码版本，顺便记下最近使用时间（一小时内只记一次）。
-func (s *Store) Authenticate(ctx context.Context, token string) (userID int64, epoch int, err error) {
+// Authenticate 校验凭证，返回用户 ID 和签发时的密码版本，顺便记下最近使用时间（一小时内只记一次）
+// 和插件报的版本（version 为空时不改，1.0.0 不报版本）。
+func (s *Store) Authenticate(ctx context.Context, token, version string) (userID int64, epoch int, err error) {
 	if len(token) < 20 || len(token) > 200 {
 		return 0, 0, ErrNoToken
 	}
-	err = s.pool.QueryRow(ctx, `UPDATE extension_tokens SET last_used_at = CASE WHEN last_used_at < now() - interval '1 hour' THEN now() ELSE last_used_at END
-WHERE token_hash = $1 RETURNING user_id, session_epoch`, hashToken(token)).Scan(&userID, &epoch)
+	err = s.pool.QueryRow(ctx, `UPDATE extension_tokens SET last_used_at = CASE WHEN last_used_at < now() - interval '1 hour' THEN now() ELSE last_used_at END,
+  version = coalesce(nullif($2::text, ''), version)
+WHERE token_hash = $1 RETURNING user_id, session_epoch`, hashToken(token), version).Scan(&userID, &epoch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, 0, ErrNoToken
 	}
@@ -100,10 +102,10 @@ FROM extension_tokens`).Scan(&st.Users, &st.Devices, &st.Active7d, &st.Active30d
 
 // ---------- 贡献 ----------
 
-// RecordContribution 记下用户用插件补全了一部作品的资料。
-func (s *Store) RecordContribution(ctx context.Context, userID, mediaID int64) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO media_contributions (user_id, media_id) VALUES ($1, $2)
-ON CONFLICT (user_id, media_id) DO UPDATE SET created_at = now()`, userID, mediaID)
+// RecordContribution 记下用户用插件或电视补全了一部作品的资料，source 是途径（SourceExt 等）。
+func (s *Store) RecordContribution(ctx context.Context, userID, mediaID int64, source string) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO media_contributions (user_id, media_id, source) VALUES ($1, $2, $3)
+ON CONFLICT (user_id, media_id) DO UPDATE SET created_at = now(), source = EXCLUDED.source`, userID, mediaID, source)
 	return err
 }
 
@@ -164,9 +166,12 @@ WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, userID, after, limit)
 // tokenIdle 是凭证多久没用就删掉：插件每天都会调接口，这么久没动静多半是卸载了。
 const tokenIdle = 90 * 24 * time.Hour
 
-// Prune 删掉过期的写回待办和长期没用的凭证。
+// Prune 删掉过期的写回待办、资料采集的旧计数和长期没用的凭证。
 func (s *Store) Prune(ctx context.Context) error {
 	if _, err := s.pool.Exec(ctx, `DELETE FROM douban_outbox WHERE created_at < now() - make_interval(secs => $1)`, outboxKeep.Seconds()); err != nil {
+		return err
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM collector_stats WHERE day < current_date - make_interval(secs => $1)`, collectorKeep.Seconds()); err != nil {
 		return err
 	}
 	_, err := s.pool.Exec(ctx, `DELETE FROM extension_tokens WHERE last_used_at < now() - make_interval(secs => $1)`, tokenIdle.Seconds())

@@ -4,3 +4,5 @@
 *.test
 /data/
 .DS_Store
+/skills/
+.claude/

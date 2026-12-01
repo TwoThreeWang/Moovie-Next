@@ -520,6 +520,17 @@ if (userId()) {
   import('./core/keyring.js').then((m) => m.syncKeyring()).catch((error) => showSyncError(error.message || '请稍后重试。'));
 }
 
+// ---------- 后台：反馈列表按锚点展开 ----------
+// 反馈一条一行、点开才看对话；从链接或回复后带着 #f-12 回来时，把那一条展开。
+// 出错也不能影响后面的事件注册（app.js 是模块，顶层抛错后面的代码就都不跑了）。
+const openAnchor = () => {
+  if (!location.hash.startsWith('#f-')) return;
+  const details = d.getElementById(location.hash.slice(1))?.querySelector(':scope > details');
+  if (details) { details.open = true; details.scrollIntoView({ block: 'center' }); }
+};
+try { openAnchor(); } catch { /* 展开失败不影响页面 */ }
+addEventListener('hashchange', () => { try { openAnchor(); } catch { /* 同上 */ } });
+
 // ---------- 后台：全选、按钮确认 ----------
 d.addEventListener('change', (ev) => {
   const all = ev.target.closest('[data-check-all]');

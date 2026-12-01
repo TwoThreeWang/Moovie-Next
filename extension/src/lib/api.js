@@ -31,7 +31,8 @@ export function resolve(path) {
 export async function api(path, { method = "GET", body, token } = {}) {
   token = token ?? (await getToken());
   if (!token && path !== "/api/ext/version") throw new ApiError(401, "还没有连接影牛账号");
-  const headers = { Accept: "application/json" };
+  // 带上插件版本：影牛后台据此看各版本还有多少个、要不要提醒更新
+  const headers = { Accept: "application/json", "X-Moovie-Version": chrome.runtime.getManifest().version };
   if (token) headers.Authorization = "Bearer " + token;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let response;

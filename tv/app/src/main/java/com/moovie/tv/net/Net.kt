@@ -1,8 +1,10 @@
 package com.moovie.tv.net
 
 import android.content.Context
+import com.moovie.tv.BuildConfig
 import com.moovie.tv.R
 import okhttp3.ConnectionPool
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import org.conscrypt.Conscrypt
 import java.security.Security
@@ -18,6 +20,8 @@ object Net {
     /** 自检页上显示：TLS 用的是什么实现。 */
     var tlsProvider: String = ""
         private set
+
+    private val siteHost = BuildConfig.SITE_URL.toHttpUrlOrNull()?.host
 
     const val USER_AGENT = "Mozilla/5.0 (Linux; Android 6.0; TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36 MoovieTV/0.1"
 
@@ -46,8 +50,11 @@ object Net {
             .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
             .addInterceptor { chain ->
                 val request = chain.request()
-                if (request.header("User-Agent") != null) chain.proceed(request)
-                else chain.proceed(request.newBuilder().header("User-Agent", USER_AGENT).build())
+                val builder = request.newBuilder()
+                if (request.header("User-Agent") == null) builder.header("User-Agent", USER_AGENT)
+                // 发给影牛的请求带上版本号：后台据此看各版本还有多少台、补资料的功能有没有在跑
+                if (request.url.host == siteHost) builder.header("X-Moovie-Version", BuildConfig.VERSION_NAME)
+                chain.proceed(builder.build())
             }
             .build()
     }

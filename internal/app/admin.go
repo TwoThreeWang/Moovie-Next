@@ -57,7 +57,10 @@ func (a *App) adminRoutes(r gin.IRouter) {
 }
 
 // adminBack 回到来源页面，并带上一条提示。
-func adminBack(c *gin.Context, fallback, notice string) {
+func adminBack(c *gin.Context, fallback, notice string) { adminBackTo(c, fallback, notice, "") }
+
+// adminBackTo 和 adminBack 一样，再带上页内锚点（比如 f-12，回到列表后展开刚处理的那一条）。
+func adminBackTo(c *gin.Context, fallback, notice, anchor string) {
 	target := fallback
 	if referer, err := url.Parse(c.GetHeader("Referer")); err == nil && strings.HasPrefix(referer.Path, "/admin") {
 		query := referer.Query()
@@ -69,7 +72,10 @@ func adminBack(c *gin.Context, fallback, notice string) {
 	if strings.Contains(target, "?") {
 		separator = "&"
 	}
-	c.Redirect(http.StatusSeeOther, target+separator+"notice="+url.QueryEscape(notice))
+	if anchor != "" {
+		anchor = "#" + anchor
+	}
+	c.Redirect(http.StatusSeeOther, target+separator+"notice="+url.QueryEscape(notice)+anchor)
 }
 
 func (a *App) adminPage(c *gin.Context, template, title, section string, data gin.H) {
@@ -134,10 +140,15 @@ func (a *App) adminDashboard(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
+	collector, err := a.collectorRows(ctx)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
 	doubanLane, backlog := a.laneStatus(ctx, doubanKinds, ingest.KindRefresh, "等待采集的作品 %d 部")
 	hongguoLane, shortBacklog := a.laneStatus(ctx, ingest.ShortKinds, ingest.KindShortRefresh, "等待抓取的短剧 %d 部")
 	a.adminPage(c, "admin.html", "概览", "dashboard", gin.H{
-		"ExtStats": extStats, "TVStats": tvStats,
+		"ExtStats": extStats, "TVStats": tvStats, "Collector": collector,
 		"Shorts": shorts, "ShortsComplete": shortsComplete, "ShortsWaiting": shortsWaiting, "ShortSync": a.Ingest.ShortSync,
 		"HongguoLane": hongguoLane, "ShortBacklog": shortBacklog,
 		"Trends":   trends,
@@ -527,9 +538,9 @@ func (a *App) adminFeedbackRespond(c *gin.Context) {
 	case err != nil:
 		a.fail(c, err)
 	case closing:
-		adminBack(c, "/admin/feedback", "已关闭")
+		adminBackTo(c, "/admin/feedback", "已关闭", "f-"+strconv.FormatInt(id, 10))
 	default:
-		adminBack(c, "/admin/feedback", "已回复")
+		adminBackTo(c, "/admin/feedback", "已回复", "f-"+strconv.FormatInt(id, 10))
 	}
 }
 

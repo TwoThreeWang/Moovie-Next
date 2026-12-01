@@ -92,6 +92,7 @@ func (a *App) extensionRoutes(router *gin.Engine, site, member gin.IRouter) {
 	authed.POST("/douban/interests", a.extInterests)
 	authed.POST("/douban/synced", a.extSynced)
 	authed.GET("/tasks", a.extTasks)
+	authed.POST("/tasks/report", a.extReport)
 	authed.POST("/douban/subject", a.extSubject)
 	authed.POST("/douban/page", a.extPage)
 	authed.GET("/media", a.extMedia)
@@ -195,7 +196,7 @@ func (a *App) extensionRevokeAll(c *gin.Context) {
 func (a *App) extAuth(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	token, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
-	userID, epoch, err := a.Ext.Authenticate(c.Request.Context(), token)
+	userID, epoch, err := a.Ext.Authenticate(c.Request.Context(), token, clientVersion(c))
 	if errors.Is(err, extapi.ErrNoToken) {
 		httpx.Error(c, http.StatusUnauthorized, "插件还没有连接影牛账号，或者连接已经失效")
 		return
@@ -357,12 +358,14 @@ func (a *App) extSynced(c *gin.Context) {
 // 有人正等着的任务不借（见 jobs.Queue.Lend）。领走的任务服务器推迟 extLendHold 再做，插件交回来就删掉。
 func (a *App) extTasks(c *gin.Context) {
 	ctx, user := c.Request.Context(), auth.Current(c)
+	source := collectorSource(c)
 	limit := min(max(httpx.QueryInt(c, "limit", extTaskLimit), 1), extTaskLimit)
 	tasks, err := a.Ext.OwnPending(ctx, user.ID, limit)
 	if err != nil {
 		a.fail(c, err)
 		return
 	}
+	own := len(tasks)
 	subjects := make([]string, 0, len(tasks))
 	for _, task := range tasks {
 		subjects = append(subjects, strconv.FormatInt(task.MediaID, 10))
@@ -389,7 +392,40 @@ func (a *App) extTasks(c *gin.Context) {
 			tasks = append(tasks, extapi.Task{MediaID: m.ID, DoubanID: m.DoubanID, Type: m.Type})
 		}
 	}
+	a.collectorTasks(c, source, own, len(tasks)-own)
 	c.JSON(http.StatusOK, gin.H{"tasks": tasks, "hold_seconds": int(extLendHold.Seconds())})
+}
+
+// extReport 收下客户端做完一批任务后，在豆瓣那边碰到的情况：豆瓣上没有、要登录才能看、别的错误跳过了几部，
+// 有没有因为限流停下。这些作品客户端不会交资料上来，不报的话后台只能看到"领了很多、采用很少"，看不出卡在哪儿。
+// 只用来计数，数字按一批最多 extTaskLimit 部截断。
+func (a *App) extReport(c *gin.Context) {
+	var body struct {
+		NotFound         int  `json:"not_found"`
+		Restricted       int  `json:"restricted"`
+		Failed           int  `json:"failed"`
+		Throttled        bool `json:"throttled"`
+		PermissionPaused bool `json:"permission_paused"`
+	}
+	if !bindJSON(c, &body) {
+		return
+	}
+	clamp := func(n int) int { return min(max(n, 0), extTaskLimit) }
+	flag := func(on bool) int {
+		if on {
+			return 1
+		}
+		return 0
+	}
+	counts := map[string]int{
+		extapi.MetricNotFound: clamp(body.NotFound), extapi.MetricRestricted: clamp(body.Restricted), extapi.MetricFailed: clamp(body.Failed),
+		extapi.MetricThrottled: flag(body.Throttled), extapi.MetricPermissionPause: flag(body.PermissionPaused),
+	}
+	if err := a.Ext.Count(c.Request.Context(), collectorSource(c), counts); err != nil {
+		a.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // extSubject 收下插件取回的详情接口回答。kind 是插件请求的是电影还是剧集接口。
@@ -404,17 +440,20 @@ func (a *App) extSubject(c *gin.Context) {
 	if !bindJSON(c, &body) {
 		return
 	}
+	source := collectorSource(c)
 	subject, err := providers.DecodeSubject(body.Response, body.Kind)
 	if errors.Is(err, providers.ErrNotFound) {
 		// 不据此把作品标成"豆瓣上没有"：那样任何人都能让一部作品从站里消失。交给服务器自己去确认。
+		a.collectorCount(c, source, extapi.MetricNotFound, 1)
 		c.JSON(http.StatusOK, gin.H{"applied": false, "reason": "not_found"})
 		return
 	}
 	if err != nil {
+		a.collectorCount(c, source, extapi.MetricInvalid, 1)
 		httpx.Error(c, http.StatusBadRequest, "豆瓣详情的格式不对")
 		return
 	}
-	a.applyContribution(c, body.DoubanID, subject, body.Urgent)
+	a.applyContribution(c, source, body.DoubanID, subject, body.Urgent)
 }
 
 // extPage 收下插件从用户打开的详情网页上摘出的几块 HTML（片名、海报、信息栏、简介、评分）。
@@ -428,29 +467,34 @@ func (a *App) extPage(c *gin.Context) {
 		return
 	}
 	if !media.ValidDoubanID(body.DoubanID) || len(body.HTML) > 500_000 {
+		a.collectorCount(c, extapi.SourcePage, extapi.MetricInvalid, 1)
 		httpx.Error(c, http.StatusBadRequest, "请求格式不对")
 		return
 	}
 	subject, err := providers.ParseSubjectPage(body.DoubanID, []byte(body.HTML))
 	if err != nil {
+		a.collectorCount(c, extapi.SourcePage, extapi.MetricInvalid, 1)
 		httpx.Error(c, http.StatusBadRequest, "没能从页面里读出资料")
 		return
 	}
-	a.applyContribution(c, body.DoubanID, subject, body.Urgent)
+	a.applyContribution(c, extapi.SourcePage, body.DoubanID, subject, body.Urgent)
 }
 
-// applyContribution 检查插件交来的详情，合理就写进作品库。
-func (a *App) applyContribution(c *gin.Context, doubanID string, subject *providers.DoubanSubject, urgent bool) {
+// applyContribution 检查插件或电视交来的详情，合理就写进作品库。source 是途径（extapi.SourceExt 等），用来计数。
+func (a *App) applyContribution(c *gin.Context, source, doubanID string, subject *providers.DoubanSubject, urgent bool) {
 	ctx, user := c.Request.Context(), auth.Current(c)
 	if !media.ValidDoubanID(doubanID) || subject.ID != doubanID {
+		a.collectorCount(c, source, extapi.MetricInvalid, 1)
 		httpx.Error(c, http.StatusBadRequest, "条目编号对不上")
 		return
 	}
 	if problem := checkSubject(subject); problem != "" {
+		a.collectorCount(c, source, extapi.MetricInvalid, 1)
 		httpx.Error(c, http.StatusBadRequest, "资料不合理："+problem)
 		return
 	}
 	if !a.extUploads.Allow(strconv.FormatInt(user.ID, 10)) {
+		a.collectorCount(c, source, extapi.MetricLimited, 1)
 		httpx.Error(c, http.StatusTooManyRequests, "今天交的资料已经够多了，明天再继续")
 		return
 	}
@@ -467,6 +511,7 @@ func (a *App) applyContribution(c *gin.Context, doubanID string, subject *provid
 		return
 	}
 	if m.Hidden || m.HongguoID != "" || m.MetadataStatus == "not_found" {
+		a.collectorCount(c, source, extapi.MetricHidden, 1)
 		c.JSON(http.StatusOK, gin.H{"applied": false, "reason": "hidden"})
 		return
 	}
@@ -479,6 +524,7 @@ func (a *App) applyContribution(c *gin.Context, doubanID string, subject *provid
 			return
 		}
 		if !consistentSubject(m, names, subject) {
+			a.collectorCount(c, source, extapi.MetricConflict, 1)
 			httpx.Error(c, http.StatusConflict, "和本站已有的资料对不上，没有采用")
 			return
 		}
@@ -491,9 +537,10 @@ func (a *App) applyContribution(c *gin.Context, doubanID string, subject *provid
 		a.fail(c, err)
 		return
 	}
-	if err := a.Ext.RecordContribution(ctx, user.ID, m.ID); err != nil {
+	if err := a.Ext.RecordContribution(ctx, user.ID, m.ID, source); err != nil {
 		c.Error(err)
 	}
+	a.collectorCount(c, source, extapi.MetricApplied, 1)
 	c.JSON(http.StatusOK, gin.H{"applied": true, "media_id": m.ID, "url": mediaHref(m.ID)})
 }
 

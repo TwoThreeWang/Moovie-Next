@@ -28,7 +28,6 @@ async function render() {
   $("update").hidden = !s.update;
   if (s.update) {
     $("update-version").textContent = s.update.version;
-    $("update-download").href = s.update.download;
     $("update-guide").href = s.update.page + "#update";
   }
 
@@ -82,3 +81,7 @@ $("sync-full").addEventListener("click", async () => {
 
 render();
 send("refreshMe").then(render);
+// 打开弹窗时，上次检查新版本已经超过一小时就再问一次，有新版本马上显示在顶部
+send("status").then((s) => {
+  if (s && s.ok && Date.now() - (s.updateCheckedAt || 0) > 60 * 60 * 1000) send("checkUpdate").then(render);
+});

@@ -364,6 +364,7 @@ class PlayerActivity : BaseActivity() {
             }
 
             override fun onPlaybackStateChanged(state: Int) {
+                com.moovie.tv.data.Collector.setPlaybackReady(state == Player.STATE_READY)
                 when (state) {
                     Player.STATE_BUFFERING -> {
                         showCenter("正在缓冲 · 线路 ${route + 1}")
@@ -383,6 +384,7 @@ class PlayerActivity : BaseActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                com.moovie.tv.data.Collector.setPlaybackReady(false)
                 val active = attempt ?: return
                 if (p.currentMediaItem?.mediaId != active.id) return
                 val status = generateSequence<Throwable>(error) { it.cause }.take(12)
@@ -1337,11 +1339,12 @@ class PlayerActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         adSkipOn = Prefs.adSkip(this)
-        com.moovie.tv.data.Collector.setPlaying(true) // 播放时不去请求豆瓣
+        // 补全豆瓣资料：稳定播放 1 分钟以后才做，缓冲、出错时停
+        com.moovie.tv.data.Collector.setInPlayer(true, player?.playbackState == Player.STATE_READY)
     }
 
     override fun onPause() {
-        com.moovie.tv.data.Collector.setPlaying(false)
+        com.moovie.tv.data.Collector.setInPlayer(false)
         super.onPause()
     }
 

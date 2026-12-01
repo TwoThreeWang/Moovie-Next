@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"moovie/extension"
+	"moovie/internal/extapi"
 	"moovie/internal/media"
 )
 
@@ -248,6 +249,38 @@ func TestExtensionContributions(t *testing.T) {
 	}
 	if m, _ := s.app.Media.Get(ctx, waiting); m.Hidden || m.MetadataStatus == "not_found" {
 		t.Error("不能因为插件一句话就把作品藏起来")
+	}
+
+	// 后台「资料采集」的计数：三次领任务（自己的 3 部、借出 1 部），采用 1 部，对不上 2 次，格式不对 2 次，豆瓣没有 1 次
+	stats, err := s.app.Ext.CollectorStats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int64{extapi.MetricTasks: 3, extapi.MetricOwn: 3, extapi.MetricLent: 1, extapi.MetricApplied: 1,
+		extapi.MetricConflict: 2, extapi.MetricInvalid: 2, extapi.MetricNotFound: 1}
+	for metric, count := range want {
+		if got := stats[extapi.SourceExt].Today[metric]; got != count {
+			t.Errorf("插件今天的 %s = %d，应该是 %d", metric, got, count)
+		}
+	}
+	if stats[extapi.SourceExt].Today[extapi.MetricEmpty] != 0 || stats[extapi.SourceTV].Today != nil {
+		t.Errorf("没领到空、电视没来过: %+v", stats)
+	}
+	// 客户端报豆瓣那边的情况：数字按一批最多 20 部截断
+	if r := s.ext(token, http.MethodPost, "/api/ext/tasks/report", map[string]any{"not_found": 2, "restricted": 999, "failed": -5, "throttled": true}); r.status != http.StatusOK {
+		t.Fatalf("报告应该收下: %d %s", r.status, r.body)
+	}
+	stats, _ = s.app.Ext.CollectorStats(ctx)
+	if today := stats[extapi.SourceExt].Today; today[extapi.MetricNotFound] != 3 || today[extapi.MetricRestricted] != 20 ||
+		today[extapi.MetricFailed] != 0 || today[extapi.MetricThrottled] != 1 || today[extapi.MetricPermissionPause] != 0 {
+		t.Errorf("报告的计数不对: %+v", today)
+	}
+	s.do(s.browser(), http.MethodGet, "/api/ext/tasks", nil, map[string]string{"Authorization": "Bearer " + token, "X-Moovie-Version": "1.0.1"})
+	if clients, err := s.app.Ext.ClientStats(ctx, extapi.ClientExt); err != nil || clients.Fetching1h != 1 || len(clients.Versions) != 1 || clients.Versions[0].Version != "1.0.1" {
+		t.Errorf("应该记下来领过任务、用的 1.0.1: %+v %v", clients, err)
+	}
+	if r := s.get("/admin"); r.status == http.StatusOK && !strings.Contains(r.body, "资料采集") {
+		t.Error("后台概览应该有资料采集")
 	}
 
 	// 从用户打开的豆瓣页面摘出来的资料：新作品直接收录

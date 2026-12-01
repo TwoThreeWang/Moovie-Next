@@ -184,8 +184,10 @@ class MeActivity : BaseActivity() {
         toggle("自动播放下一集", { Prefs.autoNext(this) }, { Prefs.setAutoNext(this, it) },
             "一集播完倒数 5 秒播下一集，按 ← 取消。")
         val (today, total) = Collector.stats(this)
+        val paused = Collector.pausedUntil(this).takeIf { it > 0 }
+            ?.let { "豆瓣让歇一会儿，${java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA).format(java.util.Date(it))} 以后继续。" } ?: ""
         toggle("空闲时帮影牛补全资料", { Prefs.contribute(this) }, { Prefs.setContribute(this, it) },
-            "电视开着、没在播放、遥控器 2 分钟没动时，慢慢从豆瓣取几部作品的资料交给影牛（每天最多 60 部，豆瓣一拒绝就停）。今天 $today 部，一共 $total 部。")
+            "遥控器 2 分钟没动时（播放中要已经稳定播放 1 分钟），慢慢从豆瓣取几部作品的资料交给影牛，一按键、一缓冲就停（每天最多 60 部，豆瓣一拒绝就停）。今天 $today 部，一共 $total 部。$paused")
         toggle("系统音频变速", { Prefs.audioTrackSpeed(this) }, { Prefs.setAudioTrackSpeed(this, it) },
             "把倍速时的音频拉伸交给系统 AudioTrack（老盒子开启后能减少倍速卡顿，个别设备若出现破音可关闭）。Android 7 及以下默认开启，Android 8+ 默认关闭，改完下次开播生效。")
     }

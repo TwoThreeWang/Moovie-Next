@@ -4,17 +4,21 @@
 //   write 把影牛上的标记写回豆瓣（实验功能），3 秒以上一次
 // 豆瓣按 IP 限流。一旦看到拒绝（403/418/429、跳到验证页、该是数据的地方给了网页），这条通道就停下来：
 // 宁可少做，也不能让你自己打开豆瓣时要输验证码。插件不会去碰验证码。
+// 例外是取详情时的 403 need_permission（这个条目要登录才能看）：那是这个条目的事，跳过它就行，
+// 短时间里好几个不同条目都这样才歇半小时（和电视、服务器的判断一样）。
 
 import { getState, setState } from "./settings.js";
 
 const MOBILE = "https://m.douban.com";
 const MOVIE = "https://movie.douban.com";
 
+// Throttled 表示这条通道正在暂停。reason：throttle 是被限流，permission 是短时间里好几部都要登录、歇一会儿。
 export class Throttled extends Error {
-  constructor(channel, until) {
+  constructor(channel, until, reason = "throttle") {
     super(`豆瓣暂时拒绝了请求，${formatTime(until)} 以后再试`);
     this.channel = channel;
     this.until = until;
+    this.reason = reason;
   }
 }
 
@@ -25,6 +29,9 @@ export class NotLoggedIn extends Error {
 }
 
 export class NotFound extends Error {}
+
+// Restricted 表示豆瓣要求登录才能看这个条目（403 need_permission）。跳过这一个，不算限流。
+export class Restricted extends Error {}
 
 function formatTime(at) {
   const date = new Date(at);
@@ -42,14 +49,20 @@ const CHANNELS = {
 };
 const state = { own: { next: 0, refused: new Set() }, anon: { next: 0, refused: new Set() }, write: { next: 0, refused: new Set() } };
 
+// need_permission：PERMISSION_WINDOW 之内有 PERMISSION_LIMIT 个不同条目都这样，说明这个 IP 的匿名额度被收紧了，歇 PERMISSION_PAUSE。
+// 记在 chrome.storage 里（permissionRefusals：条目 → 时间）：后台每 3 分钟醒来做一批，中间常被浏览器停掉，记在内存里每批都从零数起。
+const PERMISSION_WINDOW = 15 * 60 * 1000;
+const PERMISSION_LIMIT = 5;
+const PERMISSION_PAUSE = 30 * 60 * 1000;
+
 export async function pausedUntil(channel) {
   const pauses = await getState("doubanPause", {});
   return pauses[channel] && pauses[channel] > Date.now() ? pauses[channel] : 0;
 }
 
-async function pause(channel) {
+async function pause(channel, ms = CHANNELS[channel].pause) {
   const pauses = await getState("doubanPause", {});
-  pauses[channel] = Date.now() + CHANNELS[channel].pause;
+  pauses[channel] = Date.now() + ms;
   await setState("doubanPause", pauses);
   state[channel].refused.clear();
   return pauses[channel];
@@ -86,6 +99,31 @@ async function refused(channel, object) {
 
 function succeeded(channel) {
   state[channel].refused.clear();
+}
+
+// needPermission 判断 403 是不是 need_permission（豆瓣的回答是 {"msg":"need_permission","code":1000,...}）。
+export async function needPermission(response) {
+  if (response.status !== 403) return false;
+  try {
+    return (await response.clone().text()).includes("need_permission");
+  } catch {
+    return false;
+  }
+}
+
+// permissionRefused 记一个要登录才能看的条目。窗口里不同条目够数了，匿名通道歇半小时并抛 Throttled；否则抛 Restricted 跳过这一个。
+export async function permissionRefused(id, now = Date.now()) {
+  const refusals = {};
+  for (const [key, at] of Object.entries(await getState("permissionRefusals", {}))) {
+    if (Math.abs(now - at) <= PERMISSION_WINDOW) refusals[key] = at; // 出了窗口的（或者时钟被调过、记在将来的）不算
+  }
+  if (!(id in refusals)) refusals[id] = now;
+  if (Object.keys(refusals).length >= PERMISSION_LIMIT) {
+    await setState("permissionRefusals", {});
+    throw new Throttled("anon", await pause("anon", PERMISSION_PAUSE), "permission");
+  }
+  await setState("permissionRefusals", refusals);
+  throw new Restricted("豆瓣要求登录才能看这个条目");
 }
 
 // installHeaderRules 让插件自己发出的豆瓣请求带上 Referer（豆瓣的手机版接口没有 Referer 会拒绝）。
@@ -143,6 +181,7 @@ export async function fetchSubject(id, type) {
       missing++;
       continue;
     }
+    if (await needPermission(response)) await permissionRefused(id);
     if (looksRefused(response, true)) {
       await refused("anon", id);
       throw new Error("豆瓣拒绝了这个条目");

@@ -26,6 +26,7 @@ a { color: inherit; }
 .error { color: var(--error); }
 .box { padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--box); }
 .notice { padding: 10px 12px; margin-bottom: 10px; border-radius: 8px; background: #fff3d6; color: #4a3500; }
+.notice a { font-weight: 600; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .foot { justify-content: space-between; margin-top: 4px; }
 .btn { display: inline-block; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; cursor: pointer; text-decoration: none; }

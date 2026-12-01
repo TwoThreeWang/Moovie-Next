@@ -73,6 +73,7 @@ const handlers = {
     return {
       connected: Boolean(token) && !lost, lost, me, douban: account ? account.uid : "", settings, sync, syncing: syncRunning(), update, writeBack,
       tasks: { ...tasks, limit: DAILY_TASK_LIMIT, pausedUntil: await pausedUntil("anon") },
+      updateCheckedAt: await getState("updateCheckedAt", 0),
       ownPausedUntil: await pausedUntil("own"),
       version: chrome.runtime.getManifest().version, site: siteURL(),
     };

@@ -6,29 +6,53 @@ import { compareVersions, getSettings, getState, setState } from "./settings.js"
 
 // ---------- 新版本 ----------
 
-// checkUpdate 问影牛最新的插件版本。有新版本时图标上显示"新"，每个新版本提醒一次。
+// 同一个新版本最多提醒几次、隔多久再提醒：系统通知一闪而过，很容易错过。
+const REMIND_TIMES = 3;
+const REMIND_EVERY = 3 * 24 * 60 * 60 * 1000;
+
+// remindState 读上次提醒到哪儿了。1.0.0 只记了版本号（字符串），当作已经提醒过一次。
+export function remindState(saved, version, now) {
+  if (typeof saved === "string") return saved === version ? { version, count: 1, at: now } : { version, count: 0, at: 0 };
+  if (!saved || saved.version !== version) return { version, count: 0, at: 0 };
+  return saved;
+}
+
+// shouldRemind 判断这次要不要再提醒。
+export function shouldRemind(remind, now) {
+  return remind.count < REMIND_TIMES && now - remind.at >= REMIND_EVERY;
+}
+
+// checkUpdate 问影牛最新的插件版本。有新版本时图标上显示"新"，并发系统通知：
+// 同一个版本隔 3 天再提醒，最多 3 次。影牛网站上也会在页面右下角提醒（网站读 <html data-moovie-ext>）。
 export async function checkUpdate() {
   const reply = await api("/api/ext/version", { token: "" });
   const info = { ...reply, page: resolve(reply.page), download: resolve(reply.download) };
   const current = chrome.runtime.getManifest().version;
   const newer = compareVersions(info.version, current) > 0;
-  await setState("update", newer ? { ...info, checkedAt: Date.now() } : null);
-  await setState("updateCheckedAt", Date.now());
-  if (newer && (await getState("updateNotified", "")) !== info.version) {
-    await setState("updateNotified", info.version);
-    await notify(`update-${info.version}`, "影牛插件有新版本", `${info.version} 已经发布（你在用 ${current}），点这里看怎么更新。`, info.page);
+  const now = Date.now();
+  await setState("update", newer ? { ...info, checkedAt: now } : null);
+  await setState("updateCheckedAt", now);
+  if (newer) {
+    let remind = remindState(await getState("updateNotified", null), info.version, now);
+    if (shouldRemind(remind, now)) {
+      const what = Array.isArray(info.notes) && info.notes.length ? `更新了：${info.notes[0]}。` : "";
+      await notify(`update-${info.version}`, `影牛插件有新版本 ${info.version}`, `你在用 ${current}。${what}点这里看怎么更新。`, `${info.page}#update`);
+      remind = { version: info.version, count: remind.count + 1, at: now };
+    }
+    // 每次都存下来：1.0.0 记的是字符串，换算出的"上次提醒时间"不存的话，下次检查又会从现在算起，永远等不到 3 天
+    await setState("updateNotified", remind);
   }
   await refreshBadge();
   return { current, ...info, newer };
 }
 
-// refreshBadge 更新图标上的小字：有新版本显示"新"，连接失效显示"!"。
+// refreshBadge 更新图标上的小字：有新版本显示红底的"新"（点开弹窗顶部有更新说明），连接失效显示"!"。
 export async function refreshBadge() {
   const update = await getState("update", null);
   const token = await getState("token", "");
   const lost = await getState("connectionLost", false);
   let text = "";
-  let color = "#e0a030";
+  let color = "#e5484d";
   if (update) text = "新";
   else if (!token || lost) {
     text = "!";

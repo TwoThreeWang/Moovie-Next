@@ -43,6 +43,7 @@ func (a *App) tvRoutes(router *gin.Engine, site, member gin.IRouter) {
 	a.tvDataRoutes(authed)
 	// 静默补全豆瓣资料（tv/README.md 第 5 节）：和浏览器插件用同一套领任务、交结果的处理，只是凭证换成电视的
 	authed.GET("/ext/tasks", a.extTasks)
+	authed.POST("/ext/tasks/report", a.extReport)
 	authed.POST("/ext/douban/subject", limitBody(extMaxBody), a.extSubject)
 }
 
@@ -180,7 +181,7 @@ func (a *App) tvPairConfirm(c *gin.Context) {
 // tvAuth 校验电视凭证，把用户放进请求上下文（auth.Current 照常可用）。
 func (a *App) tvAuth(c *gin.Context) {
 	token, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
-	userID, epoch, err := a.TV.Authenticate(c.Request.Context(), token)
+	userID, epoch, err := a.TV.Authenticate(c.Request.Context(), token, clientVersion(c))
 	if errors.Is(err, tvapi.ErrNoToken) {
 		httpx.Error(c, http.StatusUnauthorized, "电视还没有登录，或者登录已经失效")
 		return

@@ -50,7 +50,7 @@ func TestPairingFlow(t *testing.T) {
 	if _, err := store.Claim(ctx, poll, epochOK); !errors.Is(err, tvapi.ErrNoPairing) {
 		t.Fatalf("第二次 Claim 应该返回 ErrNoPairing，得到 %v", err)
 	}
-	user, epoch, err := store.Authenticate(ctx, claimed.Token)
+	user, epoch, err := store.Authenticate(ctx, claimed.Token, "")
 	if err != nil || user != 1 || epoch != 0 {
 		t.Fatalf("Authenticate = %d, %d, %v", user, epoch, err)
 	}
@@ -61,7 +61,7 @@ func TestPairingFlow(t *testing.T) {
 	if err := store.Revoke(ctx, claimed.Token); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.Authenticate(ctx, claimed.Token); !errors.Is(err, tvapi.ErrNoToken) {
+	if _, _, err := store.Authenticate(ctx, claimed.Token, ""); !errors.Is(err, tvapi.ErrNoToken) {
 		t.Fatalf("退出后凭证应该失效，得到 %v", err)
 	}
 }
