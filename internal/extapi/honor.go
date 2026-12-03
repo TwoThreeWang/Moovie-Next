@@ -60,3 +60,11 @@ GROUP BY u.id ORDER BY count(*) DESC, min(c.created_at), u.id LIMIT $1`, limit)
 	}
 	return list, rows.Err()
 }
+
+// HiddenContributors 返回补全过资料、但主页没公开（所以不上榜）的有几个人，他们一共补全了几部作品（同一部只算一次）。
+// 贡献榜上写一句，免得榜上人少，看着像没人在帮忙。
+func (s *Store) HiddenContributors(ctx context.Context) (people, works int, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT count(DISTINCT c.user_id), count(DISTINCT c.media_id) FROM media_contributions c
+JOIN users u ON u.id = c.user_id WHERE NOT u.is_public`).Scan(&people, &works)
+	return people, works, err
+}

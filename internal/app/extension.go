@@ -113,7 +113,12 @@ func (a *App) contributorsPage(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	data := gin.H{"Title": "贡献榜", "List": list, "SEO": a.pageSEO("/contributors", a.Config.SiteName+"贡献榜：用浏览器插件帮影牛补全作品资料最多的人。")}
+	hiddenPeople, hiddenWorks, err := a.Ext.HiddenContributors(ctx)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	data := gin.H{"Title": "贡献榜", "List": list, "HiddenPeople": hiddenPeople, "HiddenWorks": hiddenWorks, "SEO": a.pageSEO("/contributors", a.Config.SiteName+"贡献榜：用浏览器插件帮影牛补全作品资料最多的人。")}
 	if user := auth.Current(c); user != nil {
 		// 自己补全过、但主页没公开时提醒一句：公开了才能上榜
 		count, err := a.Ext.Contributions(ctx, user.ID)

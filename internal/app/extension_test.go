@@ -222,9 +222,15 @@ func TestExtensionContributions(t *testing.T) {
 	if r := s.get("/contributors"); strings.Contains(r.body, `href="/user/`+itoa(s.userID("evan"))+`"`) || !strings.Contains(r.body, "公开主页</a>以后就能上榜") {
 		t.Error("没公开主页的人不应该上榜，应该提醒公开主页")
 	}
+	if r := s.get("/contributors"); !strings.Contains(r.body, "另有 1 人补全了 1 部") {
+		t.Error("贡献榜应该写出没公开主页的补全人数和部数")
+	}
 	s.form("/settings/public", url.Values{"public": {"on"}})
 	if r := s.get("/contributors"); !strings.Contains(r.body, `href="/user/`+itoa(s.userID("evan"))+`"`) || !strings.Contains(r.body, "拾片人") {
 		t.Error("公开主页以后应该出现在贡献榜上")
+	}
+	if r := s.get("/contributors"); strings.Contains(r.body, "没公开主页，所以不在榜上") {
+		t.Error("都公开了主页时不该再写没上榜的人数")
 	}
 
 	// 不合理的资料不采用
