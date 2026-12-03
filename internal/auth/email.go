@@ -185,8 +185,9 @@ func (h *Handler) registerSubmit(c *gin.Context) {
 		h.page(c, status, "register.html", gin.H{"Title": "注册", "Email": email, "Error": message, "Exists": exists,
 			"PoW": h.challenge("register"), "Scripts": []string{"pages/auth.js"}})
 	}
-	// website 是给机器人准备的隐藏字段，正常用户不会填。
-	if c.PostForm("website") != "" {
+	// hp_trap 是给机器人准备的隐藏字段，正常用户不会填。字段名和标签故意不像"网址""公司"这类
+	// 常见字段，模板里还标了密码管理器的忽略属性，免得浏览器或插件自动填充后把真人拦下。
+	if c.PostForm("hp_trap") != "" {
 		fail(http.StatusBadRequest, "注册失败，请重试", false)
 		return
 	}

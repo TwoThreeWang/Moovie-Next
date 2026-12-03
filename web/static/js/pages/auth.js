@@ -55,6 +55,10 @@ let answer, openedAt = performance.now();
 const start = (token) => solve(token).then((nonce) => { if (nonce) nonceInput.value = nonce; return nonce; });
 
 if (form && tokenInput && nonceInput) {
+  // 按返回键从往返缓存回到这一页时，表单里还是上次提交过的挑战（已经用掉了），脚本也不会重跑。
+  // 重新打开一次，拿服务器新签发的挑战。用 GET 而不是 reload：这一页可能是注册失败后 POST 返回的，
+  // reload 会弹"重新提交表单"。
+  addEventListener('pageshow', (event) => { if (event.persisted) location.replace(location.href); });
   answer = start(tokenInput.value);
   let submitting = false;
   form.addEventListener('submit', async (event) => {

@@ -276,7 +276,7 @@ func TestRegisterLoginLogout(t *testing.T) {
 	if r := s.form("/auth/register", url.Values{"email": {"bad"}}); r.status != http.StatusBadRequest {
 		t.Errorf("邮箱格式不对应该被拒绝，实际 %d", r.status)
 	}
-	if r := s.form("/auth/register", url.Values{"email": {"bot@example.com"}, "website": {"http://spam"}}); r.status != http.StatusBadRequest {
+	if r := s.form("/auth/register", url.Values{"email": {"bot@example.com"}, "hp_trap": {"http://spam"}}); r.status != http.StatusBadRequest {
 		t.Errorf("填了隐藏字段的机器人应该被拒绝，实际 %d", r.status)
 	}
 	s.register("evan")
