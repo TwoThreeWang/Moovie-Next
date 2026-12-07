@@ -42,6 +42,8 @@ func (a *App) adminRoutes(r gin.IRouter) {
 	r.POST("/media/:id/hidden", a.adminMediaHidden)
 	r.GET("/jobs", a.adminJobs)
 	r.POST("/jobs/retry", a.adminJobsRetry)
+	r.GET("/trends", a.adminTrends)
+	r.POST("/trends/delete", a.adminTrendDelete)
 	r.GET("/filters", a.adminFilters)
 	r.POST("/filters", a.adminFilterAdd)
 	r.POST("/filters/:id/delete", a.adminFilterDelete)
@@ -404,6 +406,40 @@ func (a *App) adminJobsRetry(c *gin.Context) {
 		return
 	}
 	adminBack(c, "/admin/jobs", "已重新排队 "+strconv.FormatInt(count, 10)+" 个任务")
+}
+
+// ---------- 热搜 ----------
+
+// adminTrends 列出今天或本周的热搜榜，和公开的榜单一样，不合适的词可以在这里删掉。
+func (a *App) adminTrends(c *gin.Context) {
+	days := 1
+	if c.Query("range") == "week" {
+		days = 7
+	}
+	keywords, err := a.Trends.Top(c.Request.Context(), days, 2, 50)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	a.adminPage(c, "admin_trends.html", "热搜", "trends", gin.H{"Keywords": keywords, "Week": days > 1})
+}
+
+// adminTrendDelete 删除一个热搜词的全部搜索次数，让它立刻下榜。以后再有人搜会重新计数。
+func (a *App) adminTrendDelete(c *gin.Context) {
+	keyword, normalized := strings.TrimSpace(c.PostForm("keyword")), c.PostForm("normalized")
+	if normalized == "" {
+		normalized = media.Normalize(keyword)
+	}
+	if normalized == "" {
+		adminBack(c, "/admin/trends", "没有要删除的词")
+		return
+	}
+	count, err := a.Trends.Delete(c.Request.Context(), normalized)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	adminBack(c, "/admin/trends", "已删除「"+keyword+"」，清掉了 "+strconv.Itoa(count)+" 次搜索")
 }
 
 // ---------- 屏蔽词 ----------

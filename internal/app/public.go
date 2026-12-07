@@ -273,6 +273,7 @@ func (r *recentSet) Add(key string) bool {
 }
 
 // recordSearch 记一次作品库搜索，用来生成热搜榜。浏览器在用户停下来、并且有结果时才发。
+// 服务器再查一次作品库，搜不到作品的词不记：请求可以绕过浏览器直接发，不核对的话任何文字都能刷上热搜榜。
 func (a *App) recordSearch(c *gin.Context) {
 	var body struct {
 		Q string `json:"q"`
@@ -283,9 +284,15 @@ func (a *App) recordSearch(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 		return
 	}
+	ctx := c.Request.Context()
 	if a.searched.Add(visitorKey(c) + "|" + media.Normalize(keyword)) {
-		if err := a.Trends.Record(c.Request.Context(), keyword); err != nil {
+		cards, err := a.Media.Search(ctx, keyword, 1)
+		if err != nil {
 			c.Error(err)
+		} else if len(cards) > 0 {
+			if err := a.Trends.Record(ctx, keyword); err != nil {
+				c.Error(err)
+			}
 		}
 	}
 	c.Status(http.StatusNoContent)

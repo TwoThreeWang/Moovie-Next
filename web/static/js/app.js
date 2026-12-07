@@ -279,8 +279,12 @@ d.addEventListener('contextmenu', (ev) => {
 d.addEventListener('click', (ev) => {
   const more = ev.target.closest('[data-more]');
   if (more) {
-    const open = d.getElementById(more.dataset.more).classList.toggle('is-open');
-    more.textContent = open ? '收起' : '更多';
+    const target = d.getElementById(more.dataset.more);
+    const open = target.classList.toggle('is-open');
+    more.textContent = open ? '收起' : (more.dataset.closed || '更多');
+    more.setAttribute('aria-expanded', open);
+    // 收起一条很长的短评后，它的开头可能已经在屏幕上方了：滚回来，不让人找不到刚才看的那条。
+    if (!open && target.getBoundingClientRect().top < 0) (target.closest('.comment') || target).scrollIntoView({ block: 'nearest' });
     return;
   }
   // 管理员删除别人的内容：先问原因，原因会写进给作者的通知。
@@ -436,8 +440,35 @@ function shimmer(root) {
   }
 }
 
+// 长短评：样式先只显示 6 行（见 site.css），这里给真被截断了的加「展开」。
+// 先把要不要加都量完再统一插按钮，免得一边量一边改，每条都重新排版一次。
+// 从分享链接（/m/12#c-34）进来时，那一条直接展开。窗口变窄后原来放得下的也可能被截断，所以改变大小后再量一次。
+function clampComments(root) {
+  const clipped = [];
+  for (const text of $$('.comment-body > p[id^="ct-"]', root)) {
+    if (text.nextElementSibling?.classList.contains('comment-more') || !text.clientHeight) continue; // 已经有按钮，或者还没显示出来
+    if (text.scrollHeight > text.clientHeight + 1) clipped.push(text);
+  }
+  for (const text of clipped) {
+    const more = d.createElement('button');
+    const open = location.hash === '#' + text.closest('.comment')?.id;
+    more.type = 'button';
+    more.className = 'comment-more';
+    more.dataset.more = text.id;
+    more.dataset.closed = '展开';
+    more.textContent = open ? '收起' : '展开';
+    more.setAttribute('aria-controls', text.id);
+    more.setAttribute('aria-expanded', open);
+    text.classList.toggle('is-open', open);
+    text.after(more);
+  }
+}
+let clampTimer;
+addEventListener('resize', () => { clearTimeout(clampTimer); clampTimer = setTimeout(() => clampComments(d), 200); });
+
 function scan(root) {
   shimmer(root);
+  clampComments(root);
   for (const grid of $$('.d-sec .ep-grid', root)) collapseEpisodes(grid);
   for (const el of $$('[data-lazy]', root)) lazyIO ? lazyIO.observe(el) : fireNear(el);
   if (root.matches?.('[data-lazy]')) lazyIO ? lazyIO.observe(root) : fireNear(root);

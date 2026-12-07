@@ -98,3 +98,23 @@ func TestRecordAndFlush(t *testing.T) {
 		t.Error("31 天前的计数应该被删掉")
 	}
 }
+
+// 删除一个词：库里各天的计数和内存里还没写的一起删掉，不同写法算同一个词，别的词不受影响。
+func TestDelete(t *testing.T) {
+	pool := testdb.Pool(t)
+	store := NewStore(pool)
+	ctx := context.Background()
+	pool.Exec(ctx, `INSERT INTO search_counts (day, normalized, keyword, count) VALUES
+  (current_date, '白夜', '白夜', 3), (current_date - 2, '白夜', '白夜', 4), (current_date, '雾港', '雾港', 5)`)
+	store.Record(ctx, " 白夜 ")
+	store.Record(ctx, "雾港")
+	count, err := store.Delete(ctx, "白夜")
+	if err != nil || count != 8 {
+		t.Fatalf("应该删掉 3+4+1=8 次，实际 %d: %v", count, err)
+	}
+	store.Flush(ctx)
+	top, _ := store.Top(ctx, 7, 1, 10)
+	if len(top) != 1 || top[0].Keyword != "雾港" || top[0].Count != 6 || top[0].Normalized != "雾港" {
+		t.Errorf("只应该剩下雾港 5+1=6 次: %+v", top)
+	}
+}

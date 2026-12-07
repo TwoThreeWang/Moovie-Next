@@ -977,6 +977,26 @@ ON CONFLICT (day, normalized) DO UPDATE SET count = 3`)
 	trends := s.get("/trends")
 	mustContain(t, trends, "雾港", "白夜", `href="/search?q=%e9%9b%be%e6%b8%af"`)
 	mustContain(t, s.get("/search"), "热搜榜")
+
+	// 绕过浏览器直接上报一个作品库里搜不到的词：服务器不记，刷不上热搜榜。
+	stranger := s.browser()
+	s.do(stranger, http.MethodPost, "/api/search-log", strings.NewReader(`{"q":"加微信领会员"}`), map[string]string{"Content-Type": "application/json", "X-CSRF-Token": s.csrf(stranger)})
+	s.app.Trends.Flush(context.Background())
+	var junk int
+	s.app.Pool.QueryRow(context.Background(), `SELECT count(*) FROM search_counts WHERE keyword = '加微信领会员'`).Scan(&junk)
+	if junk != 0 {
+		t.Error("作品库里搜不到的词不应该计入热搜")
+	}
+
+	// 管理员在后台删掉一个热搜词：公开的榜单上立刻消失，其他词不受影响。
+	s.register("evan")
+	mustContain(t, s.get("/admin/trends?range=week"), "雾港", "白夜", `name="normalized" value="白夜"`)
+	if r := s.form("/admin/trends/delete", url.Values{"normalized": {"白夜"}, "keyword": {"白夜"}}); r.status != http.StatusSeeOther || !strings.Contains(r.header.Get("Location"), url.QueryEscape("清掉了 2 次搜索")) {
+		t.Fatalf("删除热搜词失败: %d %s", r.status, r.header.Get("Location"))
+	}
+	if trends := s.get("/trends").body; strings.Contains(trends, "白夜") || !strings.Contains(trends, "雾港") {
+		t.Error("删除的热搜词应该从榜上消失，其他词还在")
+	}
 }
 
 func TestFetchingState(t *testing.T) {

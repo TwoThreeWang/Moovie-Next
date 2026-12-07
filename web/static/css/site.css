@@ -205,6 +205,10 @@ body.bare .doc { margin: 0 auto; }
 .comment header > div { flex: 1; min-width: 0; }
 .comment time, .reply time, .notes time, .fb-list time { color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .comment p { color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 长短评先显示 6 行；真被截断了的，app.js 在下面加「展开」 */
+.comment-body > p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; }
+.comment-body > p.is-open { display: block; -webkit-line-clamp: unset; line-clamp: none; }
+.comment-more { justify-self: start; color: var(--text); font-weight: 600; font-size: var(--fs-small); }
 .comment footer { display: flex; gap: 18px; }
 .stars { color: var(--gold); font-size: 12px; letter-spacing: 1px; margin-left: 6px; }
 .like { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; color: var(--text-3); font-size: 13px; }

@@ -3,6 +3,8 @@ package report
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,8 +61,9 @@ func TestMonthlyReport(t *testing.T) {
 	if report.Top == nil || report.Top.MediaID != 10 || report.ActiveDays != 3 || report.LongestStreak != 2 {
 		t.Errorf("最爱或观影天数不对: %+v", report)
 	}
-	if report.Percentile != 100 || report.PersonaTitle != "线索收集者" || len(report.Posters) != 1 {
-		t.Errorf("排名、身份或海报墙不对: %+v", report)
+	// 候选身份按明显程度：线索收集者（全是悬疑）、五星发现者、慢热观众（只看了 2 部）；2026 年 10 月轮到第二个。
+	if report.Percentile != 100 || report.RatedCount != 2 || report.PersonaTitle != "五星发现者" || !strings.Contains(report.PersonaLine, "《作品10》") || len(report.Posters) != 1 {
+		t.Errorf("排名、打分数、身份或海报墙不对: %+v", report)
 	}
 	if len(report.Posters) == 1 && (report.Posters[0].Title != "作品10" || report.Posters[0].URL != "https://img1.doubanio.com/a.jpg") {
 		t.Errorf("海报必须保留作品片名用于图片备份命名: %+v", report.Posters)
@@ -93,5 +96,67 @@ func TestMonthlyReport(t *testing.T) {
 	months, err := service.Months(ctx, 1, 12)
 	if err != nil || len(months) != 1 || months[0] != "2026-10" {
 		t.Errorf("有记录的月份不对: %v err=%v", months, err)
+	}
+}
+
+// 看片习惯每个月都一样的人，连着几个月也不会拿到同一个身份；同一个月算几次都一样。
+func TestPersonaRotates(t *testing.T) {
+	steady := Report{WatchedCount: 8, TotalMinutes: 8 * 100, AverageRating: 4, RatedCount: 6, ActiveDays: 8, LongestStreak: 2,
+		Genres: []GenreStat{{"剧情", 7}, {"爱情", 5}, {"喜剧", 2}}, Top: &TopItem{Title: "雾港", Rating: 5}}
+	previous := ""
+	for month := 1; month <= 12; month++ {
+		steady.YearMonth = fmt.Sprintf("2026-%02d", month)
+		title, line := persona(steady)
+		if title == previous {
+			t.Errorf("%s 和上个月的身份一样: %s", steady.YearMonth, title)
+		}
+		if again, sameLine := persona(steady); again != title || sameLine != line {
+			t.Errorf("同一个月两次算出来不一样: %s / %s", title, again)
+		}
+		previous = title
+	}
+}
+
+func TestPersonaPicks(t *testing.T) {
+	titles := func(r Report) []string {
+		list := []string{}
+		for _, pick := range personaPicks(r) {
+			list = append(list, pick.title)
+		}
+		return list
+	}
+	has := func(list []string, want string) bool {
+		for _, title := range list {
+			if title == want {
+				return true
+			}
+		}
+		return false
+	}
+	// "剧情"太泛，跳过它看下一个类型；只有剧情时才是故事品鉴家。
+	if got := titles(Report{WatchedCount: 6, Genres: []GenreStat{{"剧情", 6}, {"爱情", 3}}}); !has(got, "浪漫主义者") || has(got, "故事品鉴家") {
+		t.Errorf("应该跳过剧情: %v", got)
+	}
+	if got := titles(Report{WatchedCount: 3, Genres: []GenreStat{{"剧情", 3}}}); !has(got, "故事品鉴家") {
+		t.Errorf("只有剧情时应该是故事品鉴家: %v", got)
+	}
+	// 看得多、连着看、打分严：各自对应的身份都在候选里。
+	busy := Report{WatchedCount: 25, TotalMinutes: 70 * 60, LongestStreak: 9, ActiveDays: 20, AverageRating: 2.2, RatedCount: 10, Percentile: 95,
+		Genres: []GenreStat{{"悬疑", 4}, {"喜剧", 4}, {"爱情", 3}, {"科幻", 3}, {"动画", 3}}}
+	got := titles(busy)
+	for _, want := range []string{"片库吞噬者", "马拉松选手", "打卡型影迷", "毒舌评委", "榜上常客", "杂食影迷", "线索收集者"} {
+		if !has(got, want) {
+			t.Errorf("缺少 %s: %v", want, got)
+		}
+	}
+	if has(got, "日常放映员") {
+		t.Errorf("已经是打卡型影迷，不用再算日常放映员: %v", got)
+	}
+	// 只打了一两部的分，不算打分松紧。
+	if got := titles(Report{WatchedCount: 2, AverageRating: 1, RatedCount: 2, Genres: []GenreStat{{"恐怖", 2}}}); has(got, "毒舌评委") {
+		t.Errorf("打分太少不该判断松紧: %v", got)
+	}
+	if title, _ := persona(Report{YearMonth: "2026-10"}); title != "潜水观察员" {
+		t.Errorf("没看的月份应该是潜水观察员: %s", title)
 	}
 }

@@ -1,0 +1,9 @@
+{{define "content"}}<main class="admin">{{template "admin_nav" .}}
+<div class="chips pad"><a class="chip-l" href="/admin/trends"{{if not .Week}} aria-current="true"{{end}}>今天</a>
+<a class="chip-l" href="/admin/trends?range=week"{{if .Week}} aria-current="true"{{end}}>本周</a></div>
+<p class="hint pad">和公开的热搜榜一样：至少搜过 2 次才上榜，命中屏蔽词的不上榜；搜索页的"大家都在搜"是本周的前 10 名。删除会清掉这个词最近 31 天的全部搜索次数，今天和本周的榜上都立刻消失，后台概览的每日搜索量也会相应减少；以后再有人搜，会重新计数。</p>
+<div class="table-wrap"><table class="table fit"><thead><tr><th>排名</th><th>搜索词</th><th>次数</th><th></th></tr></thead><tbody>
+{{range $i, $k := .Keywords}}<tr><td>{{add $i 1}}</td><td><a href="/search?q={{$k.Keyword}}" target="_blank" rel="noopener">{{$k.Keyword}}</a></td><td>{{$k.Count}}</td>
+<td class="actions"><form method="post" action="/admin/trends/delete" class="inline-form" data-confirm="删除热搜词「{{$k.Keyword}}」？会清掉它最近 31 天的全部搜索次数。">{{template "csrf" $.CSRF}}<input type="hidden" name="normalized" value="{{$k.Normalized}}"><input type="hidden" name="keyword" value="{{$k.Keyword}}"><button class="link danger">删除</button></form></td></tr>
+{{else}}<tr><td colspan="4" class="empty">{{if .Week}}本周{{else}}今天{{end}}还没有上榜的词</td></tr>{{end}}</tbody></table></div>
+</main>{{end}}

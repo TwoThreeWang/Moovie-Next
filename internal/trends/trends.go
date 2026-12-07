@@ -29,6 +29,8 @@ type Store struct {
 
 	mu      sync.Mutex
 	pending map[pendingKey]*pendingCount
+	// flushing 让写库和删除词一个一个来：否则删除时正在写的那批计数会在删完之后落库，删掉的词又回来。
+	flushing sync.Mutex
 }
 
 type pendingKey struct {
@@ -70,6 +72,8 @@ func (s *Store) Record(ctx context.Context, keyword string) error {
 
 // Flush 把内存里的计数写进库：一条语句批量写，已有的词加上这次的次数。写失败时计数放回去，下次再写。
 func (s *Store) Flush(ctx context.Context) error {
+	s.flushing.Lock()
+	defer s.flushing.Unlock()
 	s.mu.Lock()
 	batch := s.pending
 	s.pending = map[pendingKey]*pendingCount{}
@@ -120,12 +124,13 @@ func (s *Store) Run(ctx context.Context, log *slog.Logger) {
 
 // Keyword 是热搜榜上的一个词。
 type Keyword struct {
-	Keyword  string // 最近一天里的写法
-	Count    int
-	Previous int  // 上一个同样长度的时间段里的次数
-	Rising   bool // 比上一个时间段明显上升
-	New      bool // 上一个时间段没有出现过
-	Heat     int  // 0–100，相对榜首的热度，用来画条
+	Keyword    string // 最近一天里的写法
+	Normalized string // 规范化后的词，同一个词的不同写法都一样；删除时用
+	Count      int
+	Previous   int  // 上一个同样长度的时间段里的次数
+	Rising     bool // 比上一个时间段明显上升
+	New        bool // 上一个时间段没有出现过
+	Heat       int  // 0–100，相对榜首的热度，用来画条
 }
 
 // windowWeights 算出"最近 days 天"和"再往前 days 天"两个滑动窗口里，每一天的计数各占多少。
@@ -162,7 +167,7 @@ func (s *Store) Top(ctx context.Context, days, minCount, limit int) ([]Keyword, 
   SELECT normalized, (array_agg(keyword ORDER BY day DESC))[1] AS keyword, round(sum(cur))::int AS n, round(sum(prev))::int AS p
   FROM weighted GROUP BY normalized
 )
-SELECT keyword, n, p FROM totals
+SELECT keyword, normalized, n, p FROM totals
 WHERE n >= $5 AND NOT EXISTS (SELECT 1 FROM blocked_keywords b WHERE totals.keyword ILIKE '%' || b.keyword || '%')
 ORDER BY n DESC, keyword LIMIT $6`, midnight.Format(time.DateOnly), days, current, previous, minCount, limit)
 	if err != nil {
@@ -172,7 +177,7 @@ ORDER BY n DESC, keyword LIMIT $6`, midnight.Format(time.DateOnly), days, curren
 	list := []Keyword{}
 	for rows.Next() {
 		var k Keyword
-		if err := rows.Scan(&k.Keyword, &k.Count, &k.Previous); err != nil {
+		if err := rows.Scan(&k.Keyword, &k.Normalized, &k.Count, &k.Previous); err != nil {
 			return nil, err
 		}
 		k.New = k.Previous == 0
@@ -183,6 +188,26 @@ ORDER BY n DESC, keyword LIMIT $6`, midnight.Format(time.DateOnly), days, curren
 		list[index].Heat = max(4, int(math.Round(float64(list[index].Count)*100/float64(list[0].Count))))
 	}
 	return list, rows.Err()
+}
+
+// Delete 删除一个词的全部计数（库里的和内存里还没写的），它立刻从今天和本周的热搜榜上消失。
+// 只删已有的计数，不拦以后的搜索：之后又有人搜，它会重新开始计数。返回删掉的总次数。
+func (s *Store) Delete(ctx context.Context, normalized string) (int, error) {
+	s.flushing.Lock()
+	defer s.flushing.Unlock()
+	removed := 0
+	s.mu.Lock()
+	for key, entry := range s.pending {
+		if key.normalized == normalized {
+			removed += entry.count
+			delete(s.pending, key)
+		}
+	}
+	s.mu.Unlock()
+	var stored int
+	err := s.pool.QueryRow(ctx, `WITH gone AS (DELETE FROM search_counts WHERE normalized = $1 RETURNING count)
+SELECT COALESCE(sum(count), 0) FROM gone`, normalized).Scan(&stored)
+	return removed + stored, err
 }
 
 // Prune 删除 31 天前的计数。
