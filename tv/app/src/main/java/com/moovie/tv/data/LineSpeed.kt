@@ -16,9 +16,10 @@ object LineSpeed {
     const val SWITCH = 1.5        // 快 1.5 倍以上才值得提示换线路；差得更少的当作一样快
     const val RECORD_TTL_MS = 3 * 24 * 3600 * 1000L // 实测记录 3 天内有效
     const val CHECK_TTL_MS = 10 * 60 * 1000L        // 检查结果 10 分钟内直接用（作品页查过，进播放器不再查）
-    const val PROBE_BYTES = 1_500_000L              // 试下一条线路最多下载这么多
+    const val PROBE_BYTES = 3_500_000L              // 试下计时的那部分最多下载这么多（另有一段热身，整条线路一般 2～5 MB）
     const val PROBE_SEGMENTS = 3                    // 和播放一样，同时下 3 段
     const val MAX_RATIO = 50.0                      // 记录的上限：再快也没有区别，免得个别异常值把记录拉得离谱
+    const val SHOW_MAX = 10.0                       // 10 倍速以上显示成"10+ 倍速"、排序时当作一样快：再快对看片没有区别，测量误差也大
 
     /** 没测过的排在已知偏慢的前面：没测过的可能很快，已知慢的就是慢。 */
     enum class Tier(val rank: Int) { FAST(0), UNKNOWN(1), OK(2), SLOW(3) }
@@ -37,19 +38,19 @@ object LineSpeed {
      * 线路排序：
      * 1. 播不了的（dead）放最后；
      * 2. 剧集没有要看的那一集的（missing）放在能播的后面；
-     * 3. 按档位：流畅 > 还没测 > 偏慢 > 会卡。同一档里快的在前；还没测的按视频服务器回应快慢（ttfb）；
+     * 3. 按档位：流畅 > 还没测 > 偏慢 > 会卡。同一档里快的在前（10 倍速以上算一样快）；还没测的按视频服务器回应快慢（ttfb）；
      * 4. 都一样时保持原来的顺序。
      */
     val ORDER: Comparator<Info> = compareBy<Info>(
         { if (it.dead) 1 else 0 },
         { if (it.missing) 1 else 0 },
         { tierOf(it.ratio).rank },
-        { -it.ratio },
+        { -minOf(it.ratio, SHOW_MAX) },
         { if (it.ttfb > 0) it.ttfb else Long.MAX_VALUE },
         { it.order },
     )
 
-    fun speedText(ratio: Double) = String.format(Locale.US, "%.1f 倍速", ratio)
+    fun speedText(ratio: Double) = if (ratio >= SHOW_MAX) "${SHOW_MAX.toInt()}+ 倍速" else String.format(Locale.US, "%.1f 倍速", ratio)
 
     enum class Tone { FAST, OK, SLOW, MUTED, BAD }
     data class Label(val text: String, val tone: Tone)
@@ -65,15 +66,21 @@ object LineSpeed {
         else -> Label("", Tone.MUTED)
     }
 
-    /** 一条速度记录：倍速和记下的时间。 */
-    data class Record(val ratio: Double, val at: Long)
+    /** 一条速度记录：倍速、记下的时间、是不是播放时的实测（不是就是试下）。 */
+    data class Record(val ratio: Double, val at: Long, val live: Boolean = true)
 
-    /** 合并一次新的测量：3 天内的旧记录和新值各占一半；过期的直接换成新值。测不出来（0）的不改。 */
-    fun merge(old: Record?, ratio: Double, now: Long): Record? {
+    /**
+     * 合并一次新的测量（和网页端 mergeRecord 一样）。测不出来（0）的不改。
+     * - 实测比试下可信：3 天内有实测记录时，试下的结果不改它；有了实测，直接换掉只有试下的记录；
+     * - 同一种的，3 天内的旧记录和新值各占一半；过期的直接换成新值。
+     */
+    fun merge(old: Record?, ratio: Double, now: Long, live: Boolean = true): Record? {
         if (ratio <= 0) return old
         val value = minOf(ratio, MAX_RATIO)
         val fresh = old != null && old.ratio > 0 && now - old.at < RECORD_TTL_MS
-        return Record(if (fresh) old!!.ratio * 0.5 + value * 0.5 else value, now)
+        if (fresh && old!!.live && !live) return old
+        if (!fresh || old!!.live != live) return Record(value, now, live)
+        return Record(old.ratio * 0.5 + value * 0.5, now, live)
     }
 
     /** 记录还有效就返回倍速，否则 0。 */
@@ -129,17 +136,18 @@ object LineSpeed {
         return segments.subList(mid, mid + want).toList()
     }
 
-    /** 试下时每一段下了多少：total 是这一段的总大小（不知道是 0）。 */
-    data class Part(val bytes: Long, val total: Long, val duration: Double, val complete: Boolean)
+    /** 试下时下完的一段：多少字节、多少秒视频。 */
+    data class Done(val bytes: Long, val duration: Double)
 
-    /** 同时下几段的结果算倍速：没下完的段按下到的比例折算成视频秒数；不知道总大小又没下完的不算。 */
-    fun probeRatio(parts: List<Part>, ms: Long): Double {
-        var media = 0.0
-        for (p in parts) {
-            if (p.complete) media += p.duration
-            else if (p.total > 0) media += p.duration * minOf(1.0, p.bytes.toDouble() / p.total)
-        }
-        return if (ms > 0 && media > 0) media / (ms / 1000.0) else 0.0
+    /**
+     * 试下的倍速 = 计时那段时间的下载速度 ÷ 这条线路的码率（和网页端 probeRatio 一样）。
+     * 码率只用下完的段算：很多服务器不告诉文件大小，没下完的段折算不了视频时长。
+     */
+    fun probeRatio(bytes: Long, ms: Long, completed: List<Done>): Double {
+        val size = completed.sumOf { it.bytes }
+        val seconds = completed.sumOf { it.duration }
+        if (bytes <= 0 || ms <= 0 || size <= 0 || seconds <= 0) return 0.0
+        return bytes / (ms / 1000.0) / (size / seconds)
     }
 
     /**

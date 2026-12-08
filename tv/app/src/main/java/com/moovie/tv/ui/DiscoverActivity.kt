@@ -101,8 +101,8 @@ class DiscoverActivity : BaseActivity() {
         if (reset) {
             offset = 0
             more = false
-            status.visibility = View.VISIBLE
-            status.text = "正在读取…"
+            status.visibility = View.GONE
+            showLoading(true)
         }
         lifecycleScope.launch {
             val page = try {
@@ -112,11 +112,12 @@ class DiscoverActivity : BaseActivity() {
             } catch (e: Exception) {
                 if (mine != token) return@launch
                 loading = false
-                if (reset) { grid.items = emptyList(); status.text = "读取失败：${NetError.describe(e).text}" } else toast("没读到下一页：${NetError.describe(e).text}")
+                if (reset) { showLoading(false); grid.items = emptyList(); status.visibility = View.VISIBLE; status.text = "读取失败：${NetError.describe(e).text}" } else toast("没读到下一页：${NetError.describe(e).text}")
                 return@launch
             }
             if (mine != token) return@launch // 读的时候又换了条件
             loading = false
+            if (reset) showLoading(false)
             if (page.genres.isNotEmpty()) genres = page.genres
             more = page.more
             offset += page.items.size
@@ -124,6 +125,8 @@ class DiscoverActivity : BaseActivity() {
             grid.items = page.items
             gridView.selectedPosition = 0
             if (page.items.isEmpty()) {
+                firstLoad = false // 第一次查出来是空的：之后换条件拿到结果时，焦点留在筛选上，不再跳进海报墙
+                status.visibility = View.VISIBLE
                 status.text = "没有符合条件的片子，换个条件试试"
                 clearStage()
                 if (sheetFor == null && currentFocus == null) pill(R.id.fType).requestFocus()

@@ -94,9 +94,12 @@ class MediaActivity : BaseActivity() {
         episodes.setHorizontalSpacing((8 * resources.displayMetrics.density).toInt())
         findViewById<View>(R.id.eps).visibility = View.INVISIBLE
         findViewById<View>(R.id.btnRestart).visibility = View.GONE
+        // 资料读到之前按钮是空的：先藏起来（藏起来的也拿不到焦点），读到了 bindButtons 再显示；读取失败就一直藏着
+        findViewById<View>(R.id.btnPlay).visibility = View.INVISIBLE
         if (Config.current == null) Config.load(this)
         SpeedStore.init(this)
-        status.text = "正在读取…"
+        status.text = ""
+        showLoading(true)
         load(first = true)
     }
 
@@ -118,9 +121,10 @@ class MediaActivity : BaseActivity() {
             } catch (e: SignedOutException) {
                 signedOut(); return@launch
             } catch (e: Exception) {
-                if (first) status.text = "读取失败：${NetError.describe(e).text}"
+                if (first) { showLoading(false); status.text = "读取失败：${NetError.describe(e).text}" }
                 return@launch
             }
+            if (first) showLoading(false)
             media = m
             // 从播放器回来：刚播过的线路有了新的实测速度，状态行跟着更新（片源不在这时自动换，免得刚看的源被换掉）
             if (first) { bindInfo(m); startFinding(m) } else { bindButtons(); updateStatus(); episodes.adapter?.notifyDataSetChanged() }
@@ -390,6 +394,7 @@ class MediaActivity : BaseActivity() {
     private fun bindButtons() {
         val m = media ?: return
         val play = findViewById<TextView>(R.id.btnPlay)
+        play.visibility = View.VISIBLE
         val restart = findViewById<TextView>(R.id.btnRestart)
         val last = lastWatched()?.takeIf { !it.completed && it.position > 30 }
         val label = when {

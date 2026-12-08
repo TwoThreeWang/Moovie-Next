@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -53,7 +54,8 @@ object LineCheck {
     )
 
     private const val TIMEOUT_S = 8L
-    private const val PROBE_TIMEOUT_MS = 20_000L
+    private const val WARM_TIMEOUT_MS = 15_000L  // 试下：热身那段的时限
+    private const val TIMED_TIMEOUT_MS = 15_000L // 试下：计时那段的时限
     private val results = ConcurrentHashMap<String, Result>()
     private val heads = HashMap<String, Pair<Long, Deferred<Long>>>() // 视频服务器 → (开始时间, 回应时间)：10 分钟内只碰一次。用 synchronized(heads) 保护
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -193,65 +195,106 @@ object LineCheck {
     }
 
     /**
-     * 像播放一样同时下中间 3 段，最多 1.5 MB，返回倍速（测不出来是 0），并记进 SpeedStore。
-     * 被取消时抛出 CancellationException。
+     * 试下一条线路，返回倍速（测不出来是 0），并记进 SpeedStore（算试下，不改播放时的实测）。被取消时抛出 CancellationException。
+     *
+     * 和网页端一样：
+     * 1. 先完整下一段"热身"（不计时）：连接建好、提起速来，也知道了这条线路的码率；
+     * 2. 再像播放一样同时下后面 3 段，计时，最多 3.5 MB；
+     * 3. 倍速 = 计时那段时间的下载速度 ÷ 码率（码率用下完的段算，服务器不告诉文件大小也能算）。
+     * 热身和计时各自限时 15 秒。热身那一段 15 秒都没下完的，倍速一定低于"段长 ÷ 15 秒"，按这个记（会卡），
+     * 不当成测不出来——测不出来的线路排在偏慢的前面，慢线路反而会被排上去。
+     * 下载的内容边读边丢，只数字节（老盒子内存小，不把整段读进内存）。
      */
     suspend fun probe(url: String, budget: Long = LineSpeed.PROBE_BYTES): Double = withContext(Dispatchers.IO) {
         val info = results[url]?.takeIf { it.segments != null }
             ?: inspect(url, segment = false).also { r -> if (r.segments != null) results[url] = r.copy(ttfb = results[url]?.ttfb ?: 0) }
         val segments = info.segments
         if (info.status != Status.OK || segments.isNullOrEmpty()) return@withContext 0.0
-        val picks = LineSpeed.middle(segments, LineSpeed.PROBE_SEGMENTS, info.ads)
+        val picks = LineSpeed.middle(segments, LineSpeed.PROBE_SEGMENTS + 1, info.ads)
+        if (picks.size < 2) return@withContext 0.0
+        val warm = picks.first()
+        val timed = picks.drop(1)
+
+        val completed = java.util.Collections.synchronizedList(ArrayList<LineSpeed.Done>())
         val total = AtomicLong(0)
-        val parts = Array(picks.size) { LineSpeed.Part(0, 0, picks[it].duration, false) }
-        val started = System.nanoTime()
+        val startedAt = AtomicLong(0)
         val endedAt = AtomicLong(0)
-        // 整个请求（包括读数据）也限时：对方卡住时阻塞的读取不会拖得比测速上限久太多
-        val calls = picks.map { Net.client.newCall(request(it.url)).apply { timeout().timeout(PROBE_TIMEOUT_MS + 5_000, TimeUnit.MILLISECONDS) } }
-        // 下够 1.5 MB 或到时间就停：记下停的时间，取消所有请求（卡住的读取会马上抛出 IOException，当作正常停下）
         val stopped = java.util.concurrent.atomic.AtomicBoolean(false)
-        fun halt() { if (stopped.compareAndSet(false, true)) { endedAt.set(System.nanoTime()); calls.forEach { it.cancel() } } }
-        // supervisorScope：一段出错不会连带整个测速抛出去（错误由 awaitAll 交给下面的 catch）
+        val warmTimedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+        // 整个请求（包括读数据）也限时：对方卡住时阻塞的读取不会拖得比测速上限久太多
+        val warmCall = Net.client.newCall(request(warm.url)).apply { timeout().timeout(WARM_TIMEOUT_MS + 5_000, TimeUnit.MILLISECONDS) }
+        val calls = timed.map { Net.client.newCall(request(it.url)).apply { timeout().timeout(TIMED_TIMEOUT_MS + 5_000, TimeUnit.MILLISECONDS) } }
+        // 停下：记下停的时间，取消所有请求（卡在读取里的会马上抛出 IOException，当作正常停下）
+        fun halt() {
+            if (!stopped.compareAndSet(false, true)) return
+            endedAt.compareAndSet(0, System.nanoTime())
+            warmCall.cancel()
+            calls.forEach { it.cancel() }
+        }
+
+        /** 下一段，边读边丢只数字节。下完返回字节数；停下了（够量、到时间、被取消）返回 null。 */
+        suspend fun read(call: Call, counting: Boolean): Long? = try {
+            call.await().use { response ->
+                if (!response.isSuccessful) throw HttpError(response.code)
+                val stream = response.body?.byteStream() ?: throw IOException("empty")
+                val buffer = ByteArray(32 * 1024)
+                var bytes = 0L
+                var result: Long? = null
+                var reading = true
+                while (reading && !stopped.get()) {
+                    currentCoroutineContext().ensureActive()
+                    val n = stream.read(buffer)
+                    if (n < 0) { result = bytes; reading = false; continue }
+                    bytes += n
+                    if (counting && total.addAndGet(n.toLong()) >= budget) { halt(); reading = false }
+                }
+                result
+            }
+        } catch (e: IOException) {
+            if (stopped.get()) null else throw e // 停下时被取消的请求不算出错
+        }
+
+        // supervisorScope：一段出错不会连带整个测速抛出去（错误由下面的 catch 接住）
         val ok = supervisorScope {
-            // 到时间、或者外面取消了测速（播放器开始卡）：都马上停，取消请求，卡在读取里的也会立即返回
-            val timer = launch { try { delay(PROBE_TIMEOUT_MS) } finally { halt() } }
+            // 看门：热身 15 秒、计时 15 秒到了，或者外面取消了测速（播放器开始卡、进了播放器），都马上停
+            val guard = launch {
+                try {
+                    delay(WARM_TIMEOUT_MS)
+                    val started = startedAt.get()
+                    if (started == 0L) { warmTimedOut.set(true); return@launch }
+                    delay((TIMED_TIMEOUT_MS - (System.nanoTime() - started) / 1_000_000).coerceAtLeast(1))
+                } finally {
+                    halt()
+                }
+            }
             try {
-                picks.mapIndexed { i, s ->
-                    async {
-                        try {
-                            calls[i].await().use { response ->
-                                if (!response.isSuccessful) throw HttpError(response.code)
-                                val body = response.body ?: throw IOException("empty")
-                                val length = body.contentLength().coerceAtLeast(0)
-                                val buffer = ByteArray(32 * 1024)
-                                val stream = body.byteStream()
-                                var bytes = 0L
-                                while (!stopped.get()) {
-                                    ensureActive()
-                                    val n = stream.read(buffer)
-                                    if (n < 0) { parts[i] = LineSpeed.Part(bytes, length, s.duration, true); break }
-                                    bytes += n
-                                    parts[i] = LineSpeed.Part(bytes, length, s.duration, false)
-                                    if (total.addAndGet(n.toLong()) >= budget) halt()
-                                }
-                            }
-                        } catch (e: IOException) {
-                            if (!stopped.get()) throw e // 停下时被取消的请求不算出错
-                        }
-                    }
+                val warmBytes = read(warmCall, counting = false)
+                if (warmBytes == null || warmBytes <= 0) return@supervisorScope false
+                completed += LineSpeed.Done(warmBytes, warm.duration)
+                startedAt.set(System.nanoTime())
+                timed.mapIndexed { i, s ->
+                    async { read(calls[i], counting = true)?.let { completed += LineSpeed.Done(it, s.duration) } }
                 }.awaitAll()
                 true
             } catch (e: IOException) {
                 halt()
                 false // 出错（被拒、断开）：这次测不出来
             } finally {
-                timer.cancel()
+                endedAt.compareAndSet(0, System.nanoTime()) // 都下完了：现在就是结束的时间
+                guard.cancel()
             }
         }
-        if (!ok) return@withContext 0.0
-        val end = endedAt.get().takeIf { it > 0 } ?: System.nanoTime()
-        val ratio = if (total.get() > 50_000) LineSpeed.probeRatio(parts.toList(), (end - started) / 1_000_000) else 0.0
-        if (ratio > 0) SpeedStore.record(info.host, ratio, url)
+        if (warmTimedOut.get()) {
+            // 热身那一段 15 秒都没下完：至少慢到这个程度
+            val ratio = warm.duration / (WARM_TIMEOUT_MS / 1000.0)
+            SpeedStore.record(info.host, ratio, url, live = false)
+            return@withContext ratio
+        }
+        val started = startedAt.get()
+        if (!ok || started == 0L) return@withContext 0.0
+        val ms = (endedAt.get() - started) / 1_000_000
+        val ratio = if (total.get() > 200_000) LineSpeed.probeRatio(total.get(), ms, completed.toList()) else 0.0
+        if (ratio > 0) SpeedStore.record(info.host, ratio, url, live = false)
         ratio
     }
 

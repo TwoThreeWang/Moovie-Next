@@ -10,9 +10,10 @@
 import * as idb from './idb.js';
 import { userKey } from './api.js';
 import { isMaster, pickVariant, analyze } from '../lib/m3u8.js';
-import { parseMedia, middleSegments, mergeRecord, freshRatio, probeRatio, hostOf, CHECK_TTL, RECORD_TTL, PROBE_BYTES, PROBE_SEGMENTS } from '../lib/linespeed.js';
+import { parseMedia, middleSegments, mergeRecord, mergeStores, mergeChecks, freshRatio, probeRatio, hostOf, CHECK_TTL, RECORD_TTL, PROBE_BYTES, PROBE_SEGMENTS } from '../lib/linespeed.js';
 
-const PLAYLIST_TIMEOUT = 8000, HEAD_TIMEOUT = 8000, PROBE_TIMEOUT = 20000;
+const PLAYLIST_TIMEOUT = 8000, HEAD_TIMEOUT = 8000;
+const WARM_TIMEOUT = 15000, TIMED_TIMEOUT = 15000; // 试下：热身那段、计时那段各自的时限
 const BLOCK_TTL = 7 * 24 * 3600 * 1000; // 不让同时下、或者只能用系统播放器的服务器，记一周，之后再试
 const MAP_TTL = 30 * 24 * 3600 * 1000;
 
@@ -21,6 +22,7 @@ const MAP_TTL = 30 * 24 * 3600 * 1000;
 //   serial: { 视频服务器: 到期时间 }（不让同时下）, native: { 服务器: 到期时间 }（Safari 只能用系统播放器） }
 
 let saveTimer = 0;
+let recordsVersion = 0, recordsWritten = 0; // 改了几次、确认写进 IndexedDB 的是第几次：不一样就是还有没写进去的
 const empty = () => ({ hosts: {}, map: {}, serial: {}, native: {} });
 // 离开页面时还没写进 IndexedDB 的记录，先同步写在这里（页面关闭时 IndexedDB 的写入可能被浏览器丢掉），下次打开再并回去
 const PENDING_KEY = userKey('linespeed-pending');
@@ -35,23 +37,34 @@ const store = idb.get('kv', userKey('linespeed')).then((value) => ({ ...empty(),
 let data = empty();
 const recordsLoaded = store.then((value) => {
   data = value;
+  // 上次离开时没写进去的：按服务器合并（不整份替换，免得盖掉别的页面后来写进去的）
   const pending = takePending();
-  if (pending?.records && pending.at > (data.savedAt || 0)) { data = { ...empty(), ...pending.records }; save(); }
+  if (pending?.records) { data = mergeStores(data, pending.records); save(); }
   return pending;
 });
 
-function writeRecords() {
-  saveTimer = 0;
-  const now = Date.now();
-  data.savedAt = now;
+function pruneRecords(now) {
   for (const [host, record] of Object.entries(data.hosts)) if (now - record.at > RECORD_TTL) delete data.hosts[host];
   for (const [host, entry] of Object.entries(data.map)) if (now - entry.at > MAP_TTL) delete data.map[host];
   for (const name of ['serial', 'native']) for (const [host, until] of Object.entries(data[name])) if (until < now) delete data[name][host];
-  idb.set('kv', userKey('linespeed'), data).catch(() => {});
+}
+
+/** 写进 IndexedDB：先读出别的页面写进去的，按服务器合并再写，不整份覆盖。 */
+function writeRecords() {
+  saveTimer = 0;
+  const version = recordsVersion;
+  idb.get('kv', userKey('linespeed')).catch(() => null).then((stored) => {
+    data = mergeStores(stored, data);
+    const now = Date.now();
+    pruneRecords(now);
+    data.savedAt = now;
+    return idb.set('kv', userKey('linespeed'), data);
+  }).then(() => { recordsWritten = Math.max(recordsWritten, version); }).catch(() => {});
 }
 
 /** 攒一会儿再写（播放时每 30 秒记一次，连着的几次合成一次写入）。离开页面前用 flush 立即写。 */
 function save() {
+  recordsVersion++;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(writeRecords, 800);
 }
@@ -64,10 +77,10 @@ export function noteHost(playlistUrl, segmentHost) {
   save();
 }
 
-/** 记一次测量（实测或试下）。 */
-export function recordSpeed(segmentHost, ratio, playlistUrl = '') {
+/** 记一次测量。kind：'play' 播放时边播边量的实测，'probe' 试下（实测比试下可信，见 mergeRecord）。 */
+export function recordSpeed(segmentHost, ratio, playlistUrl = '', kind = 'play') {
   if (!segmentHost || !(ratio > 0)) return;
-  data.hosts[segmentHost] = mergeRecord(data.hosts[segmentHost], ratio, Date.now());
+  data.hosts[segmentHost] = mergeRecord(data.hosts[segmentHost], ratio, Date.now(), kind);
   if (playlistUrl) noteHost(playlistUrl, segmentHost);
   save();
 }
@@ -99,27 +112,33 @@ let saved = null;
 const savedChecks = idb.get('cache', userKey('linecheck')).then((value) => { saved = value || {}; }).catch(() => { saved = {}; })
   .then(() => recordsLoaded).then((pending) => {
     // 上次离开时还没写进去的检查结果：按地址取新的那份
-    let changed = false;
-    for (const [url, item] of Object.entries(pending?.checks || {})) {
-      if (!saved[url] || item.at > saved[url].at) { saved[url] = item; changed = true; }
-    }
-    if (changed) { clearTimeout(checkSaveTimer); checkSaveTimer = setTimeout(writeChecks, 800); }
+    if (!pending?.checks || !Object.keys(pending.checks).length) return;
+    saved = mergeChecks(saved, pending.checks);
+    checksVersion++;
+    clearTimeout(checkSaveTimer);
+    checkSaveTimer = setTimeout(writeChecks, 800);
   });
 /** 本机记录读好以后才能用同步的查询（ratioFor、cachedCheck 等）。页面开头 await 一次就行。 */
 export const ready = Promise.all([recordsLoaded, savedChecks]);
-let checkSaveTimer = 0;
+let checkSaveTimer = 0, checksVersion = 0, checksWritten = 0;
 
+/** 写进 IndexedDB：和别的页面写进去的按地址合并，不整份覆盖。 */
 function writeChecks() {
   checkSaveTimer = 0;
-  const now = Date.now();
-  for (const [url, item] of Object.entries(saved)) if (now - item.at > CHECK_TTL) delete saved[url];
-  idb.set('cache', userKey('linecheck'), saved).catch(() => {});
+  const version = checksVersion;
+  idb.get('cache', userKey('linecheck')).catch(() => null).then((stored) => {
+    saved = mergeChecks(stored, saved);
+    const now = Date.now();
+    for (const [url, item] of Object.entries(saved)) if (now - item.at > CHECK_TTL) delete saved[url];
+    return idb.set('cache', userKey('linecheck'), saved);
+  }).then(() => { checksWritten = Math.max(checksWritten, version); }).catch(() => {});
 }
 
 function persistCheck(result) {
   if (!saved || result.status === 'unknown') return;
   const { segments, ads, ...plain } = result;
   saved[result.url] = plain;
+  checksVersion++;
   clearTimeout(checkSaveTimer);
   checkSaveTimer = setTimeout(writeChecks, 800);
 }
@@ -129,8 +148,10 @@ function persistCheck(result) {
  * 页面关闭时浏览器可能丢掉 IndexedDB 的写入，所以同时同步写一份到 localStorage，下次打开时并回去。
  */
 export function flush() {
-  if (!saveTimer && !checkSaveTimer) return;
-  try { localStorage.setItem(PENDING_KEY, JSON.stringify({ at: Date.now(), records: data, checks: saved || {} })); } catch { /* 存不了就只靠 IndexedDB */ }
+  // 还有没确认写进去的（包括已经在写、还没写完的）
+  const records = recordsVersion !== recordsWritten, checks = checksVersion !== checksWritten;
+  if (!records && !checks) return;
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify({ at: Date.now(), records: records ? data : null, checks: checks ? saved : null })); } catch { /* 存不了就只靠 IndexedDB */ }
   if (saveTimer) { clearTimeout(saveTimer); writeRecords(); }
   if (checkSaveTimer) { clearTimeout(checkSaveTimer); writeChecks(); }
 }
@@ -272,8 +293,15 @@ async function runCheck(url, { signal, segment, corsMatters }) {
 // ---------- 试下 ----------
 
 /**
- * 像播放一样同时下中间 3 段，最多 1.5 MB，返回倍速（测不出来是 0），并记下来。
- * 被 signal 取消时抛出 AbortError。
+ * 试下一条线路，返回倍速（测不出来是 0），并记下来。被 signal 取消时抛出 AbortError。
+ *
+ * 只下 1.5 MB 就算的老办法测不准：新连接要握手、一开始跑不快，量出来偏低好几倍；
+ * 服务器不告诉文件大小时只能靠"恰好下完的那一段"算，碰上 CDN 缓存里的一段又会高出好几倍。现在：
+ * 1. 先完整下一段"热身"（不计时）：连接建好、提起速来，也知道了这条线路的码率；
+ * 2. 再像播放一样同时下后面 3 段，计时，最多 3.5 MB；
+ * 3. 倍速 = 计时那段时间的下载速度 ÷ 码率（码率用下完的段算）。
+ * 热身和计时各自限时 15 秒。热身那一段 15 秒都没下完的，倍速一定低于"段长 ÷ 15 秒"，按这个记（会卡），
+ * 不当成测不出来——测不出来的线路排在偏慢的前面，慢线路反而会被排上去。
  */
 export async function probe(url, { signal, corsMatters = true, budget = PROBE_BYTES } = {}) {
   let info = memory.get(url);
@@ -282,29 +310,43 @@ export async function probe(url, { signal, corsMatters = true, budget = PROBE_BY
     if (info.segments) memory.set(url, { ...info, ttfb: memory.get(url)?.ttfb || 0 });
   }
   if (info.status !== 'ok' || !info.segments?.length) return 0;
-  const picks = middleSegments(info.segments, PROBE_SEGMENTS, info.ads);
+  const [warm, ...timed] = middleSegments(info.segments, PROBE_SEGMENTS + 1, info.ads);
+  if (!warm || !timed.length) return 0;
   const controller = new AbortController();
-  let stopped = '', total = 0;
+  let stopped = '';
   const stop = (why) => { stopped ||= why; controller.abort(); };
-  const timer = setTimeout(() => stop('timeout'), PROBE_TIMEOUT);
+  let timer = setTimeout(() => stop('warm-timeout'), WARM_TIMEOUT);
   const onAbort = () => stop('cancel');
   signal?.addEventListener('abort', onAbort, { once: true });
-  const parts = picks.map((s) => ({ duration: s.duration, bytes: 0, total: 0, complete: false }));
-  const started = performance.now();
-  let endedAt = 0;
+  // 下完一段返回字节数；onBytes 返回 true 时停下（返回 null）
+  const download = async (segment, onBytes) => {
+    const response = await fetch(segment.url, { credentials: 'omit', mode: 'cors', cache: 'no-store', signal: controller.signal }); // 不用缓存，量的是网速
+    if (!response.ok) throw Object.assign(new Error('HTTP'), { status: response.status });
+    const reader = response.body.getReader();
+    let bytes = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return bytes;
+      bytes += value.length;
+      if (onBytes(value.length)) return null;
+    }
+  };
+  const completed = []; // 下完的段：{ bytes, duration }，算码率用
+  let timedBytes = 0, startedAt = 0, endedAt = 0;
   try {
-    await Promise.all(picks.map(async (s, i) => {
-      const response = await fetch(s.url, { credentials: 'omit', mode: 'cors', cache: 'no-store', signal: controller.signal }); // 不用缓存，量的是网速
-      if (!response.ok) throw Object.assign(new Error('HTTP'), { status: response.status });
-      parts[i].total = Number(response.headers.get('Content-Length')) || 0;
-      const reader = response.body.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) { parts[i].complete = true; break; }
-        parts[i].bytes += value.length;
-        total += value.length;
-        if (total >= budget) { endedAt = performance.now(); stop('budget'); break; }
-      }
+    completed.push({ bytes: await download(warm, () => false), duration: warm.duration });
+    clearTimeout(timer);
+    timer = setTimeout(() => stop('timeout'), TIMED_TIMEOUT);
+    startedAt = performance.now();
+    await Promise.all(timed.map(async (segment) => {
+      const bytes = await download(segment, (n) => {
+        timedBytes += n;
+        if (timedBytes < budget) return false;
+        endedAt ||= performance.now();
+        stop('budget');
+        return true;
+      });
+      if (bytes != null) completed.push({ bytes, duration: segment.duration });
     }));
   } catch (error) {
     if (stopped === 'cancel') throw Object.assign(new Error('取消'), { name: 'AbortError' });
@@ -313,9 +355,16 @@ export async function probe(url, { signal, corsMatters = true, budget = PROBE_BY
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
   }
-  const ms = (endedAt || performance.now()) - started;
-  const ratio = total > 50e3 ? probeRatio(parts, ms) : 0;
-  if (ratio > 0) recordSpeed(info.host, ratio, url);
+  if (stopped === 'warm-timeout') {
+    // 热身那一段 15 秒都没下完：至少慢到这个程度
+    const ratio = warm.duration / (WARM_TIMEOUT / 1000);
+    recordSpeed(info.host, ratio, url, 'probe');
+    return ratio;
+  }
+  if (!startedAt) return 0;
+  const ms = (endedAt || performance.now()) - startedAt;
+  const ratio = timedBytes > 200e3 ? probeRatio({ bytes: timedBytes, ms, completed }) : 0;
+  if (ratio > 0) recordSpeed(info.host, ratio, url, 'probe');
   return ratio;
 }
 

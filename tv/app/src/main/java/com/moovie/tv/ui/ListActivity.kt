@@ -46,16 +46,19 @@ class ListActivity : BaseActivity() {
         val status = findViewById<TextView>(R.id.status)
         findViewById<TextView>(R.id.clock).text = SimpleDateFormat("HH:mm", Locale.US).format(Date())
         name.text = intent.getStringExtra(EXTRA_TITLE) ?: "片单"
-        status.text = "正在读取…"
+        status.text = ""
+        showLoading(true)
         lifecycleScope.launch {
             val detail = try {
                 TvApi.list(intent.getStringExtra(EXTRA_SLUG) ?: "")
             } catch (e: SignedOutException) {
                 signedOut(); return@launch
             } catch (e: Exception) {
+                showLoading(false)
                 status.text = "读取失败：${NetError.describe(e).text}"
                 return@launch
             }
+            showLoading(false)
             name.text = detail.list.title
             sub.text = listOf("${detail.items.size} 部", "${detail.list.author} 整理".takeIf { detail.list.author.isNotBlank() }, detail.description.ifBlank { null })
                 .filterNotNull().joinToString(" · ")

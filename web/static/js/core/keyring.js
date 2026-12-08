@@ -28,7 +28,8 @@ async function request(options = {}) {
       return data;
     } };
   } catch {
-    throw new Error(controller.signal.aborted ? '账号同步请求超时，未能确认结果，请重试。' : '账号同步连接失败，请检查网络后重试。');
+    // temporary：网络不好、超时这类过一会儿就好的失败。后台同步（app.js）遇到它不挂提示，等网络恢复再试
+    throw Object.assign(new Error(controller.signal.aborted ? '账号同步请求超时，未能确认结果，请重试。' : '账号同步连接失败，请检查网络后重试。'), { temporary: true });
   } finally { clearTimeout(timer); }
 }
 
@@ -39,7 +40,8 @@ async function remoteError(response) {
     429: '保存太频繁，请稍后重试。',
   };
   const message = messages[response.status] ?? (response.status >= 500 ? '服务器暂时无法保存账号配置，请稍后重试。' : '账号配置保存失败，请刷新页面后重试。');
-  throw new Error(message);
+  // 服务器忙（5xx）、太频繁（429）也是过一会儿就好的
+  throw Object.assign(new Error(message), { temporary: response.status >= 500 || response.status === 429 });
 }
 
 async function fetchRemote() {

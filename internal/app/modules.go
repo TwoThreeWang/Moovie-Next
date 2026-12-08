@@ -24,19 +24,28 @@ type moduleMap struct {
 	hash string        // 这几段内联脚本的哈希（空格分隔），加进 CSP 才能执行
 	// pages 是每个页面脚本（如 "pages/home.js"）还需要预加载的模块（带版本号的地址），已经在 head 里的不重复。
 	pages map[string][]string
+	// signedIn 是登录后每个页面都要用的模块：app.js 打开页面就在后台同步账号（import('./core/keyring.js')），
+	// 预加载以后网络不好时也多半已经下载好了，不会因为"同步用的代码没下载下来"而失败。
+	signedIn []string
 }
 
-// preload 返回这些页面脚本需要额外预加载的模块地址。
-func (m moduleMap) preload(scripts []string) []string {
+// preload 返回这些页面脚本需要额外预加载的模块地址；登录后再加上账号同步要用的模块。
+func (m moduleMap) preload(scripts []string, signedIn bool) []string {
 	seen := map[string]bool{}
 	list := []string{}
-	for _, script := range scripts {
-		for _, url := range m.pages[script] {
+	add := func(urls []string) {
+		for _, url := range urls {
 			if !seen[url] {
 				seen[url] = true
 				list = append(list, url)
 			}
 		}
+	}
+	for _, script := range scripts {
+		add(m.pages[script])
+	}
+	if signedIn {
+		add(m.signedIn)
 	}
 	return list
 }
@@ -155,6 +164,12 @@ func buildModuleMap(version string) (moduleMap, error) {
 			}
 		}
 	}
+	var signedIn []string
+	for _, module := range append([]string{"core/keyring.js"}, dependencies(graph, "core/keyring.js")...) {
+		if url := versioned(module); url != "" && !common[module] {
+			signedIn = append(signedIn, url)
+		}
+	}
 	head.WriteString(`<script type="speculationrules">` + speculationRules + "</script>\n")
-	return moduleMap{pages: pages, head: template.HTML(head.String()), hash: scriptHash([]byte(imageGuard)) + " " + scriptHash(encoded) + " " + scriptHash([]byte(speculationRules))}, nil
+	return moduleMap{pages: pages, signedIn: signedIn, head: template.HTML(head.String()), hash: scriptHash([]byte(imageGuard)) + " " + scriptHash(encoded) + " " + scriptHash([]byte(speculationRules))}, nil
 }

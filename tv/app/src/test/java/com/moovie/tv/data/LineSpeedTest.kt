@@ -54,12 +54,30 @@ class LineSpeedTest {
         val now = 1_000_000_000_000L
         assertEquals(LineSpeed.Record(2.0, now), LineSpeed.merge(null, 2.0, now))
         assertEquals(LineSpeed.Record(3.0, now), LineSpeed.merge(LineSpeed.Record(2.0, now - 1000), 4.0, now))
+        assertEquals(LineSpeed.Record(3.0, now, live = false), LineSpeed.merge(LineSpeed.Record(2.0, now - 1000, live = false), 4.0, now, live = false))
         assertEquals(LineSpeed.Record(4.0, now), LineSpeed.merge(LineSpeed.Record(2.0, now - LineSpeed.RECORD_TTL_MS - 1), 4.0, now))
         assertEquals(LineSpeed.Record(2.0, now), LineSpeed.merge(LineSpeed.Record(2.0, now), 0.0, now))
         assertNull(LineSpeed.merge(null, 0.0, now))
         assertEquals("记录有上限", LineSpeed.Record(LineSpeed.MAX_RATIO, now), LineSpeed.merge(null, 1530.0, now))
         assertEquals(2.0, LineSpeed.fresh(LineSpeed.Record(2.0, now - 1000), now), 0.0)
         assertEquals(0.0, LineSpeed.fresh(LineSpeed.Record(2.0, now - LineSpeed.RECORD_TTL_MS - 1), now), 0.0)
+    }
+
+    @Test fun liveBeatsProbe() {
+        val now = 1_000_000_000_000L
+        val played = LineSpeed.Record(8.8, now - 1000)
+        assertEquals("有实测时试下不改它", played, LineSpeed.merge(played, 48.0, now, live = false))
+        assertEquals("实测直接换掉试下", LineSpeed.Record(8.8, now), LineSpeed.merge(LineSpeed.Record(48.0, now - 1000, live = false), 8.8, now))
+        assertEquals("实测过期了，试下可以换上", LineSpeed.Record(3.0, now, live = false),
+            LineSpeed.merge(LineSpeed.Record(8.8, now - LineSpeed.RECORD_TTL_MS - 1), 3.0, now, live = false))
+    }
+
+    @Test fun fastLinesShowAsTenPlus() {
+        assertEquals("10+ 倍速", LineSpeed.label(ratio = 48.0).text)
+        assertEquals("10.0 倍速", LineSpeed.label(ratio = 9.96).text)
+        val sorted = listOf("a" to Info(ratio = 12.0, order = 0), "b" to Info(ratio = 48.0, order = 1), "c" to Info(ratio = 9.0, order = 2))
+            .sortedWith { x, y -> LineSpeed.ORDER.compare(x.second, y.second) }.map { it.first }
+        assertEquals(listOf("a", "b", "c"), sorted)
     }
 
     @Test fun hosts() {
@@ -88,14 +106,12 @@ class LineSpeedTest {
     }
 
     @Test fun probeRatio() {
-        val parts = listOf(
-            LineSpeed.Part(1_000_000, 1_000_000, 6.0, true),
-            LineSpeed.Part(500_000, 1_000_000, 6.0, false),
-            LineSpeed.Part(300_000, 0, 6.0, false),
-        )
-        assertEquals(3.0, LineSpeed.probeRatio(parts, 3000), 1e-9)
-        assertEquals(0.0, LineSpeed.probeRatio(parts, 0), 0.0)
-        assertEquals(0.0, LineSpeed.probeRatio(emptyList(), 1000), 0.0)
+        // 热身段 1 MB / 4 秒 → 码率 250 KB/秒；计时 2 秒下了 3 MB → 1.5 MB/秒 → 6 倍速
+        val completed = listOf(LineSpeed.Done(1_000_000, 4.0))
+        assertEquals(6.0, LineSpeed.probeRatio(3_000_000, 2000, completed), 1e-9)
+        assertEquals("服务器不告诉大小、计时的段没下完也能算", 4.0, LineSpeed.probeRatio(1_000_000, 1000, completed), 1e-9)
+        assertEquals(0.0, LineSpeed.probeRatio(3_000_000, 0, completed), 0.0)
+        assertEquals("一段都没下完：不知道码率", 0.0, LineSpeed.probeRatio(3_000_000, 2000, emptyList()), 0.0)
     }
 
     @Test fun busyMeterCountsOverlapOnce() {

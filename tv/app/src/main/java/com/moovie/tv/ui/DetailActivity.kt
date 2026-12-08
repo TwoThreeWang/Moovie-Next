@@ -56,10 +56,15 @@ class DetailActivity : BaseActivity() {
         val source = Config.source(intent.getStringExtra(EXTRA_SOURCE) ?: "")
         val id = intent.getStringExtra(EXTRA_VOD) ?: ""
         if (source == null) { toast("找不到这个资源站，可能配置改过了"); finish(); return }
-        findViewById<TextView>(R.id.source).text = "正在读取…"
+        // 读到之前按钮是空的、选集一行也是空的：先藏起来（藏起来的也拿不到焦点），读到了 bind 再显示；读取失败就一直藏着
+        findViewById<View>(R.id.btnPlay).visibility = View.INVISIBLE
+        findViewById<View>(R.id.btnRestart).visibility = View.GONE
+        findViewById<View>(R.id.eps).visibility = View.INVISIBLE
+        showLoading(true)
         lifecycleScope.launch {
             val result = runCatching { Repo.detail(source, id) }
             val v = result.getOrNull()
+            showLoading(false)
             if (v == null) {
                 val why = result.exceptionOrNull()?.let { NetError.describe(it).text } ?: "资源站里没有这一部了"
                 findViewById<TextView>(R.id.source).text = "读取失败：$why"
@@ -98,6 +103,7 @@ class DetailActivity : BaseActivity() {
     private fun bindButtons() {
         val r = resume
         val playButton = findViewById<TextView>(R.id.btnPlay)
+        playButton.visibility = View.VISIBLE
         val restartButton = findViewById<TextView>(R.id.btnRestart)
         playButton.text = when {
             r != null -> "▶  继续播放 · ${if (vod.isSeries) r.episodeLabel + " · " else ""}剩 ${r.leftMinutes} 分钟"

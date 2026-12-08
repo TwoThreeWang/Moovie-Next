@@ -30,6 +30,11 @@ abstract class BaseActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /** 屏幕正中的加载转圈（布局里 id 为 loading 的那个，没有就不管）：整页还没有内容时用。 */
+    fun showLoading(on: Boolean) {
+        (findViewById<View>(com.moovie.tv.R.id.loading) as View?)?.visibility = if (on) View.VISIBLE else View.GONE
+    }
+
     /** 凭证失效：清掉本机账号，回到扫码页。 */
     fun signedOut() {
         com.moovie.tv.data.Account.clear(this)

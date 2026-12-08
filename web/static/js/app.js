@@ -547,8 +547,24 @@ try { maybeShowInstallTip(); } catch { /* 提示条出错不影响页面 */ }
 
 // ---------- 账号同步 ----------
 // 别的设备改了订阅地址（或者这台设备第一次用这个账号）：在后台同步过来。每 5 分钟最多查一次。
+//
+// 网络不好时：同步要用的代码没下载下来（浏览器给 TypeError，Safari 报 "Importing a module script failed."），
+// 或者同步请求断网、超时、服务器暂时忙（keyring.js 抛出的错误带 temporary 标记）。这些不是账号的问题：
+// 不挂提示，等网络恢复再同步（断网时等 online 事件；看起来连着但很慢时过一会儿再试，最多两次）。
+// 同步本身的问题（密码在其他设备改过、解密失败等）照常提示。
 if (userId()) {
-  import('./core/keyring.js').then((m) => m.syncKeyring()).catch((error) => showSyncError(error.message || '请稍后重试。'));
+  let retries = 0, waitingOnline = false;
+  const syncAccount = () => import('./core/keyring.js').then((m) => m.syncKeyring()).catch((error) => {
+    if (!(error instanceof TypeError) && !error?.temporary) { showSyncError(error.message || '请稍后重试。'); return; }
+    console.warn('账号同步：网络不好，稍后再试', error);
+    if (!navigator.onLine) {
+      if (!waitingOnline) { waitingOnline = true; addEventListener('online', () => { waitingOnline = false; syncAccount(); }, { once: true }); }
+    } else if (retries < 2) {
+      retries++;
+      setTimeout(syncAccount, 30000 * retries);
+    }
+  });
+  syncAccount();
 }
 
 // ---------- 后台：反馈列表按锚点展开 ----------

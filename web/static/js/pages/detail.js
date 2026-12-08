@@ -155,6 +155,7 @@ async function probeTop() {
 }
 // 离开页面：停止试下；检查结果和测到的速度立即存下来，进播放页直接用
 addEventListener('pagehide', () => { probeController?.abort(); lines.flush(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) lines.flush(); }); // 切到后台：手机上之后可能直接被关掉
 
 // ---------- 显示 ----------
 
