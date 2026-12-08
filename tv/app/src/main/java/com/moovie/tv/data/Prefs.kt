@@ -21,6 +21,10 @@ object Prefs {
     fun contribute(context: Context) = prefs(context).getBoolean("contribute", true)
     fun setContribute(context: Context, on: Boolean) = prefs(context).edit().putBoolean("contribute", on).apply()
 
+    /** 同时下载多段：播放时把后面几段视频也同时下（见 SegmentPrefetcher），资源站回应慢时能快好几倍。 */
+    fun parallelSegments(context: Context) = prefs(context).getBoolean("parallel_segments", true)
+    fun setParallelSegments(context: Context, on: Boolean) = prefs(context).edit().putBoolean("parallel_segments", on).apply()
+
     fun audioTrackSpeedDefault() = Build.VERSION.SDK_INT <= Build.VERSION_CODES.N_MR1
 
     /** 把倍速音频时间拉伸交给系统 AudioTrack：Android 7 及以下老盒子默认开启，新系统默认关闭。 */

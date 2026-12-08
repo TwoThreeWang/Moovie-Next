@@ -19,14 +19,19 @@ import com.moovie.tv.R
 import com.moovie.tv.data.Config
 import com.moovie.tv.data.Finder
 import com.moovie.tv.data.Found
+import com.moovie.tv.data.Episode
 import com.moovie.tv.data.Issue
+import com.moovie.tv.data.LineCheck
+import com.moovie.tv.data.LineSpeed
 import com.moovie.tv.data.Match
+import com.moovie.tv.data.SpeedStore
 import com.moovie.tv.net.MediaDetail
 import com.moovie.tv.net.NetError
 import com.moovie.tv.net.PositionInfo
 import com.moovie.tv.net.SignedOutException
 import com.moovie.tv.net.TvApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -35,8 +40,13 @@ import java.util.Locale
 /**
  * 作品详情（登录后，设计稿 tv/design-demos/detail.html）：资料来自影牛，片源在各个资源站里现找（Finder）。
  * 开页焦点在主按钮上，按 OK 直接播；按 ↓ 进选集。
- * 片源不让人挑：默认用最先找到的（一般也最快），集数更全的源后到时，在还没碰选集之前换过去。
+ * 片源不让人挑（遥控器在一长串源里挑太累）：默认用排第一的，在还没碰选集之前会跟着更好的结果换过去。
  * 播放时在「线路」面板里能换到任何一个找到的片源。超过 30 集的按「1–30」「31–60」分段，焦点停在分段上就切换。
+ *
+ * 片源按速度排（规则见 LineSpeed，和网页详情页一样）：
+ * - 找到的片源都检查一次：要看的那一集，读清单、打开一段视频，看能不能播、视频服务器回应快不快；
+ * - 有速度记录（以前播过或测过）的按倍速排；剧集没有要看的那一集的往后排；都一样时集数多的在前；
+ * - 排在前面又没有速度记录的，最多 3 个，逐个试下（每个最多 1.5 MB）。停留 3 秒以上才开始，进播放器就停。
  */
 class MediaActivity : BaseActivity() {
     companion object {
@@ -54,6 +64,15 @@ class MediaActivity : BaseActivity() {
     private var touched = false // 碰过选集以后，不再自动换片源（免得选集在手底下变）
     private var page = 0
     private var finder: Job? = null
+    private var lastList: List<Found> = emptyList() // 所有资源站的结果（包括没找到的）
+    private var sourceCount = 0
+
+    // 测速
+    private val checking = HashSet<String>() // 已经开始检查的片源
+    private var pendingChecks = 0
+    private var ranked = false
+    private var prober: Job? = null
+    private var checkRound = 0
 
     private lateinit var episodes: HorizontalGridView
     private lateinit var header: LinearLayout
@@ -76,8 +95,14 @@ class MediaActivity : BaseActivity() {
         findViewById<View>(R.id.eps).visibility = View.INVISIBLE
         findViewById<View>(R.id.btnRestart).visibility = View.GONE
         if (Config.current == null) Config.load(this)
+        SpeedStore.init(this)
         status.text = "正在读取…"
         load(first = true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        prober?.cancel() // 进播放器或离开就停止试下
     }
 
     override fun onRestart() {
@@ -97,7 +122,8 @@ class MediaActivity : BaseActivity() {
                 return@launch
             }
             media = m
-            if (first) { bindInfo(m); startFinding(m) } else { bindButtons(); episodes.adapter?.notifyDataSetChanged() }
+            // 从播放器回来：刚播过的线路有了新的实测速度，状态行跟着更新（片源不在这时自动换，免得刚看的源被换掉）
+            if (first) { bindInfo(m); startFinding(m) } else { bindButtons(); updateStatus(); episodes.adapter?.notifyDataSetChanged() }
         }
     }
 
@@ -159,6 +185,13 @@ class MediaActivity : BaseActivity() {
         if (sources.isEmpty()) { status.text = "还没有播放源：在手机网页的「设置 → 播放源」添加后重新扫码"; return }
         found = emptyList()
         findDone = false
+        lastList = emptyList()
+        sourceCount = sources.size
+        checking.clear()
+        pendingChecks = 0
+        ranked = false
+        checkRound++
+        prober?.cancel()
         Finder.publish(m.id, emptyList(), false)
         status.text = "正在 ${sources.size} 个资源站里找这部片…"
         bindButtons()
@@ -167,43 +200,120 @@ class MediaActivity : BaseActivity() {
             Finder.find(m.wanted, sources) { list, done ->
                 found = list.filter { it.vod != null }
                 findDone = done
+                lastList = list
                 Finder.publish(m.id, found, done)
-                val ok = found.size
-                status.text = when {
-                    ok > 0 && !done -> "找到 $ok 个片源，还在找…（${list.size}/${sources.size}）"
-                    ok > 1 -> "找到 $ok 个片源，默认用最快的那个；播放时按 ↓ 在「线路」里可以换"
-                    ok == 1 -> "找到 1 个片源"
-                    done -> "你的资源站里没有找到这部${hiddenReason(list)}"
-                    else -> "正在资源站里找这部片…（${list.size}/${sources.size}）"
-                }
-                if (ok > 0) chooseSource()
+                if (found.isNotEmpty()) chooseSource()
+                updateStatus()
                 bindButtons()
+                checkFound()
+                afterChecks()
             }
+        }
+    }
+
+    private fun updateStatus() {
+        val ok = found.size
+        val chosen = found.getOrNull(selected)
+        val speed = chosen?.let { SpeedStore.ratioFor(urlFor(it)) }?.takeIf { it > 0 }?.let { "（${LineSpeed.speedText(it)}）" } ?: ""
+        status.text = when {
+            ok > 0 && !findDone -> "找到 $ok 个片源，还在找…（${lastList.size}/$sourceCount）"
+            ok > 1 -> "找到 $ok 个片源，默认用「${chosen?.source?.name}」$speed；播放时按 ↓ 在「线路」里可以换"
+            ok == 1 -> "找到 1 个片源$speed"
+            findDone -> "你的资源站里没有找到这部${hiddenReason(lastList)}"
+            else -> "正在资源站里找这部片…（${lastList.size}/$sourceCount）"
         }
     }
 
     private fun hiddenReason(list: List<Found>): String =
         if (list.any { it.error.isNotEmpty() }) "（有 ${list.count { it.error.isNotEmpty() }} 个资源站没连上）" else ""
 
+    private fun count(f: Found) = f.vod?.lines?.firstOrNull()?.episodes?.size ?: 0
+
+    /** 这个片源第一条线路里要看的那一集：剧集按账号里的集数对（接着看的那集，没看过是第 1 集），对不上返回 null。 */
+    private fun targetEpisode(f: Found): Episode? {
+        val m = media ?: return null
+        val line = f.vod?.lines?.firstOrNull() ?: return null
+        if (m.isMovie || isShow || line.episodes.size <= 1) return line.episodes.firstOrNull() // 综艺的期号对齐复杂，只用来测服务器
+        val want = lastWatched()?.episode ?: 1
+        val at = Match.numberEpisodes(line.episodes.map { it.label }).indexOf(want)
+        return line.episodes.getOrNull(at)
+    }
+
+    /** 检查、测速用的地址：要看的那一集，没有就用第一集（只用来测服务器）。 */
+    private fun urlFor(f: Found): String = (targetEpisode(f) ?: f.vod?.lines?.firstOrNull()?.episodes?.firstOrNull())?.url.orEmpty()
+
+    /** 片源按速度排好的顺序。都一样时集数多的在前（综艺比的也是第一条线路的条数），再按找到的先后。 */
+    private fun rankedFound(): List<Found> {
+        val m = media
+        val byCount = found.withIndex().sortedByDescending { count(it.value) }.map { it.value.source.key }
+        val infos = found.associate { f ->
+            val check = LineCheck.cached(urlFor(f))
+            f.source.key to LineSpeed.Info(
+                dead = check?.status == LineCheck.Status.DEAD,
+                missing = m != null && !m.isMovie && !isShow && targetEpisode(f) == null,
+                ratio = SpeedStore.ratioFor(urlFor(f)),
+                ttfb = check?.ttfb ?: 0,
+                order = byCount.indexOf(f.source.key),
+            )
+        }
+        return found.sortedWith { a, b -> LineSpeed.ORDER.compare(infos.getValue(a.source.key), infos.getValue(b.source.key)) }
+    }
+
     /**
-     * 选片源：先用最先找到的；还没碰过选集时，集数更全的源到了就换过去。
-     * 综艺比的是能认出来的期数（去掉片段）。
+     * 选片源：用排第一的。碰过选集以后不再自动换（免得选集在手底下变）。
+     * 结果陆续回来、检查和试下做完时都会再排一次。
      */
     private fun chooseSource() {
-        val m = media ?: return
+        if (found.isEmpty()) return
         val current = found.firstOrNull { it.source.key == sourceKey }
-        val best = if (m.isMovie) current ?: found.first() else {
-            fun count(f: Found) = f.vod?.lines?.firstOrNull()?.episodes?.size ?: 0
-            val richest = found.maxByOrNull { count(it) }!!
-            when {
-                current == null -> if (findDone) richest else found.first()
-                !touched && count(richest) > count(current) -> richest
-                else -> current
-            }
-        }
+        val best = if (current != null && touched) current else rankedFound().first()
         if (best.source.key == sourceKey) return
         sourceKey = best.source.key
         showEpisodes()
+    }
+
+    /** 新找到的片源：检查一次（LineCheck 自己限制同时几条）。 */
+    private fun checkFound() {
+        val round = checkRound
+        for (f in found) {
+            if (!checking.add(f.source.key)) continue
+            val url = urlFor(f)
+            if (url.isEmpty()) continue
+            pendingChecks++
+            lifecycleScope.launch {
+                runCatching { LineCheck.check(url) }
+                if (round != checkRound) return@launch
+                pendingChecks--
+                afterChecks()
+            }
+        }
+    }
+
+    /** 都找完、都查完了：排一次序，然后试下排在前面、还没有速度的。 */
+    private fun afterChecks() {
+        if (!findDone || pendingChecks > 0 || ranked || found.isEmpty()) return
+        ranked = true
+        chooseSource()
+        updateStatus()
+        bindButtons()
+        probeTop()
+    }
+
+    private fun probeTop() {
+        prober?.cancel()
+        val round = checkRound
+        prober = lifecycleScope.launch {
+            delay(3_000) // 快速翻过去的页面不试
+            var tried = 0
+            for (f in rankedFound().take(3)) {
+                val url = urlFor(f)
+                val check = LineCheck.cached(url)
+                if (url.isEmpty() || check?.status == LineCheck.Status.DEAD || SpeedStore.ratioFor(url) > 0) continue
+                val ratio = try { LineCheck.probe(url) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { 0.0 }
+                if (ratio > 0) tried++
+            }
+            if (tried > 0 && round == checkRound) { chooseSource(); updateStatus(); bindButtons() }
+        }
     }
 
     private val selected get() = found.indexOfFirst { it.source.key == sourceKey }.coerceAtLeast(0)
@@ -317,8 +427,9 @@ class MediaActivity : BaseActivity() {
             else -> numbers().getOrNull(target)?.let { n -> m.positions.filter { it.episode == n }.maxByOrNull { it.at } }
         }
         val startMs = record?.takeIf { !it.completed && it.position > 30 }?.let { (it.position * 1000).toLong() } ?: -1L
-        // 当前片源排第一，其他找到的片源跟在后面，都能在播放器里当线路换
-        val ordered = listOf(f) + found.filter { it.source.key != f.source.key }
+        // 当前片源排第一，其他找到的片源按速度跟在后面，都能在播放器里当线路换
+        prober?.cancel()
+        val ordered = listOf(f) + rankedFound().filter { it.source.key != f.source.key }
         startActivity(PlayerActivity.forMedia(this, vod.source.key, vod.id, 0, target, m.id, m.season, m.type, startMs, ordered))
     }
 

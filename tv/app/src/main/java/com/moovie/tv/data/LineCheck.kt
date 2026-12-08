@@ -1,0 +1,258 @@
+package com.moovie.tv.data
+
+import com.moovie.tv.net.Net
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/**
+ * 线路检查和测速：作品页、播放器共用。规则和数值见 LineSpeed（和网页端一样）。
+ *
+ * - 检查（check）：读播放清单，再打开中间一段视频、收到回应就断开。几 KB 到几十 KB，
+ *   看能不能播、视频实际放在哪台服务器上、服务器回应快不快。电视没有跨域限制，连不上就是真的播不了。
+ * - 试下（probe）：像播放一样同时下中间 3 段，最多 1.5 MB，量出倍速，记进 SpeedStore。什么时候试由页面决定。
+ *
+ * 请求都由电视直接发给资源站，不经过影牛。
+ */
+object LineCheck {
+    enum class Status { OK, DEAD, UNKNOWN }
+
+    data class Result(
+        val url: String,
+        val at: Long,
+        val status: Status,
+        val reason: String = "",
+        val host: String = "",
+        val ttfb: Long = 0,
+        val segments: List<LineSpeed.Segment>? = null,
+        val ads: List<Pair<Double, Double>> = emptyList(),
+    )
+
+    private const val TIMEOUT_S = 8L
+    private const val PROBE_TIMEOUT_MS = 20_000L
+    private val results = ConcurrentHashMap<String, Result>()
+    private val heads = HashMap<String, Pair<Long, Deferred<Long>>>() // 视频服务器 → (开始时间, 回应时间)：10 分钟内只碰一次。用 synchronized(heads) 保护
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val gate = Semaphore(4) // 同时最多检查 4 条
+
+    /** 10 分钟内的检查结果，没有是 null。 */
+    fun cached(url: String): Result? = results[url]?.takeIf { System.currentTimeMillis() - it.at < LineSpeed.CHECK_TTL_MS }
+
+    private class HttpError(val code: Int) : IOException("HTTP $code")
+
+    /** OkHttp 的请求挂起等待；协程取消时取消请求。 */
+    private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onResponse(call: Call, response: Response) { cont.resume(response) { response.close() } }
+            override fun onFailure(call: Call, e: IOException) { if (cont.isActive) cont.resumeWithException(e) }
+        })
+    }
+
+    /**
+     * 响应看起来是文字（报错页、JSON、XML、空的），不是视频文件。
+     * 视频文件开头有不可见字符（MP4 开头是 \0，TS 是同步字节后跟二进制），解码成文字会有 \0、控制字符或乱码。
+     */
+    internal fun looksLikeText(contentType: String?, prefix: String): Boolean {
+        val type = contentType.orEmpty().lowercase(java.util.Locale.ROOT)
+        if (type.startsWith("text/") || "json" in type || "xml" in type || "html" in type || "javascript" in type) return true
+        val head = prefix.trimStart()
+        if (head.isEmpty() || head[0] == '<' || head[0] == '{' || head[0] == '[') return true
+        return head.none { it == '\u0000' || it == '\uFFFD' || (it.isISOControl() && it != '\n' && it != '\r' && it != '\t') }
+    }
+
+    private fun request(url: String) = Request.Builder().url(url).header("User-Agent", Net.PLAYBACK_USER_AGENT).build()
+
+    private fun reasonOf(e: Throwable, what: String) = when (e) {
+        is HttpError -> "${what}返回 HTTP ${e.code}"
+        is InterruptedIOException -> "${what}超时"
+        else -> "${what}连不上"
+    }
+
+    /**
+     * 检查一条线路。segment 为 false 时只读清单（几 KB）；之后再以 segment = true 调用会接着碰视频段。
+     * 被取消时抛出 CancellationException，不记结果。
+     */
+    suspend fun check(url: String, segment: Boolean = true): Result {
+        cached(url)?.let { if (it.status != Status.OK || it.ttfb != 0L || !segment) return it }
+        val result = gate.withPermit { withContext(Dispatchers.IO) { inspect(url, segment) } }
+        results[url] = result
+        return result
+    }
+
+    private suspend fun inspect(url: String, segment: Boolean): Result {
+        val now = System.currentTimeMillis()
+        if (url.toHttpUrlOrNull() == null) return Result(url, now, Status.DEAD, "地址不对")
+        var segments = results[url]?.segments
+        var ads = results[url]?.ads.orEmpty()
+        if (segments == null) {
+            // 先打开地址：是播放清单就读下来；是视频文件（MP4 等）就看能不能打开
+            val started = System.nanoTime()
+            val (text, finalUrl) = try {
+                val call = Net.client.newCall(request(url)).apply { timeout().timeout(TIMEOUT_S, TimeUnit.SECONDS) }
+                call.await().use { response ->
+                    if (!response.isSuccessful) throw HttpError(response.code)
+                    val prefix = runCatching { response.peekBody(512).string() }.getOrDefault("")
+                    val type = response.header("Content-Type")
+                    when (com.moovie.tv.ui.detectHls(type, prefix)) {
+                        true -> {} // 播放清单：往下读
+                        false -> { // 服务器说是音视频文件（MP4 等）：能打开就算能播
+                            val ttfb = (System.nanoTime() - started) / 1_000_000
+                            return Result(url, now, Status.OK, host = LineSpeed.hostOf(response.request.url.toString()), ttfb = ttfb.coerceAtLeast(1))
+                        }
+                        null -> {
+                            // 说不清是什么：资源站常把失效链接换成一个 200 的网页或 JSON 报错，这种算播不了；
+                            // 其他（没写类型的二进制文件）当作视频文件
+                            if (looksLikeText(type, prefix)) return Result(url, now, Status.DEAD, "链接打开的不是视频（可能已经失效）")
+                            val ttfb = (System.nanoTime() - started) / 1_000_000
+                            return Result(url, now, Status.OK, host = LineSpeed.hostOf(response.request.url.toString()), ttfb = ttfb.coerceAtLeast(1))
+                        }
+                    }
+                    (response.body?.string().orEmpty()) to response.request.url.toString()
+                }
+            } catch (e: IOException) {
+                return Result(url, now, Status.DEAD, reasonOf(e, "播放地址"))
+            }
+            var playlist = text to finalUrl
+            if (AdSkip.isMaster(text)) {
+                val variant = AdSkip.pickVariant(text, finalUrl) ?: return Result(url, now, Status.DEAD, "清单里没有视频")
+                playlist = try {
+                    Net.client.newCall(request(variant)).apply { timeout().timeout(TIMEOUT_S, TimeUnit.SECONDS) }.await().use { response ->
+                        if (!response.isSuccessful) throw HttpError(response.code)
+                        response.body?.string().orEmpty() to response.request.url.toString()
+                    }
+                } catch (e: IOException) {
+                    return Result(url, now, Status.DEAD, reasonOf(e, "清单"))
+                }
+            }
+            segments = LineSpeed.parseMedia(playlist.first, playlist.second)
+            if (segments.isEmpty()) return Result(url, now, Status.OK, host = LineSpeed.hostOf(playlist.second), ttfb = -1) // BYTERANGE 等少见格式：不细查
+            ads = runCatching { AdSkip.analyze(playlist.first, playlist.second).map { it.start to it.end } }.getOrDefault(emptyList())
+        }
+        val pick = LineSpeed.middle(segments, 1, ads).first()
+        val host = LineSpeed.hostOf(pick.url)
+        SpeedStore.noteHost(url, host)
+        val base = Result(url, now, Status.OK, host = host, segments = segments, ads = ads)
+        if (!segment) return base
+        return try {
+            base.copy(ttfb = head(pick.url, host))
+        } catch (e: IOException) {
+            base.copy(status = Status.DEAD, reason = reasonOf(e, "视频服务器"))
+        }
+    }
+
+    /**
+     * 打开一段视频，收到回应就断开：能不能连上、回应要多久（毫秒）。同一台服务器 10 分钟内只碰一次。
+     * 不用 ConcurrentHashMap.compute：它是 Android 7（API 24）才有的，Android 6 的盒子上会直接崩。
+     */
+    private suspend fun head(url: String, host: String): Long {
+        val now = System.currentTimeMillis()
+        val job = synchronized(heads) {
+            val old = heads[host]
+            if (old != null && now - old.first < LineSpeed.CHECK_TTL_MS) return@synchronized old.second
+            // 先建好、挂上"失败就删掉"再开始，免得还没挂上就已经结束
+            val created = scope.async(start = CoroutineStart.LAZY) {
+                val started = System.nanoTime()
+                Net.client.newCall(request(url)).apply { timeout().timeout(TIMEOUT_S, TimeUnit.SECONDS) }.await().use { response ->
+                    if (!response.isSuccessful) throw HttpError(response.code)
+                    ((System.nanoTime() - started) / 1_000_000).coerceAtLeast(1)
+                }
+            }
+            heads[host] = now to created
+            created.invokeOnCompletion { e -> // 失败的下次重新碰
+                if (e != null) synchronized(heads) { if (heads[host]?.second === created) heads.remove(host) }
+            }
+            created.start()
+            created
+        }
+        return job.await()
+    }
+
+    /**
+     * 像播放一样同时下中间 3 段，最多 1.5 MB，返回倍速（测不出来是 0），并记进 SpeedStore。
+     * 被取消时抛出 CancellationException。
+     */
+    suspend fun probe(url: String, budget: Long = LineSpeed.PROBE_BYTES): Double = withContext(Dispatchers.IO) {
+        val info = results[url]?.takeIf { it.segments != null }
+            ?: inspect(url, segment = false).also { r -> if (r.segments != null) results[url] = r.copy(ttfb = results[url]?.ttfb ?: 0) }
+        val segments = info.segments
+        if (info.status != Status.OK || segments.isNullOrEmpty()) return@withContext 0.0
+        val picks = LineSpeed.middle(segments, LineSpeed.PROBE_SEGMENTS, info.ads)
+        val total = AtomicLong(0)
+        val parts = Array(picks.size) { LineSpeed.Part(0, 0, picks[it].duration, false) }
+        val started = System.nanoTime()
+        val endedAt = AtomicLong(0)
+        // 整个请求（包括读数据）也限时：对方卡住时阻塞的读取不会拖得比测速上限久太多
+        val calls = picks.map { Net.client.newCall(request(it.url)).apply { timeout().timeout(PROBE_TIMEOUT_MS + 5_000, TimeUnit.MILLISECONDS) } }
+        // 下够 1.5 MB 或到时间就停：记下停的时间，取消所有请求（卡住的读取会马上抛出 IOException，当作正常停下）
+        val stopped = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun halt() { if (stopped.compareAndSet(false, true)) { endedAt.set(System.nanoTime()); calls.forEach { it.cancel() } } }
+        // supervisorScope：一段出错不会连带整个测速抛出去（错误由 awaitAll 交给下面的 catch）
+        val ok = supervisorScope {
+            // 到时间、或者外面取消了测速（播放器开始卡）：都马上停，取消请求，卡在读取里的也会立即返回
+            val timer = launch { try { delay(PROBE_TIMEOUT_MS) } finally { halt() } }
+            try {
+                picks.mapIndexed { i, s ->
+                    async {
+                        try {
+                            calls[i].await().use { response ->
+                                if (!response.isSuccessful) throw HttpError(response.code)
+                                val body = response.body ?: throw IOException("empty")
+                                val length = body.contentLength().coerceAtLeast(0)
+                                val buffer = ByteArray(32 * 1024)
+                                val stream = body.byteStream()
+                                var bytes = 0L
+                                while (!stopped.get()) {
+                                    ensureActive()
+                                    val n = stream.read(buffer)
+                                    if (n < 0) { parts[i] = LineSpeed.Part(bytes, length, s.duration, true); break }
+                                    bytes += n
+                                    parts[i] = LineSpeed.Part(bytes, length, s.duration, false)
+                                    if (total.addAndGet(n.toLong()) >= budget) halt()
+                                }
+                            }
+                        } catch (e: IOException) {
+                            if (!stopped.get()) throw e // 停下时被取消的请求不算出错
+                        }
+                    }
+                }.awaitAll()
+                true
+            } catch (e: IOException) {
+                halt()
+                false // 出错（被拒、断开）：这次测不出来
+            } finally {
+                timer.cancel()
+            }
+        }
+        if (!ok) return@withContext 0.0
+        val end = endedAt.get().takeIf { it > 0 } ?: System.nanoTime()
+        val ratio = if (total.get() > 50_000) LineSpeed.probeRatio(parts.toList(), (end - started) / 1_000_000) else 0.0
+        if (ratio > 0) SpeedStore.record(info.host, ratio, url)
+        ratio
+    }
+
+}

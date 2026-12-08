@@ -59,16 +59,20 @@ import com.moovie.tv.data.Config
 import com.moovie.tv.data.Finder
 import com.moovie.tv.data.Found
 import com.moovie.tv.data.Issue
+import com.moovie.tv.data.LineCheck
+import com.moovie.tv.data.LineSpeed
 import com.moovie.tv.data.Match
 import com.moovie.tv.data.Prefs
 import com.moovie.tv.data.Progress
 import com.moovie.tv.data.Repo
 import com.moovie.tv.data.Resume
+import com.moovie.tv.data.SpeedStore
 import com.moovie.tv.data.Vod
 import com.moovie.tv.metrics.Metrics
 import com.moovie.tv.net.Net
 import com.moovie.tv.net.NetError
 import com.moovie.tv.net.TvApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import okhttp3.Call
 import okhttp3.Callback
@@ -90,7 +94,13 @@ import kotlin.math.roundToInt
  * 播放器里不用系统焦点，焦点在哪由这里自己记、自己画，按键行为是确定的。
  *
  * 线路：详情页找到的所有片源（Finder）都会交过来，每个片源的每一条播放列表算一条线路。
- * 起播超时或播放失败后，自动换下一条有这一集的线路。
+ * 起播超时或播放失败后，自动换下一条有这一集的线路（按速度排，先跳过检查判成播不了的）。
+ *
+ * 线路速度（规则见 LineSpeed，和网页端一样）：
+ * - 播放时同时下 3 段（SegmentPrefetcher），边播边量这条线路的倍速，记在本机，下次排序用；
+ * - 出画面以后检查其他线路（读清单、打开一段视频），线路面板里显示"2.6 倍速 / 可以播 / 播不了"，按速度排；
+ * - 没有速度记录、排在前面的线路，缓冲充足时一条一条试下（最多 1.5 MB），一卡就停；
+ * - 卡住时有已知明显更快的线路就提示，按 OK 才换；不知道的，试下一条（一分钟最多一次）。
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : BaseActivity() {
@@ -215,6 +225,22 @@ class PlayerActivity : BaseActivity() {
     private var probeCall: Call? = null
     private var retriedRoute = false
 
+    // 线路速度
+    private var prefetcher: SegmentPrefetcher? = null
+    @Volatile private var meter = LineSpeed.BusyMeter()
+    @Volatile private var segHost = "" // 正在播的线路的视频服务器
+    private var meterUrl = "" // meter 量的是哪个播放地址（换线路时先记下上一条的，不能记到新线路头上）
+    private var recordedAt = 0L
+    private var lastBufferingAt = 0L
+    private val checkedUrls = HashSet<String>() // 已经开始检查的地址
+    private var probeJob: Job? = null
+    private var probeUrl = ""
+    private var probeUrgent = false
+    private var urgentProbeAt = 0L
+    private var probeTickAt = 0L
+    private val probedHosts = HashSet<String>()
+    private var offeredRoute = -1
+
     private class PlaybackAttempt(
         val id: String,
         val url: String,
@@ -243,6 +269,7 @@ class PlayerActivity : BaseActivity() {
         durationText = findViewById(R.id.duration)
         clock = findViewById(R.id.clock)
         adSkipOn = Prefs.adSkip(this)
+        SpeedStore.init(this)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -347,8 +374,10 @@ class PlayerActivity : BaseActivity() {
         p.addListener(object : Player.Listener {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 val active = attempt ?: return
-                if (p.currentMediaItem?.mediaId == active.id && p.currentManifest is HlsManifest) {
+                val manifest = p.currentManifest as? HlsManifest
+                if (p.currentMediaItem?.mediaId == active.id && manifest != null) {
                     active.startup.playlistLoaded(SystemClock.uptimeMillis())
+                    prefetcher?.update(manifest.mediaPlaylist) // 同时下几段要知道后面是哪几段
                 }
             }
 
@@ -361,6 +390,7 @@ class PlayerActivity : BaseActivity() {
                 }
                 stopStartup()
                 hideCenter()
+                startChecks()
             }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -369,9 +399,12 @@ class PlayerActivity : BaseActivity() {
                     Player.STATE_BUFFERING -> {
                         showCenter("正在缓冲 · 线路 ${route + 1}")
                         ui.removeCallbacks(slowBuffer)
-                        if (firstFrameMs >= 0) ui.postDelayed(slowBuffer, 4000)
+                        ui.removeCallbacks(stallCheck)
+                        lastBufferingAt = SystemClock.uptimeMillis()
+                        if (!probeUrgent) cancelProbe() // 播放一卡，主动试下马上停
+                        if (firstFrameMs >= 0) { ui.postDelayed(slowBuffer, 4000); ui.postDelayed(stallCheck, 8000) }
                     }
-                    Player.STATE_READY -> { ui.removeCallbacks(slowBuffer); hideCenter() }
+                    Player.STATE_READY -> { ui.removeCallbacks(slowBuffer); ui.removeCallbacks(stallCheck); hideCenter() }
                     Player.STATE_ENDED -> finishEpisode()
                     else -> {}
                 }
@@ -437,10 +470,15 @@ class PlayerActivity : BaseActivity() {
      * min 和 max 设成一样，边播边补满，不会攒满了停下、等快耗光了再突然猛下。
      * 内存小的盒子少缓冲一点；总量还受字节数限制，高码率的片子先碰到字节上限。
      */
-    private fun loadControl(): DefaultLoadControl {
+    /** 内存够不够：不够的盒子少缓冲、少提前下一点。 */
+    private fun roomy(): Boolean {
         val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val memory = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
-        val roomy = !am.isLowRamDevice && memory.totalMem >= 1_500L * 1024 * 1024
+        return !am.isLowRamDevice && memory.totalMem >= 1_500L * 1024 * 1024
+    }
+
+    private fun loadControl(): DefaultLoadControl {
+        val roomy = roomy()
         val ahead = if (roomy) 90_000 else 50_000
         return DefaultLoadControl.Builder()
             .setBufferDurationsMs(ahead, ahead, 1_500, 4_000) // 起播只要 1.5 秒；卡住以后攒 4 秒再接着放，免得刚放就又卡
@@ -491,6 +529,15 @@ class PlayerActivity : BaseActivity() {
     private fun startAttempt(positionMs: Long, autoPlay: Boolean, deadline: Long, knownHls: Boolean? = null) {
         val p = player ?: return
         stopStartup()
+        // 换线路、换集、重试：上一次的卡顿计时和试下都作废，免得抢新线路起播的带宽、弹出过时的提示
+        ui.removeCallbacks(slowBuffer)
+        ui.removeCallbacks(stallCheck)
+        cancelProbe()
+        recordLine(force = true) // 上一条线路量到的速度先记下来
+        meter = LineSpeed.BusyMeter()
+        segHost = ""
+        meterUrl = current().url
+        offeredRoute = -1
         val active = PlaybackAttempt((++attemptNumber).toString(), current().url, positionMs,
             PlaybackStartup(SystemClock.uptimeMillis(), deadline))
         attempt = active
@@ -575,12 +622,24 @@ class PlayerActivity : BaseActivity() {
         })
         val item = MediaItem.Builder().setUri(active.url).setMediaId(active.id)
         val errors = DefaultLoadErrorHandlingPolicy(6)
+        // 同时下 3 段（「我的 → 播放设置」里可以关）。每次起播一个新的，换线路、换集时停用上一个、作废它提前下的
+        prefetcher?.disable()
+        val pf = if (hls == true && Prefs.parallelSegments(this)) SegmentPrefetcher(
+            maxHeldBytes = if (roomy()) 24L shl 20 else 8L shl 20,
+            allowed = SpeedStore::parallelAllowed,
+            onNetwork = { start, end, bytes, seconds, url ->
+                if (attempt === active) { meter.add(start, end, bytes, seconds); if (segHost.isEmpty()) segHost = LineSpeed.hostOf(url) }
+            },
+            onBytes = { if (active.startup.watching) active.startup.bytesReceived(SystemClock.uptimeMillis()) },
+            onRefused = { host, persistent -> if (persistent) SpeedStore.blockParallel(host) },
+        ) else null
+        prefetcher = pf
         val factory = if (hls == true) {
             item.setMimeType(MimeTypes.APPLICATION_M3U8)
             val metadata = DefaultDataSource.Factory(this, http)
             // 清单刷新和密钥下载不算分片进度。
             HlsMediaSource.Factory(HlsDataSourceFactory { type ->
-                if (type == C.DATA_TYPE_MEDIA) data.createDataSource() else metadata.createDataSource()
+                if (type == C.DATA_TYPE_MEDIA) data.createDataSource().let { pf?.wrap(it) ?: it } else metadata.createDataSource()
             }).setLoadErrorHandlingPolicy(errors)
         } else {
             DefaultMediaSourceFactory(data).setLoadErrorHandlingPolicy(errors)
@@ -625,8 +684,11 @@ class PlayerActivity : BaseActivity() {
     private fun failover(reason: String) {
         stopStartup()
         ui.removeCallbacks(slowBuffer)
+        ui.removeCallbacks(stallCheck)
+        cancelProbe()
         triedRoutes += route
-        val next = routes.indices.firstOrNull { it !in triedRoutes && episodeIn(it) >= 0 }
+        // 按速度排好的顺序往下换；检查判成播不了的排在最后，都不行时仍然会试（检查也可能看错）
+        val next = rankedRoutes().firstOrNull { it !in triedRoutes && episodeIn(it) >= 0 }
         if (next == null) {
             attempt = null
             player?.stop()
@@ -945,12 +1007,13 @@ class PlayerActivity : BaseActivity() {
             }
             Sheet.LINES -> {
                 title.text = "线路"
-                hint.text = if (routes.size > 1) "共 ${routes.size} 条 · 起播慢或出错会自动换下一条" else "这部片只找到一条线路"
-                routes.forEachIndexed { i, r ->
-                    items += lineRow(i, r).also { lines.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { if (i > 0) topMargin = dp(6) }) }
+                hint.text = if (routes.size > 1) "共 ${routes.size} 条 · 按速度排序 · 起播慢或出错会自动换下一条" else "这部片只找到一条线路"
+                // 打开时排一次，面板开着时不再动，免得焦点跳走
+                rankedRoutes().forEachIndexed { at, i ->
+                    items += lineRow(i, routes[i]).also { lines.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { if (at > 0) topMargin = dp(6) }) }
                     values += i
                 }
-                sheetOn = route
+                sheetOn = values.indexOf(route)
             }
             Sheet.SPEED -> {
                 title.text = "倍速"
@@ -1067,16 +1130,21 @@ class PlayerActivity : BaseActivity() {
         view.scaleY = view.scaleX
     }
 
-    /** 线路一行：「线路 2 · 资源站名」「40 集 · 响应 320 毫秒」「正在用」。 */
+    /** 线路一行：「线路 2 · 资源站名」「40 集 · 2.6 倍速」「正在用」。 */
     private fun lineRow(index: Int, r: Route) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(15), 0, dp(15), 0)
         val name = listOfNotNull("线路 ${index + 1}", r.vod.source.name, r.vod.lines[r.line].name.takeIf { r.vod.lines.size > 1 }).joinToString(" · ")
-        val info = listOfNotNull(
-            if (isSeries) "${r.episodes.size} 集" else null,
-            if (r.ms >= 0) "响应 ${r.ms} 毫秒" else null,
-        ).joinToString(" · ")
+        val info = SpannableStringBuilder()
+        if (isSeries) info.append("${r.episodes.size} 集")
+        val label = routeLabel(index)
+        if (label.text.isNotEmpty()) {
+            if (info.isNotEmpty()) info.append(" · ")
+            val start = info.length
+            info.append(label.text)
+            toneColor(label.tone)?.let { info.setSpan(ForegroundColorSpan(it), start, info.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        }
         val state = when {
             index == route -> "正在用"
             index in triedRoutes -> "刚才没播成"
@@ -1162,6 +1230,164 @@ class PlayerActivity : BaseActivity() {
         ).filter { it.isNotEmpty() }.joinToString("\n")
     }
 
+    // ---------------- 线路速度 ----------------
+
+    /** 第 i 条线路上，当前这一集的地址（没有这一集时用它的第一集，只用来查服务器）。 */
+    private fun routeUrl(i: Int): String {
+        val list = routes[i].episodes
+        return (list.getOrNull(episodeIn(i)) ?: list.firstOrNull())?.url.orEmpty()
+    }
+
+    /** 第 i 条线路排序用的信息。正在播的线路，边播边量的速度比记录新。 */
+    private fun routeInfo(i: Int): LineSpeed.Info {
+        val url = routeUrl(i)
+        val check = LineCheck.cached(url)
+        val live = if (i == route && meter.known) meter.value() else 0.0
+        return LineSpeed.Info(
+            dead = check?.status == LineCheck.Status.DEAD,
+            missing = isSeries && episodeIn(i) < 0,
+            ratio = if (live > 0) live else SpeedStore.ratioFor(url),
+            ttfb = check?.ttfb ?: 0,
+            order = i,
+        )
+    }
+
+    /** 线路按速度排好的顺序（线路序号）。 */
+    private fun rankedRoutes(): List<Int> {
+        val infos = routes.indices.associateWith { routeInfo(it) }
+        return routes.indices.sortedWith { a, b -> LineSpeed.ORDER.compare(infos.getValue(a), infos.getValue(b)) }
+    }
+
+    private fun routeLabel(i: Int): LineSpeed.Label {
+        val url = routeUrl(i)
+        val check = LineCheck.cached(url)
+        val info = routeInfo(i)
+        return LineSpeed.label(
+            dead = info.dead, ratio = info.ratio, probing = probeJob != null && probeUrl == url,
+            ok = check?.status == LineCheck.Status.OK, checking = check == null && url in checkedUrls,
+        )
+    }
+
+    private fun toneColor(tone: LineSpeed.Tone): Int? = when (tone) {
+        LineSpeed.Tone.FAST -> 0xFF1FA34A.toInt()
+        LineSpeed.Tone.OK -> 0xFFD9A400.toInt()
+        LineSpeed.Tone.SLOW, LineSpeed.Tone.BAD -> 0xFFE5483E.toInt()
+        LineSpeed.Tone.MUTED -> null
+    }
+
+    /** 出画面以后检查其他线路（读清单、打开一段视频，每条几十 KB）。换集后新的地址再查，查过的不重复。 */
+    private fun startChecks() {
+        if (routes.size < 2) return
+        val urls = routes.indices.filter { it != route }.map { routeUrl(it) }.filter { it.isNotEmpty() && checkedUrls.add(it) }
+        if (urls.isEmpty()) return
+        lifecycleScope.launch {
+            for (url in urls) launch { runCatching { LineCheck.check(url) } } // LineCheck 自己限制同时几条
+        }
+    }
+
+    /** 把正在播的线路实测的速度记下来（最多 30 秒一次）。 */
+    private fun recordLine(force: Boolean = false) {
+        if (!ready || segHost.isEmpty() || !meter.known) return
+        val now = SystemClock.uptimeMillis()
+        if (!force && now - recordedAt < 30_000) return
+        recordedAt = now
+        SpeedStore.record(segHost, meter.value(), meterUrl)
+    }
+
+    private fun bufferedMs(p: ExoPlayer) = (p.bufferedPosition - p.currentPosition).coerceAtLeast(0)
+
+    /** 该试下哪条：排在前 3 位（按不同的视频服务器算）、还没有速度、这次没试过的。 */
+    private fun probeCandidate(): String? {
+        val seen = hashSetOf(segHost.ifEmpty { SpeedStore.segmentHostFor(routeUrl(route)) })
+        var counted = 0
+        for (i in rankedRoutes()) {
+            if (counted >= 3) break
+            if (i == route || i in triedRoutes || episodeIn(i) < 0) continue
+            val url = routeUrl(i)
+            if (LineCheck.cached(url)?.status == LineCheck.Status.DEAD) continue
+            val host = SpeedStore.segmentHostFor(url)
+            if (!seen.add(host)) continue
+            counted++
+            if (SpeedStore.ratioFor(url) <= 0 && host !in probedHosts) return url
+        }
+        return null
+    }
+
+    /**
+     * 主动试下一条线路。平时要满足：正在播、缓冲 30 秒以上、10 秒内没卡过，一次只试一条；
+     * urgent（当前线路偏慢或卡住）时不看缓冲，但一分钟最多一次。
+     */
+    private fun maybeProbe(urgent: Boolean = false) {
+        val p = player ?: return
+        if (probeJob != null || routes.size < 2 || firstFrameMs < 0) return
+        val now = SystemClock.uptimeMillis()
+        if (urgent) {
+            if (now - urgentProbeAt < 60_000) return
+        } else if (!p.isPlaying || p.playbackState != Player.STATE_READY || bufferedMs(p) < 30_000 || now - lastBufferingAt < 10_000) return
+        val url = probeCandidate() ?: return
+        val host = SpeedStore.segmentHostFor(url)
+        probedHosts += host
+        if (urgent) urgentProbeAt = now
+        probeUrl = url
+        probeUrgent = urgent
+        probeJob = lifecycleScope.launch {
+            val ratio = try {
+                LineCheck.probe(url)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                probedHosts -= host // 被打断：之后还可以再试（cancelProbe 已经清好了状态）
+                throw e
+            } catch (e: Exception) {
+                0.0
+            }
+            if (ratio <= 0) probedHosts -= host // 测不出来：之后还可以再试
+            probeJob = null
+            probeUrl = ""
+            if (meter.isSlow(speed) || p.playbackState == Player.STATE_BUFFERING) offerFaster(p.playbackState == Player.STATE_BUFFERING)
+        }
+    }
+
+    private fun cancelProbe() {
+        probeJob?.cancel()
+        probeJob = null
+        probeUrl = ""
+    }
+
+    /** 已知有明显更快的线路（快 1.5 倍以上）就提示，按 OK 才换。返回有没有提示。 */
+    private fun offerFaster(stalled: Boolean): Boolean {
+        val current = if (meter.known) meter.value() else 0.0
+        val need = maxOf(current * LineSpeed.SWITCH, speed * LineSpeed.SWITCH)
+        val target = rankedRoutes().firstOrNull { i ->
+            i != route && i !in triedRoutes && episodeIn(i) >= 0 && !routeInfo(i).dead && SpeedStore.ratioFor(routeUrl(i)) >= need
+        } ?: return false
+        if (offeredRoute == target) return true
+        if (adText != null) return false // 正在显示别的提示（播完倒计时、广告）：不覆盖它
+        offeredRoute = target
+        val ratio = SpeedStore.ratioFor(routeUrl(target))
+        val times = if (current > 0) "快 ${String.format(Locale.US, "%.1f", ratio / current)} 倍" else LineSpeed.speedText(ratio)
+        showAdBox("${if (stalled) "卡住好一会儿了" else "当前线路偏慢"}，线路 ${target + 1}（${routes[target].vod.source.name}）$times · 按 OK 换过去", 15_000, "换到线路 ${target + 1}") {
+            saveProgress()
+            triedRoutes.clear()
+            switchRoute(target, keepPosition = true)
+        }
+        return true
+    }
+
+    /** 卡住超过 8 秒：有已知更快的线路就提示；没有就试下一条。 */
+    private val stallCheck = Runnable {
+        if (player?.playbackState == Player.STATE_BUFFERING && routes.size > 1 && !offerFaster(stalled = true)) maybeProbe(urgent = true)
+    }
+
+    /** 每 2 秒：缓冲够了就试下，缓冲掉下去就停；当前线路偏慢时看看有没有更快的。 */
+    private fun speedTick(p: ExoPlayer) {
+        val now = SystemClock.uptimeMillis()
+        if (now - probeTickAt < 2_000) return
+        probeTickAt = now
+        recordLine()
+        if (probeJob != null && !probeUrgent && bufferedMs(p) < 15_000) cancelProbe()
+        else if (meter.isSlow(speed) && p.isPlaying && routes.size > 1) { if (!offerFaster(stalled = false)) maybeProbe(urgent = true) }
+        else maybeProbe()
+    }
+
     // ---------------- 每秒 ----------------
 
     private var lastSave = 0L
@@ -1174,6 +1400,7 @@ class PlayerActivity : BaseActivity() {
                 if (stats.visibility == View.VISIBLE) updateStats(p)
                 // 每 15 秒存一次进度
                 if (SystemClock.uptimeMillis() - lastSave > 15_000 && p.isPlaying) saveProgress()
+                if (ready) speedTick(p)
             }
             ui.postDelayed(this, 500)
         }
@@ -1351,11 +1578,14 @@ class PlayerActivity : BaseActivity() {
     override fun onStop() {
         super.onStop()
         saveProgress()
+        recordLine(force = true)
+        cancelProbe()
         player?.playWhenReady = false
     }
 
     override fun onDestroy() {
         stopStartup()
+        prefetcher?.disable()
         ui.removeCallbacksAndMessages(null)
         player?.release()
         player = null

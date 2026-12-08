@@ -183,6 +183,8 @@ class MeActivity : BaseActivity() {
             "大家确认过的广告片段自动跳过，按 OK 可以撤销。还没人确认的会问你一句。")
         toggle("自动播放下一集", { Prefs.autoNext(this) }, { Prefs.setAutoNext(this, it) },
             "一集播完倒数 5 秒播下一集，按 ← 取消。")
+        toggle("同时下载多段", { Prefs.parallelSegments(this) }, { Prefs.setParallelSegments(this, it) },
+            "播放时把后面几段视频也同时下载，资源站回应慢时能快好几倍、少卡。不支持的线路会自动退回一段一段下；个别盒子或线路不正常时可以关掉，改完下次开播生效。")
         val (today, total) = Collector.stats(this)
         val paused = Collector.pausedUntil(this).takeIf { it > 0 }
             ?.let { "豆瓣让歇一会儿，${java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA).format(java.util.Date(it))} 以后继续。" } ?: ""

@@ -137,6 +137,9 @@
 .src button[aria-checked="true"] { box-shadow: 0 0 0 1.5px var(--text) inset; }
 .src .lat { margin-left: auto; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .src .lat.good { color: var(--ok); }
+.src .lat.is-fast { color: var(--ok); }
+.src .lat.is-ok { color: var(--gold); }
+.src .lat.is-slow, .src .lat.is-bad { color: var(--new); }
 .dm-form { display: flex; gap: 8px; }
 .dm-form input { flex: 1; min-width: 0; height: 44px; padding: 0 16px; border-radius: 999px; border: 0; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
 .dm-form input:focus-visible { outline: 2px solid var(--text); outline-offset: 0; }

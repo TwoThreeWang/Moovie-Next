@@ -13,7 +13,10 @@ import { parseList, lookup } from '../lib/fplist.js';
 import { collapseEpisodes, renderIssueGrid } from '../core/episodes.js';
 import { assignIssues, resolveIssue, issueLabel, latestIssue } from '../lib/issue.js';
 import { checkURL } from '../lib/cms.js';
-import { SpeedMeter, speedRatio, fasterLine, formatSpeed } from '../lib/speed.js';
+import { BusyMeter, fasterLine, formatSpeed } from '../lib/speed.js';
+import { compareLines, lineLabel, hostOf, FAST, SLOW } from '../lib/linespeed.js';
+import * as lines from '../core/linecheck.js';
+import { createPrefetcher } from '../core/prefetch.js';
 import { castMode, castErrorText } from '../lib/cast.js';
 
 const d = document;
@@ -103,7 +106,9 @@ async function setup() {
     state.episode = state.isMovie ? 1 : Math.max(1, +pl.dataset.episode || 1);
     state.positions = JSON.parse(pl.dataset.positions || '[]');
     resumeFromSaved();
-    state.preferred = params.get('src') || (await sources.getLast('m:' + state.media.id))?.source || '';
+    state.explicit = params.get('src') || ''; // 在详情页点了某个源进来
+    state.preferred = state.explicit || (await sources.getLast('m:' + state.media.id))?.source || '';
+    await lines.ready;
     return true;
   }
   const hash = new URLSearchParams(location.hash.slice(1));
@@ -123,7 +128,8 @@ async function setup() {
   state.isMovie = info.type === 'movie';
   state.episode = state.isMovie ? 1 : Math.max(1, +hash.get('e') || record?.ep || 1);
   if (record && (record.ep || 1) === state.episode && !record.done) state.resume = record.pos || 0;
-  state.preferred = info.source;
+  state.preferred = state.explicit = info.source;
+  await lines.ready;
   d.getElementById('vp-title').textContent = info.title;
   d.getElementById('pl-title').textContent = info.title;
   d.title = info.title + ' - 播放';
@@ -217,45 +223,127 @@ function renderEpisodes() {
 
 // ---------- 找源 ----------
 
+const optionKey = (option) => option.key + '|' + option.line;
+
 function buildOptions() {
+  const previous = new Map(state.options.map((o) => [optionKey(o), o]));
   const options = [];
   for (const entry of state.entries) {
     if (entry.status !== 'ok') continue;
     for (const line of entry.item.lines) {
       const episode = findEpisode(line, state.episode, state.isMovie, episodeKey());
       if (episode) {
-        options.push({ key: entry.key, name: entry.name, line: line.name, url: episode.url, insecure: episode.insecure, label: episode.label, ms: entry.ms,
-          vodId: entry.item.vodId, pic: entry.item.pic, desc: [entry.item.name, entry.item.remarks].filter(Boolean).join(' · '), other: !!entry.other, unsure: !!entry.other && !entry.sure });
+        const option = { key: entry.key, name: entry.name, line: line.name, url: episode.url, insecure: episode.insecure, label: episode.label, order: options.length,
+          vodId: entry.item.vodId, pic: entry.item.pic, desc: [entry.item.name, entry.item.remarks].filter(Boolean).join(' · '), other: !!entry.other, unsure: !!entry.other && !entry.sure };
+        const before = previous.get(optionKey(option));
+        option.native = before?.native; // 这条线路已经换成系统播放器（Safari）
+        option.airplay = before?.airplay;
+        options.push(option);
       }
     }
   }
-  // 不能直接播放的 HTTP 地址排到最后
-  options.sort((a, b) => Number(a.insecure) - Number(b.insecure));
-  const previous = state.options[state.current];
+  const current = state.options[state.current];
   state.options = options;
-  state.current = previous ? options.findIndex((o) => o.key === previous.key && o.line === previous.line) : -1;
+  state.current = current ? options.findIndex((o) => optionKey(o) === optionKey(current)) : -1;
+  rankOptions();
+}
+
+const isDead = (option) => lines.cachedCheck(option.url)?.status === 'dead';
+
+/** 一条线路排序和显示用的信息（规则见 lib/linespeed.js）。 */
+function lineInfo(option) {
+  const checked = state.manual ? null : lines.cachedCheck(option.url);
+  // 正在播的线路：边播边量的速度比记录新
+  const live = option.url === line.url && line.meter.known ? line.meter.value : 0;
+  return {
+    insecure: option.insecure, failed: state.failed.has(option.url),
+    dead: checked?.status === 'dead', reason: checked?.reason, ok: checked?.status === 'ok',
+    ratio: state.manual ? 0 : live || lines.ratioFor(option.url), ttfb: checked?.ttfb,
+    probing: probeJob?.url === option.url, checking: checksRunning && !checked,
+    order: option.order,
+  };
+}
+
+/** 按速度排序：能播的在前，快的在前。正在播的那条跟着移动，仍然高亮。 */
+function rankOptions() {
+  const current = state.options[state.current];
+  state.options.sort((a, b) => compareLines(lineInfo(a), lineInfo(b)));
+  state.current = current ? state.options.indexOf(current) : -1;
 }
 
 function renderOptions() {
-  srcBox.replaceChildren(...state.options.map((option, index) => h('button', {
-    type: 'button', role: 'radio', 'aria-checked': String(index === state.current), dataset: { index },
-    class: state.failed.has(option.url) ? 'is-failed' : '',
-  }, icon('layers'), h('span', { class: 'src-text' },
-    h('span', { class: 'src-title' }, h('b', { text: option.line ? `${option.name} · ${option.line}` : option.name }),
-      option.other ? h('small', { class: 'src-other', text: option.unsure ? '同名，请确认' : '其他源' }) : null),
-    option.desc ? h('small', { class: 'src-desc', text: option.desc }) : null),
-  h('span', { class: 'lat' + (option.ms < 800 ? ' good' : ''), text: state.failed.has(option.url) ? '播放失败' : option.insecure ? 'HTTP' : option.ms + 'ms' }))));
+  lines.flip(srcBox, () => srcBox.replaceChildren(...state.options.map((option, index) => {
+    const label = lineLabel(lineInfo(option));
+    return h('button', {
+      type: 'button', role: 'radio', 'aria-checked': String(index === state.current), dataset: { index, key: optionKey(option) },
+      class: state.failed.has(option.url) ? 'is-failed' : '',
+    }, icon('layers'), h('span', { class: 'src-text' },
+      h('span', { class: 'src-title' }, h('b', { text: option.line ? `${option.name} · ${option.line}` : option.name }),
+        option.other ? h('small', { class: 'src-other', text: option.unsure ? '同名，请确认' : '其他源' }) : null),
+      option.desc ? h('small', { class: 'src-desc', text: option.desc }) : null),
+    h('span', { class: 'lat is-' + label.tone, text: label.text, title: label.title || undefined }));
+  })));
 }
 
+/** 只更新每条线路右边的速度文字，不重建列表（不打断焦点，也不重排）。 */
+function refreshLabels() {
+  for (const button of srcBox.children) {
+    const option = state.options[+button.dataset.index];
+    const el = button.querySelector('.lat');
+    if (!option || !el) continue;
+    const label = lineLabel(lineInfo(option));
+    el.textContent = label.text;
+    el.className = 'lat is-' + label.tone;
+    if (label.title) el.title = label.title; else el.removeAttribute('title');
+  }
+}
+
+/** 能自动播放的线路里排第一的。都被检查判成播不了时，仍然按顺序试（检查也可能看错）。 */
+function bestOption() {
+  const usable = (o) => !state.failed.has(o.url) && !o.unsure;
+  const index = state.options.findIndex((o) => usable(o) && !isDead(o) && !o.insecure);
+  return index >= 0 ? index : state.options.findIndex(usable);
+}
+
+/**
+ * 开播用哪条线路：
+ * 1. 在详情页点了某个源进来：用这个源（它自己的几条线路按速度排）；
+ * 2. 上次用的源：接着用，除非已知它会卡、而别的线路已知流畅；
+ * 3. 否则用排第一的。源还在陆续返回时最多再等 1.5 秒，免得先返回的慢线路抢先开播。
+ * 其他源里同名、但没法用年份确认是同一部的（unsure），不自动播放，让用户自己选。
+ */
 function pickStart(done) {
   if (state.started || !state.options.length) return -1;
-  const usable = (o) => !state.failed.has(o.url);
-  const preferred = state.options.findIndex((o) => o.key === state.preferred && !o.insecure && usable(o));
-  if (preferred >= 0) return preferred;
-  // 指定的源还没返回结果时再等等；没有指定，或者都查完了，就用第一个。
-  const waiting = state.preferred && !done && !state.entries.some((e) => e.key === state.preferred);
-  // 其他源里同名、但没法用年份确认是同一部的，不自动播放，让用户自己选
-  return waiting ? -1 : state.options.findIndex((o) => !o.unsure && usable(o));
+  const usable = (o) => !state.failed.has(o.url) && !o.unsure && !o.insecure;
+  const fromSource = (key) => {
+    const own = state.options.map((o, i) => [o, i]).filter(([o]) => o.key === key && usable(o));
+    return (own.find(([o]) => !isDead(o)) ?? own[0])?.[1] ?? -1;
+  };
+  const arrived = (key) => state.entries.some((e) => e.key === key);
+  if (state.explicit) {
+    const index = fromSource(state.explicit);
+    if (index >= 0) return index;
+    if (!done && !arrived(state.explicit)) return -1; // 还没查到，等等
+  }
+  const best = bestOption();
+  if (state.preferred && state.preferred !== state.explicit) {
+    const index = fromSource(state.preferred);
+    if (index >= 0) {
+      const mine = lines.ratioFor(state.options[index].url), top = best >= 0 ? lines.ratioFor(state.options[best].url) : 0;
+      return mine > 0 && mine < SLOW && top >= FAST ? best : index;
+    }
+    if (!done && !arrived(state.preferred)) return -1;
+  }
+  if (!done) {
+    state.firstOptionsAt ||= Date.now();
+    const left = 1500 - (Date.now() - state.firstOptionsAt);
+    if (left > 0) {
+      clearTimeout(state.startWait);
+      state.startWait = setTimeout(() => { const index = pickStart(false); if (index >= 0) playOption(index); }, left);
+      return -1;
+    }
+  }
+  return best;
 }
 
 function onEntries(result, { done }) {
@@ -264,10 +352,11 @@ function onEntries(result, { done }) {
   buildOptions();
   renderOptions();
   renderEpisodes();
+  scheduleChecks();
   const index = pickStart(done);
   if (index >= 0) playOption(index);
   if (!done) { srcStatus.textContent = '正在查询…'; return; }
-  srcStatus.textContent = state.options.length ? '播放失败会自动切换到下一个' : '';
+  srcStatus.textContent = state.options.length > 1 ? '按速度排序，播放失败会自动换下一个' : state.options.length ? '播放失败会自动切换到下一个' : '';
   if (state.options.length || state.started) return;
   const found = state.entries.some((e) => e.status === 'ok');
   const hidden = state.entries.some((e) => e.hidden); // 只有预告片或枪版，见 match.js 的 incompleteKind
@@ -277,6 +366,9 @@ function onEntries(result, { done }) {
 }
 
 async function findSources(force = false) {
+  // 重新查询：开播前"再等一会儿看有没有更快的"重新计时
+  state.firstOptionsAt = 0;
+  clearTimeout(state.startWait);
   if (state.manual) {
     state.options = [{ key: 'manual', name: '你的链接', line: '', url: state.manual.url, insecure: state.manual.insecure, ms: 0 }];
     srcStatus.textContent = '';
@@ -353,10 +445,17 @@ async function searchOthers(list, entries, reason) {
 
 // ---------- 播放 ----------
 
-let hls = null, startTimer = 0;
-// 只有苹果的 Safari 用系统自带的 HLS 播放（iPhone 上也只能这样）。
-// 其他浏览器即使声称支持，实际也不可靠，统一用 hls.js。
-const nativeHLS = !!v.canPlayType('application/vnd.apple.mpegurl') && /^((?!chrome|chromium|android|edg).)*safari/i.test(navigator.userAgent);
+let hls = null, prefetcher = null, startTimer = 0;
+// 苹果的 Safari：Mac 和 iPad 也用 hls.js（能同时下几段、量线路速度）；iPhone 和没有 MediaSource 的老系统只能用系统播放器。
+// hls.js 打不开的线路（有些视频服务器只允许系统播放器访问）退回系统播放器再试，见 retryNative。
+// 其他浏览器即使声称支持系统 HLS，实际也不可靠，统一用 hls.js。
+const appleSafari = lines.isAppleSafari();
+const mse = typeof MediaSource !== 'undefined' && !!MediaSource.isTypeSupported?.('video/mp4; codecs="avc1.42E01E,mp4a.40.2"');
+const nativeHLS = appleSafari && (!mse || /iPhone|iPod/i.test(navigator.userAgent));
+/** 这条线路要不要用系统播放器：hls.js 打不开退回来的（native）、正在为 AirPlay 换过来的（airplay）、记住了只能用系统播放器的服务器。 */
+const useNative = (option, url) => nativeHLS || (appleSafari && (!!option?.native || !!option?.airplay || lines.nativeOnly(hostOf(url))));
+// 检查线路时，跨域被拒算不算播不了：能退回系统播放器的 Safari 不算
+const corsMatters = !appleSafari;
 const loadScript = (src) => new Promise((resolve, reject) => {
   const script = d.createElement('script');
   script.src = src; script.onload = resolve; script.onerror = reject;
@@ -371,6 +470,8 @@ const HLS_CONFIG = {
   // 往前多缓冲：慢的源下载速度只比视频码率快一点，能多攒一点缓冲，后面就少卡一次
   maxBufferLength: 60, maxMaxBufferLength: 180, maxBufferSize: 90 * 1000 * 1000, backBufferLength: 30,
   capLevelToPlayerSize: true, startFragPrefetch: true, enableWorker: true,
+  // Mac、iPad 的 Safari 用传统的 MediaSource：缓冲多少由这里决定（ManagedMediaSource 会被系统为了省电清掉缓冲）
+  preferManagedMediaSource: false,
   // 慢的源一个分片可能要下十几秒：超时太短会反复中断重下，反而永远下不完
   manifestLoadingTimeOut: 12000, manifestLoadingMaxRetry: 2,
   fragLoadingTimeOut: 40000, fragLoadingMaxRetry: 4, fragLoadingRetryDelay: 800,
@@ -401,14 +502,29 @@ function playlistObserver(onPlaylist) {
 /** 用 hls.js 播放，出错时先自己恢复，恢复不了再换源。 */
 function attachHls(url) {
   const token = ads.token;
-  hls = new window.Hls({ ...HLS_CONFIG, pLoader: playlistObserver((text, finalURL, level) => analyzePlaylist(text, finalURL, level, token)) });
+  // 同时下 3 段（core/prefetch.js）：每下完一段报一次，用来量这条线路的速度
+  const pf = createPrefetcher({
+    video: v,
+    onNetwork: (start, end, bytes, seconds, fragURL) => {
+      if (prefetcher !== pf) return; // 已经换了线路：上一条迟到的下载不算进这一条
+      line.meter.add(start, end, bytes, seconds);
+      line.host ||= hostOf(fragURL);
+    },
+    allowed: (host) => lines.parallelAllowed(host),
+    onRefused: (host, persistent) => { if (persistent) lines.blockParallel(host); },
+  });
+  prefetcher = pf;
+  hls = new window.Hls({ ...HLS_CONFIG, pLoader: playlistObserver((text, finalURL, level) => analyzePlaylist(text, finalURL, level, token)), fLoader: prefetcher.loader(window.Hls.DefaultConfig.loader) });
+  prefetcher.attach(hls);
   let networkRetries = 0, mediaRecoveries = 0;
   hls.on(window.Hls.Events.ERROR, (_, data) => {
+    // 分片出错：这条线路先退回一段一段下，免得同时下的请求挤占名额
+    if (data.details === window.Hls.ErrorDetails.FRAG_LOAD_ERROR || data.details === window.Hls.ErrorDetails.FRAG_LOAD_TIMEOUT) pf.disable();
     if (!data.fatal) return;
     // 播放清单本身加载失败（链接过期、没权限，或者对方不允许跨域，浏览器只报"网络错误"）：
-    // hls.js 自己已经重试过了，再拉也没用，直接换下一个。分片的网络错误才值得重试。
+    // hls.js 自己已经重试过了，再拉也没用，直接换下一个（Safari 先用系统播放器试一次）。分片的网络错误才值得重试。
     const { MANIFEST_LOAD_ERROR, MANIFEST_LOAD_TIMEOUT, MANIFEST_PARSING_ERROR } = window.Hls.ErrorDetails;
-    if ([MANIFEST_LOAD_ERROR, MANIFEST_LOAD_TIMEOUT, MANIFEST_PARSING_ERROR].includes(data.details)) return failover('线路出错');
+    if ([MANIFEST_LOAD_ERROR, MANIFEST_LOAD_TIMEOUT, MANIFEST_PARSING_ERROR].includes(data.details)) return retryNative('线路出错');
     // 网络错误：重新拉流，最多 3 次（加载成功一个分片就清零）
     if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 3) {
       networkRetries++;
@@ -422,14 +538,13 @@ function attachHls(url) {
       hls.recoverMediaError();
       return;
     }
-    failover('线路出错');
+    retryNative('线路出错');
   });
-  hls.on(window.Hls.Events.FRAG_LOADED, (_, data) => {
+  hls.on(window.Hls.Events.FRAG_LOADED, () => {
     networkRetries = 0;
-    const stats = data.frag?.stats ?? data.stats;
-    if (stats?.loaded && stats.loading) line.meter.add(stats.loaded, stats.loading.end - stats.loading.start, data.frag.duration);
     applyBufferTarget();
     checkLineSpeed();
+    recordLine();
   });
   // 清单拿到了说明线路是通的，给第一个分片再留 15 秒，慢的源不至于还没开播就被换掉
   hls.on(window.Hls.Events.MANIFEST_PARSED, () => { clearTimeout(startTimer); startTimer = setTimeout(() => failover('超时'), 15000); });
@@ -445,13 +560,15 @@ async function playOption(index, { keepTime = false } = {}) {
   const option = state.options[index];
   if (!option) return;
   if (keepTime && v.currentTime > 0) { state.resume = Math.max(0, v.currentTime - 5); state.switched = true; }
+  resetLine(option.url); // 先记下上一条线路量到的速度，下面的列表就能显示出来
   state.started = true;
   state.current = index;
   renderOptions();
   message.hidden = true;
   vp.classList.add('is-loading');
   resetAds();
-  resetLine();
+  prefetcher?.disable(); // 作废上一条线路提前下的，包括还在等着开始的
+  prefetcher = null;
   hls?.destroy();
   hls = null;
   clearTimeout(startTimer);
@@ -460,7 +577,7 @@ async function playOption(index, { keepTime = false } = {}) {
   const autoplay = !v.paused || state.switched || state.autoplay !== false;
   startTimer = setTimeout(() => failover('超时'), 15000);
   v.preload = 'metadata';
-  if (/\.mp4(\?|#|$)/i.test(url) || nativeHLS || state.cast) {
+  if (/\.mp4(\?|#|$)/i.test(url) || useNative(option, url) || state.cast) {
     v.src = url;
   } else {
     try {
@@ -494,12 +611,29 @@ v.addEventListener('error', () => {
   failover('线路出错');
 });
 
+/**
+ * hls.js 播不了这条线路：Safari 上先用系统播放器再试一次（有些视频服务器只允许系统播放器访问，
+ * 能播起来就记住这台服务器，下次直接用系统播放器），不行再换下一条。
+ */
+function retryNative(reason) {
+  const option = state.options[state.current];
+  if (appleSafari && option && !option.native && !state.cast) {
+    option.native = true;
+    showHint('换用系统播放器重试…', 1600);
+    playOption(state.current, { keepTime: true });
+    return;
+  }
+  failover(reason);
+}
+
 function failover(reason) {
   clearTimeout(startTimer);
   const option = state.options[state.current];
   if (!option || state.failed.has(option.url)) return;
   state.failed.add(option.url);
-  const next = state.options.findIndex((o) => !state.failed.has(o.url) && !o.unsure);
+  // 按排好的顺序往下换，先跳过检查判成播不了的
+  const candidates = state.options.map((o, i) => [o, i]).filter(([o]) => !state.failed.has(o.url) && !o.unsure);
+  const next = (candidates.find(([o]) => !isDead(o)) ?? candidates[0])?.[1] ?? -1;
   if (next < 0 && local && !state.fallback) {
     // 原来那个源的地址都播不了（比如视频被删了）：去其他源找同一部
     renderOptions();
@@ -539,6 +673,8 @@ v.addEventListener('loadedmetadata', () => {
   if (manual) { rememberLink(state.manual.url, { dur: Math.round(v.duration || 0) }); return; }
   if (local) discoverLocal();
   const option = state.options[state.current];
+  // hls.js 打不开、系统播放器能播：记住这台服务器，下次直接用系统播放器
+  if (option?.native && !nativeHLS && !state.cast) lines.markNative(hostOf(option.url));
   if (option) sources.setLast(local ? 'p:' + state.rid : 'm:' + state.media.id, { source: option.key, line: option.line });
   loadDanmaku();
 });
@@ -614,8 +750,9 @@ function applyBufferTarget() {
 v.addEventListener('pause', applyBufferTarget);
 v.addEventListener('play', applyBufferTarget);
 // 不注册 unload，这样浏览器的页面缓存（后退秒开）还能用。
-addEventListener('pagehide', () => saveProgress({ keepalive: true }));
-d.addEventListener('visibilitychange', () => { if (d.hidden) saveProgress({ keepalive: true }); });
+// 离开页面、切到后台：进度和量到的线路速度都立即存（速度记录平时攒一会儿再写，页面关了就来不及了）
+addEventListener('pagehide', () => { saveProgress({ keepalive: true }); recordLine(true); lines.flush(); });
+d.addEventListener('visibilitychange', () => { if (d.hidden) { saveProgress({ keepalive: true }); recordLine(true); lines.flush(); } });
 
 // ---------- 状态同步 ----------
 
@@ -633,105 +770,165 @@ v.addEventListener('waiting', () => {
     v.play().catch(() => {});
   }, nearAd ? 400 : 1200);
   if (state.started) line.stalledAt ||= Date.now();
+  line.lastStall = Date.now();
+  if (probeJob && !probeJob.urgent) probeJob.controller.abort(); // 播放一卡，主动试下马上停
   showBuffering();
 });
+v.addEventListener('seeking', () => { if (probeJob && !probeJob.urgent) probeJob.controller.abort(); });
 for (const type of ['playing', 'canplay', 'seeked']) {
   v.addEventListener(type, () => { vp.classList.remove('is-loading'); clearTimeout(stallTimer); line.stalledAt = 0; spinText.textContent = ''; });
 }
 
-// ---------- 慢线路 ----------
-// 资源站的线路速度差别很大。边播边量当前线路的"倍速"（每秒能下载几秒视频）；
-// 相对于用户选择的播放倍速，余量不足时试探其他线路，有明显更快的就提示切换。
+// ---------- 线路速度 ----------
+// 资源站的线路速度差别很大。规则见 lib/linespeed.js，测量见 core/linecheck.js：
+// - 正在播的线路边播边量"倍速"（每秒能下载几秒视频），记在本机，下次排序用；
+// - 其他线路：开播时只读清单（几 KB），出画面后再打开一段视频，看能不能播、视频服务器回应快不快；
+// - 没有速度记录的、排在前面的线路，缓冲充足时一条一条试下（最多 1.5 MB），播放一卡就停；
+// - 当前线路偏慢或卡住时，有已知明显更快的就提示切换（点了才换）；不知道的，试下一条。
 
 const spinText = vp.querySelector('.vp-spin-text');
-const line = { meter: new SpeedMeter(), probing: false, probes: [], offered: -1, stalledAt: 0 };
+// url：meter 量的是哪条线路（播放地址）。换线路时 state.current 已经指向新线路，记录要用这里的，不能记到新线路头上
+const line = { meter: new BusyMeter(), host: '', url: '', offered: '', stalledAt: 0, lastStall: 0 };
+const PROBE_BUFFER = 30, PROBE_KEEP = 15; // 缓冲 30 秒以上才主动试下；掉到 15 秒以下就停
+const probedHosts = new Set(); // 这一页试下过的视频服务器
+let probeJob = null, probedAt = 0, checksRunning = false, checkTimer = 0, recordedAt = 0;
 
-function resetLine() {
-  line.meter = new SpeedMeter();
-  line.probing = false; line.probes = []; line.offered = -1; line.stalledAt = 0; line.probedAt = 0;
+/** 换线路、换地址前调用：先把上一条线路量到的速度记下来，再从头量 url 这一条。 */
+function resetLine(url = '') {
+  recordLine(true);
+  line.meter = new BusyMeter();
+  line.host = ''; line.url = url; line.offered = ''; line.stalledAt = 0;
   if (spinText) spinText.textContent = '';
 }
 
-/** 缓冲时在转圈下面显示下载速度；卡了 8 秒以上时提示换线路（试探过有更快的才提示）。 */
+/** 把正在播的线路实测的速度记下来（最多 30 秒一次）。 */
+function recordLine(force = false) {
+  if (!line.url || !line.host || !line.meter.known || state.manual) return;
+  if (!force && Date.now() - recordedAt < 30000) return;
+  recordedAt = Date.now();
+  lines.recordSpeed(line.host, line.meter.value, line.url);
+  refreshLabels();
+}
+
+function bufferAhead() {
+  const t = v.currentTime;
+  for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= t + 0.5 && v.buffered.end(i) > t) return v.buffered.end(i) - t;
+  return 0;
+}
+
+/**
+ * 检查其他线路。开播前后只读清单（segment 为 false，几 KB）；出画面以后再打开视频段。
+ * 一批查完再重新排序一次，不让列表跟着每个结果跳。
+ */
+function scheduleChecks(segment = state.playing) {
+  if (state.manual) return;
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(async () => {
+    const run = lines.queue(4);
+    // 还没查过的；或者只读过清单、这回要接着碰视频段的。判成播不了的不再查
+    const needs = (o) => { const c = lines.cachedCheck(o.url); return !c || (segment && c.status === 'ok' && !c.ttfb); };
+    const todo = state.options.filter((o, i) => i !== state.current && !o.insecure && needs(o));
+    if (!todo.length) return;
+    checksRunning = true;
+    renderOptions();
+    await Promise.allSettled(todo.map((o) => run(() => lines.check(o.url, { segment, corsMatters }))));
+    checksRunning = false;
+    rankOptions();
+    renderOptions();
+    maybeProbe();
+  }, 300);
+}
+v.addEventListener('playing', () => { if (!state.playing) { state.playing = true; scheduleChecks(true); } });
+
+/** 该试下哪条：排在前 3 位（按不同的视频服务器算）、还没有速度、这一页没试过的。 */
+function probeCandidate() {
+  const current = state.options[state.current];
+  const seen = new Set([line.host || (current ? lines.segmentHostFor(current.url) : '')]);
+  let counted = 0;
+  for (const option of state.options) {
+    if (counted >= 3) break;
+    if (option === current || option.insecure || option.unsure || state.failed.has(option.url) || isDead(option)) continue;
+    const host = lines.segmentHostFor(option.url);
+    if (seen.has(host)) continue;
+    seen.add(host);
+    counted++;
+    if (!lines.ratioFor(option.url) && !probedHosts.has(host)) return option;
+  }
+  return null;
+}
+
+/**
+ * 主动试下一条线路。平时要满足：缓冲 30 秒以上、没在拖动或卡顿、页面在前台、没开省流量，一次只试一条；
+ * urgent（当前线路偏慢或卡住）时不看缓冲，但一分钟最多一次。
+ */
+function maybeProbe({ urgent = false } = {}) {
+  if (probeJob || !state.started || state.manual || d.hidden || lines.saveData()) return;
+  if (!urgent && (bufferAhead() < PROBE_BUFFER || v.seeking || vp.classList.contains('is-loading') || Date.now() - line.lastStall < 10000)) return;
+  if (Date.now() - probedAt < (urgent ? 60000 : 5000)) return;
+  const option = probeCandidate();
+  if (!option) return;
+  const host = lines.segmentHostFor(option.url);
+  probedHosts.add(host);
+  probedAt = Date.now();
+  probeJob = { controller: new AbortController(), url: option.url, urgent };
+  renderOptions(); // 显示"测速中…"
+  lines.probe(option.url, { signal: probeJob.controller.signal, corsMatters }).catch(() => 0).then((ratio) => {
+    probeJob = null;
+    if (!ratio) probedHosts.delete(host); // 被打断或测不出来：之后还可以再试
+    rankOptions();
+    renderOptions();
+    if (line.meter.isSlow(prefs.playbackRate) || line.stalledAt) offerFaster(!!line.stalledAt);
+  });
+}
+// 边播边看：缓冲够了就试下；缓冲掉下去就停
+let probeTick = 0;
+v.addEventListener('timeupdate', () => {
+  if (Date.now() - probeTick < 2000) return;
+  probeTick = Date.now();
+  if (probeJob && !probeJob.urgent && bufferAhead() < PROBE_KEEP) probeJob.controller.abort();
+  else maybeProbe();
+});
+
+/** 缓冲时在转圈下面显示下载速度；卡了 8 秒以上时提示换线路（知道有更快的才提示）。 */
 function showBuffering() {
   if (!spinText || !vp.classList.contains('is-loading')) return;
   const speed = formatSpeed(line.meter.bytesPerSecond);
   spinText.textContent = speed ? `正在缓冲 · ${speed}${line.meter.isSlow(prefs.playbackRate) ? '（这条线路偏慢）' : ''}` : '正在缓冲…';
-  if (line.stalledAt && Date.now() - line.stalledAt > 8000) {
-    const faster = fasterLine(line.meter.value, line.probes, prefs.playbackRate);
-    if (faster) offerLine(faster, '卡住好一会儿了');
-    else if (!line.probing && state.options.length > 1) checkLineSpeed(true);
-  }
+  if (line.stalledAt && Date.now() - line.stalledAt > 8000 && state.options.length > 1) checkLineSpeed(true);
   setTimeout(showBuffering, 1000);
 }
 
 /** 提示换到更快的线路：一个按钮，点了才换。同一段时间里只提示一次。 */
-function offerLine(faster, why) {
-  if (line.offered === faster.index || !state.started) return;
-  line.offered = faster.index;
-  const option = state.options[faster.index];
-  const times = faster.ratio / Math.max(line.meter.value, 0.1);
+function offerLine(option, ratio, why) {
+  if (line.offered === option.url || !state.started) return;
+  line.offered = option.url;
+  const times = ratio / Math.max(line.meter.value, 0.1);
   adBox.replaceChildren(h('span', { text: `${why}，「${option.name} · ${option.line}」${times >= 1.5 ? `快 ${times.toFixed(1)} 倍` : '更快'}` }),
-    h('button', { type: 'button', text: '切换线路', onclick: () => { hideAdBox(); playOption(faster.index, { keepTime: true }); } }),
+    // 按源和线路名找：后台刷新源以后线路对象会重建，不能按对象找
+    h('button', { type: 'button', text: '切换线路', onclick: () => {
+      hideAdBox();
+      const index = state.options.findIndex((o) => optionKey(o) === optionKey(option));
+      if (index >= 0) playOption(index, { keepTime: true });
+    } }),
     h('button', { type: 'button', 'aria-label': '关闭', text: '×', onclick: hideAdBox }));
   adBox.hidden = false;
   ads.prompt = 'line';
 }
 
-/** 当前线路偏慢（或者卡住了）时试探其他线路，有明显更快的就提示。 */
-function checkLineSpeed(stalled = false) {
-  if ((!line.meter.isSlow(prefs.playbackRate) && !stalled) || line.probing || Date.now() - (line.probedAt || 0) < 60000) return; // 试探要下载数据，一分钟最多一次
-  line.probing = true;
-  line.probedAt = Date.now();
-  probeOthers().then(() => {
-    line.probing = false;
-    const faster = fasterLine(line.meter.value, line.probes, prefs.playbackRate);
-    if (faster) offerLine(faster, stalled ? '卡住好一会儿了' : '当前线路偏慢');
-  });
-}
-
-/** 试探其他线路（最多 3 条）：下载清单和第一个分片的开头（最多 1.5 MB），算出倍速。 */
-async function probeOthers() {
+/** 已知有明显更快的线路（快 1.5 倍以上）就提示，返回有没有提示。 */
+function offerFaster(stalled = false) {
   const current = state.options[state.current];
-  const others = state.options.map((option, index) => ({ option, index }))
-    .filter(({ option, index }) => index !== state.current && !option.insecure && !option.unsure && !state.failed.has(option.url) && option.url !== current?.url)
-    .slice(0, 3);
-  line.probes = (await Promise.all(others.map(async ({ option, index }) => ({ index, ratio: await probeSpeed(option.url) })))).filter((p) => p.ratio > 0);
+  const known = state.options.map((option, index) => ({ index, ratio: option === current || option.unsure || option.insecure || state.failed.has(option.url) || isDead(option) ? 0 : lines.ratioFor(option.url) }))
+    .filter((p) => p.ratio > 0);
+  const faster = fasterLine(line.meter.value, known, prefs.playbackRate);
+  if (faster) offerLine(state.options[faster.index], faster.ratio, stalled ? '卡住好一会儿了' : '当前线路偏慢');
+  return !!faster;
 }
 
-async function probeSpeed(url) {
-  if (!/\.m3u8(\?|#|$)/i.test(url)) return 0;
-  let playlist = await fetchPlaylist(url, 5000);
-  if (playlist.text && isMaster(playlist.text)) {
-    const variant = pickVariant(playlist.text, playlist.url);
-    playlist = variant ? await fetchPlaylist(variant, 5000) : { text: '', url: '' };
-  }
-  const match = /#EXTINF:([\d.]+)[^\n]*\n(?:#[^\n]*\n)*([^#\s][^\n]*)/.exec(playlist.text);
-  if (!match) return 0;
-  const duration = parseFloat(match[1]);
-  let segment;
-  try { segment = new URL(match[2].trim(), playlist.url).href; } catch { return 0; }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  const started = performance.now();
-  let bytes = 0, total = 0, complete = false;
-  try {
-    const response = await fetch(segment, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal });
-    if (!response.ok || !response.body) return 0;
-    total = Number(response.headers.get('Content-Length')) || 0;
-    const reader = response.body.getReader();
-    while (bytes < 1.5e6) {
-      const { done, value } = await reader.read();
-      if (done) { complete = true; break; }
-      bytes += value.length;
-    }
-    reader.cancel().catch(() => {});
-  } catch { /* 超时：按已经下到的算 */ } finally { clearTimeout(timer); }
-  const ms = performance.now() - started;
-  // 分片总大小未知时，只有读完整段才能把下载时间和视频时长相比。
-  if (!complete && total <= 0) return 0;
-  const seconds = total > bytes ? duration * (bytes / total) : duration;
-  return bytes > 50e3 ? speedRatio(bytes, ms, seconds) : 0;
+/** 当前线路偏慢（或者卡住了）：有已知更快的就提示；没有就试下一条（一分钟最多一次）。 */
+function checkLineSpeed(stalled = false) {
+  if (!line.meter.isSlow(prefs.playbackRate) && !stalled) return;
+  if (!offerFaster(stalled)) maybeProbe({ urgent: true });
 }
 
 /** 快看完时，先把下一集的播放清单取一次：DNS、TLS 连接和 CDN 缓存都热了，换集更快。 */
@@ -740,8 +937,8 @@ function warmNextEpisode() {
   const option = state.options[state.current];
   if (!state.next || !option || !state.entries) return;
   const entry = state.entries.find((e) => e.key === option.key && e.status === 'ok');
-  const lineInfo = entry?.item.lines.find((l) => l.name === option.line);
-  const next = lineInfo && findEpisode(lineInfo, state.next, state.isMovie, episodeKey());
+  const sourceLine = entry?.item.lines.find((l) => l.name === option.line);
+  const next = sourceLine && findEpisode(sourceLine, state.next, state.isMovie, episodeKey());
   if (!next || next.url === warmed || next.insecure) return;
   warmed = next.url;
   fetchPlaylist(next.url, 8000).catch(() => {});
@@ -840,6 +1037,15 @@ async function castPrompt() {
 if (cast === 'remote') {
   v.remote.addEventListener('connect', () => showHint('正在电视上播放', 2400));
   v.remote.addEventListener('disconnect', () => { showHint('已停止投屏', 1600); stopCast(); });
+}
+// AirPlay 结束：为了投屏换成系统播放器的线路，换回 hls.js
+if (cast === 'airplay') {
+  v.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', () => {
+    const option = state.options[state.current];
+    if (v.webkitCurrentPlaybackTargetIsWireless || !option?.airplay) return;
+    option.airplay = false;
+    playOption(state.current, { keepTime: true });
+  });
 }
 
 // ---------- 广告跳过 ----------
@@ -1280,7 +1486,15 @@ const actions = {
     q('[data-act="lock"]')?.setAttribute('aria-pressed', String(locked));
     showHint(locked ? '已锁定，点锁图标解锁' : '已解锁');
   },
-  airplay: () => v.webkitShowPlaybackTargetPicker?.(),
+  airplay: () => {
+    // Mac、iPad 上用 hls.js 播的是网页拼出来的流，AirPlay 投不过去：先把这条线路换成系统播放器播原地址（从当前位置接着），
+    // 投屏结束后换回 hls.js。换地址是同步的，设备列表仍然在这次点击里弹出。
+    // 只标在这条线路上：没连上就关掉了列表（Safari 不通知这件事），也只是这条线路继续用系统播放器，照样能播、出错照样换线；
+    // 换到别的线路就回到 hls.js。
+    const option = state.options[state.current];
+    if (hls && option) { option.airplay = true; playOption(state.current, { keepTime: true }); }
+    v.webkitShowPlaybackTargetPicker?.();
+  },
   cast: castPrompt,
   pip: () => {
     if (d.pictureInPictureElement) return d.exitPictureInPicture();

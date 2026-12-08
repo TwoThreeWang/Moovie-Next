@@ -171,6 +171,10 @@ body.bare .doc { margin: 0 auto; }
 .src-desc { flex: 1 1 0; color: var(--text-3); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .lat { margin-left: auto; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lat.good { color: var(--ok); }
+/* 线路速度：流畅绿、偶尔卡黄、会卡和播不了红（档位见 lib/linespeed.js） */
+.lat.is-fast { color: var(--ok); }
+.lat.is-ok { color: var(--gold); }
+.lat.is-slow, .lat.is-bad { color: var(--new); }
 .src-empty { display: grid; gap: 12px; justify-items: start; padding: 18px; border-radius: var(--r-m); background: var(--surface); color: var(--text-2); }
 @media (hover: hover) and (pointer: fine) { a.src-row:hover { background: var(--surface-2); } }
 #sources .row-head { gap: 14px; }
