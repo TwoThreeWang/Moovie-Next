@@ -12,7 +12,7 @@
 import { h, icon } from '../core/api.js';
 import * as sources from '../core/sources.js';
 import * as lines from '../core/linecheck.js';
-import { renderIssueGrid } from '../core/episodes.js';
+import { collapseEpisodes, fillEpisodeGrid, renderIssueGrid, sourceStatus } from '../core/episodes.js';
 import { assignIssues, latestIssue, resolveIssue } from '../lib/issue.js';
 import { findEpisode } from '../lib/match.js';
 import { compareLines, lineLabel } from '../lib/linespeed.js';
@@ -196,6 +196,26 @@ function renderIssues(entries) {
   if (label && latest > known) label.textContent = `更新至第 ${latest} 期`;
 }
 
+// 普通剧集的选集以源里实际有的集为准：服务器按作品资料列出集，资料没有集数、或者比源里少时
+// （资料 61 集，源里 1180 集），补上源里有、资料里没有的集（见 fillEpisodeGrid），上千集的分段折叠。
+function renderEpisodes(entries) {
+  const grid = document.getElementById('ep-grid');
+  if (!grid) return;
+  const numbers = [...new Set(entries.flatMap((entry) => entry.item.lines.flatMap((line) => line.episodes.map((e) => e.number))))]
+    .filter((n) => n != null).sort((a, b) => a - b);
+  if (!numbers.length) return;
+  const current = +grid.dataset.current || 0, seen = new Set(JSON.parse(grid.dataset.seen || '[]')), season = media.season || 1;
+  const added = fillEpisodeGrid(grid, numbers, (n) => h('a', {
+    href: `/play/${media.id}?s=${season}&e=${n}`, dataset: { ep: n, noPrerender: '' }, 'data-seen': seen.has(n),
+    'aria-current': n === current ? 'true' : undefined, text: String(n),
+  }));
+  if (!added) return;
+  document.getElementById('episodes').hidden = false;
+  const label = document.getElementById('ep-status');
+  if (label) label.textContent = sourceStatus(label.textContent, numbers[numbers.length - 1]);
+  collapseEpisodes(grid);
+}
+
 /** 找到的源按排好的顺序（还没排过就按查到的顺序）；排好以后才查到的跟在后面。 */
 function orderedOk() {
   const ok = view.entries.filter((e) => e.status === 'ok');
@@ -240,7 +260,7 @@ function onUpdate(result, { done }) {
     const playable = result.entries.filter((entry) => entry.status === 'ok');
     assignIssues(playable.flatMap((entry) => entry.item.lines));
     renderIssues(playable);
-  }
+  } else if (!isMovie) renderEpisodes(result.entries.filter((entry) => entry.status === 'ok'));
   render();
   checkEntries();
   afterChecks();

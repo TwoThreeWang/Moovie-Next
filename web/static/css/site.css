@@ -459,6 +459,12 @@ img.fade { transition: opacity .7s var(--ease); }
 .episode-gap { display: grid; place-items: center; height: 44px; color: var(--text-3); }
 .episodes-toggle { margin: 10px var(--gutter) 0; height: 36px; padding: 0 14px; border-radius: 999px; background: var(--surface); font-size: 13px; color: var(--text-2); }
 .pl-side .episodes-toggle { margin-left: 0; }
+/* 上千集展开后每 100 集一段，上面一排切换 */
+.ep-ranges { display: flex; gap: 6px; margin-bottom: 10px; overflow-x: auto; scrollbar-width: none; }
+.ep-ranges::-webkit-scrollbar { display: none; }
+.d-sec > .ep-ranges { padding: 0 var(--gutter); }
+.ep-ranges button { flex: none; height: 30px; padding: 0 12px; border-radius: 999px; background: var(--surface); font-size: 12px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.ep-ranges button[aria-pressed="true"] { background: var(--text); color: var(--on-accent); }
 
 .landing-browse { padding-bottom: 12px; }
 .landing-browse > .row-head { padding: 0 var(--gutter); margin-bottom: 4px; }

@@ -10,7 +10,7 @@ import { bestMatch, findEpisode, sameWork } from '../lib/match.js';
 import { normalizeTitle } from '../lib/title.js';
 import { analyze, isMaster, pickVariant } from '../lib/m3u8.js';
 import { parseList, lookup } from '../lib/fplist.js';
-import { collapseEpisodes, renderIssueGrid } from '../core/episodes.js';
+import { collapseEpisodes, fillEpisodeGrid, renderIssueGrid, sourceStatus } from '../core/episodes.js';
 import { assignIssues, resolveIssue, issueLabel, latestIssue } from '../lib/issue.js';
 import { checkURL } from '../lib/cms.js';
 import { BusyMeter, fasterLine, formatSpeed } from '../lib/speed.js';
@@ -206,10 +206,16 @@ function renderEpisodes() {
   if (state.isMovie) return;
   const numbers = availableEpisodes();
   if (state.isShow) renderIssues(numbers);
-  // 作品库里没有分集资料（或者这部作品不在作品库里）时，用源里的集数生成选集。
-  else if (!epGrid.children.length && numbers.length) {
-    epGrid.replaceChildren(...numbers.map((n) => h('a', { href: episodeHref(n), dataset: { ep: n }, text: String(n) })));
-    d.getElementById('ep-sec').hidden = false;
+  // 选集以源里实际有的集为准：作品资料没有集数、集数比源里少（资料 61 集，源里 1180 集），
+  // 或者这部作品不在作品库里时，补上源里有、选集里还没有的集（见 fillEpisodeGrid）。
+  else if (numbers.length) {
+    const seen = new Set(state.positions.filter((p) => p.season === state.season && p.completed).map((p) => p.episode));
+    const added = fillEpisodeGrid(epGrid, numbers, (n) => h('a', { href: episodeHref(n), dataset: { ep: n }, 'data-seen': seen.has(n), text: String(n) }));
+    if (added) {
+      d.getElementById('ep-sec').hidden = false;
+      const status = d.getElementById('ep-status');
+      if (status && !local) status.textContent = sourceStatus(status.textContent, numbers[numbers.length - 1]);
+    }
   }
   updateEpisodeUI();
   const next = numbers.find((n) => n > state.episode);

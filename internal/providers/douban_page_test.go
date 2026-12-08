@@ -49,6 +49,20 @@ func TestParseSubjectPage(t *testing.T) {
 		t.Errorf("剧集的资料不对: %+v", show)
 	}
 
+	// 连载中的长篇动画：网页上没写集数，结构化数据写的是 Movie，只有首播和单集片长。不能被当成电影。
+	ongoing, err := parseSubjectPage("1453238", []byte(`<html><head><title>海贼王 (豆瓣)</title>
+<script type="application/ld+json">{"@type": "Movie", "name": "海贼王"}</script></head><body>
+<h1><span property="v:itemreviewed">海贼王 ワンピース</span> <span class="year">(1999)</span></h1>
+<div id="info"><span class="pl">类型:</span> <span property="v:genre">动画</span><br/>
+<span class="pl">首播:</span> 1999-10-20(日本)<br/>
+<span class="pl">单集片长:</span> 24分钟<br/></div></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ongoing.Kind != "tv" || ongoing.EpisodesCount != 0 || ongoing.DurationMinutes != 24 {
+		t.Errorf("有首播、单集片长的条目应该是剧集: %+v", ongoing)
+	}
+
 	if _, err := parseSubjectPage("1", []byte(`<html><title>页面不存在 (豆瓣)</title></html>`)); err == nil {
 		t.Error("解析不出片名时应该报错")
 	}

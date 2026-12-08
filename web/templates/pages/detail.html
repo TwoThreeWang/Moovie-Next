@@ -22,8 +22,8 @@
 </section>
 <div class="d-grid">
 <div class="d-main">
-{{if or .Episodes .IsShow}}<section class="d-sec" id="episodes"{{if not .Episodes}} hidden{{end}}><div class="row-head"><h2 class="row-title">选集<span class="row-sub" id="ep-status">{{.Status}}</span></h2></div>
-<div class="ep-grid" id="ep-grid" data-current="{{.PlayEpisode}}" data-seen="{{json .Seen}}">{{range .Episodes}}{{if .Upcoming}}<span class="ep-soon" title="{{date .AirDate}} 更新">{{.Number}}</span>{{else}}<a href="{{.Href}}" data-no-prerender{{if .Completed}} data-seen{{end}}{{if .Current}} aria-current="true"{{end}} title="{{.Title}}">{{.Number}}</a>{{end}}{{end}}</div>
+{{if .M.IsSeries}}<section class="d-sec" id="episodes"{{if not .Episodes}} hidden{{end}}><div class="row-head"><h2 class="row-title">选集<span class="row-sub" id="ep-status">{{.Status}}</span></h2></div>
+<div class="ep-grid" id="ep-grid" data-current="{{.PlayEpisode}}" data-seen="{{json .Seen}}">{{range .Episodes}}{{if .Upcoming}}<span class="ep-soon" data-ep="{{.Episode}}" title="{{date .AirDate}} 更新">{{.Number}}</span>{{else}}<a href="{{.Href}}" data-ep="{{.Episode}}" data-no-prerender{{if .Completed}} data-seen{{end}}{{if .Current}} aria-current="true"{{end}} title="{{.Title}}">{{.Number}}</a>{{end}}{{end}}</div>
 </section>{{end}}
 <section class="d-sec" id="sources">
 {{if .User}}<div class="row-head"><h2 class="row-title">播放源<span class="row-sub" id="src-status"></span></h2><a class="row-more" href="/settings#sources">设置<svg class="i"><use href="#i-chev-r"/></svg></a></div>

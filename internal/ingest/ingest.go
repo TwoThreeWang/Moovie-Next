@@ -289,6 +289,18 @@ func doubanType(subject *providers.DoubanSubject) string {
 	return media.TypeTV
 }
 
+// doubanMediaType 是豆瓣这次的资料要写进作品库的类型。豆瓣说是电影、作品库里却是已经有多集资料的剧集时，保留剧集：
+// 接口被限流时用详情网页兜底（见 Refresh），插件也会交来网页，这两种的类型是从网页上猜的。
+// 连载中的长篇动画网页上不写集数，曾被猜成电影（海贼王）：选集和按集播放整个消失，资源站里的剧集也匹配不上了。
+// 真正的电影不会有多集的资料，所以这时不信"电影"。
+func doubanMediaType(subject *providers.DoubanSubject, current media.Media) string {
+	kind := doubanType(subject)
+	if kind == media.TypeMovie && current.IsSeries() && current.EpisodeCount > 1 && subject.EpisodesCount <= 1 {
+		return current.Type
+	}
+	return kind
+}
+
 // Refresh 从豆瓣读详情。成功后按豆瓣的资料再补一轮（media.enrich）。
 // 请求之前按 media.Store.DoubanDue 再确认一次还要不要去：任务可能排了很久，期间插件交来了资料、或者已经不需要了。
 // 管理员手动刷新（Force）不管这些。
@@ -406,10 +418,15 @@ func (s *Service) ApplyContributed(ctx context.Context, id int64, subject *provi
 	return s.afterDouban(ctx, id, jobs.Job{Payload: []byte("{}"), Priority: priority})
 }
 
-// saveDouban 把豆瓣的详情写进作品库。豆瓣给的值总是写入。
+// saveDouban 把豆瓣的详情写进作品库。豆瓣给的值总是写入，空值（比如连载中没写集数）不覆盖已有的；
+// 类型的例外见 doubanMediaType。
 func (s *Service) saveDouban(ctx context.Context, id int64, subject *providers.DoubanSubject) error {
+	current, err := s.Media.Get(ctx, id)
+	if err != nil {
+		return err
+	}
 	patch := media.Patch{}
-	patch.Set("media_type", doubanType(subject))
+	patch.Set("media_type", doubanMediaType(subject, current))
 	patch.Set("title", subject.Title)
 	patch.Set("original_title", subject.OriginalTitle)
 	patch.Set("year", subject.Year)

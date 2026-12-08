@@ -133,7 +133,14 @@ func parseSubjectPage(id string, page []byte) (*DoubanSubject, error) {
 		case "集数":
 			subject.Kind = "tv"
 			subject.EpisodesCount, _ = strconv.Atoi(leadingNumber.FindString(value))
+		case "首播", "季数":
+			// 连载中的长篇（海贼王这类动画）网页上不写集数，结构化数据也不一定写成 TVSeries。
+			// 只有剧集才有首播、季数、单集片长，看到哪个都算剧集，不然会被当成电影，选集整个消失。
+			subject.Kind = "tv"
 		case "单集片长", "片长":
+			if match[1] == "单集片长" {
+				subject.Kind = "tv"
+			}
 			if subject.DurationMinutes == 0 {
 				subject.DurationMinutes, _ = strconv.Atoi(leadingNumber.FindString(value))
 			}

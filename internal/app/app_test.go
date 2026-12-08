@@ -329,7 +329,7 @@ func TestAllPagesRender(t *testing.T) {
 		"backdrops": []string{"https://image.tmdb.org/t/p/original/b1.jpg", "https://image.tmdb.org/t/p/original/b2.jpg"}, "rating_douban": 8.9})
 	film := s.seedMedia("36000002", "回声", media.TypeMovie, nil)
 	// 第三部：同类型、同题材、高分，用来出现在"相似推荐"和"为你推荐"里。
-	s.seedMedia("36000003", "白夜", media.TypeTV, media.Patch{"rating_douban": 8.6})
+	blank := s.seedMedia("36000003", "白夜", media.TypeTV, media.Patch{"rating_douban": 8.6})
 	ctx := context.Background()
 	s.app.Media.ReplaceChart(ctx, media.TypeTV, []int64{show})
 	s.app.Media.ReplaceChart(ctx, media.TypeMovie, []int64{film})
@@ -425,6 +425,12 @@ func TestAllPagesRender(t *testing.T) {
 			t.Errorf("%s 应该返回 404，实际 %d", path, r.status)
 		}
 	}
+	// 作品资料里没有集数的剧集：选集先藏着，留给页面脚本按源里实际有的集补上；电影没有选集。
+	mustContain(t, s.get("/m/"+itoa(blank)), `<section class="d-sec" id="episodes" hidden>`, `id="ep-grid"`)
+	if strings.Contains(s.get(filmPath).body, `id="ep-grid"`) {
+		t.Error("电影不该有选集")
+	}
+	mustContain(t, s.get(showPath), `data-ep="1"`)
 }
 
 func itoa(value int64) string { return strconv.FormatInt(value, 10) }

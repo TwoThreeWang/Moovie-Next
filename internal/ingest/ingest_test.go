@@ -209,6 +209,38 @@ func TestRefreshUnknownTypeDoesNotWaitForMovies(t *testing.T) {
 	}
 }
 
+// 豆瓣把一部已经有多集资料的剧集说成电影（详情网页兜底时类型是猜的）：类型和集数都保留，不然选集整个消失。
+// 还没有分集资料的，照样按豆瓣改成电影（建档时猜错了类型）。
+func TestRefreshKeepsSeriesWithEpisodes(t *testing.T) {
+	service, fake := newService(t)
+	ctx := context.Background()
+	fake.Subjects["1453238"] = map[string]any{"id": "1453238", "type": "movie", "title": "海贼王", "year": "1999",
+		"genres": []string{"动画", "冒险"}, "durations": []string{"24分钟"}}
+	fake.Subjects["36000009"] = map[string]any{"id": "36000009", "type": "movie", "title": "其实是电影", "year": "2025"}
+	anime, err := service.EnsureDouban(ctx, providers.DoubanItem{ID: "1453238", Title: "海贼王", Kind: "tv"}, "anime", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guessed, err := service.EnsureDouban(ctx, providers.DoubanItem{ID: "36000009", Title: "其实是电影", Kind: "tv"}, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := testdb.Pool(t).Exec(ctx, `UPDATE media SET media_type = 'anime', episode_count = 61 WHERE id = $1`, anime); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{anime, guessed} {
+		if err := service.Refresh(ctx, id, jobs.Job{Payload: []byte(`{"force":true}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m, _ := service.Media.Get(ctx, anime); m.Type != media.TypeAnime || m.EpisodeCount != 61 || m.Title != "海贼王" {
+		t.Errorf("有 61 集资料的动漫不该被改成电影，集数也不该清空: %+v", m)
+	}
+	if m, _ := service.Media.Get(ctx, guessed); m.Type != media.TypeMovie {
+		t.Errorf("没有分集资料、豆瓣说是电影的，应该改成电影: %+v", m)
+	}
+}
+
 func TestRefreshKnownMovieWaitsForMovies(t *testing.T) {
 	service, fake := newService(t)
 	service.Douban.MoviePace = providers.NewPacer(time.Millisecond)
