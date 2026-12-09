@@ -3,12 +3,13 @@ package imageproxy
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,11 +23,10 @@ import (
 // Mirror 把代理过的图片备份到 Telegram，之后优先从 Telegram 取。
 // 原图地址失效（豆瓣改了地址、防盗链变严）时图片也还在。
 //
-// 备份在网站进程里做，不走任务队列：代理从原图取图的时候已经拿到了图片，顺手交给备份器，
-// 不用再下载一次；备份器在后台一张一张地上传，遵守 Telegram 的频率限制，不占后台任务的执行位。
-// 排着队的图片只在内存里（最多 32 MB），进程重启丢了也没关系：下次有人看到这张图会重新排。
+// 代理和预生成把已经拿到的文件交给同一个备份器。它逐张上传，遵守 Telegram 的频率限制。
+// 待传和上传中的图片最多 32 MiB；重启后由浏览请求或下一次预生成补上。
 type Mirror struct {
-	db  db.Querier
+	db  *db.Pool
 	tg  *telegram.Client
 	log *slog.Logger
 	gap time.Duration // 两次上传的间隔：私聊每秒一条，频道和群每分钟约 20 条
@@ -34,16 +34,20 @@ type Mirror struct {
 	mu           sync.Mutex
 	pending      []upload
 	pendingBytes int
+	warmPending  int               // 优先项占 pending 的前缀，各自保持入队顺序
+	active       map[string][]byte // queued and in-flight, within pendingBytes
 	// cooling 记着排过队、或者上传失败过的图片，到期之前不再接收，免得同一张图反复排、反复失败。
-	cooling map[string]time.Time
+	cooling map[[32]byte]time.Time
 	wake    chan struct{}
 	next    time.Time // 下一次允许上传的时间，只有上传的那个协程读写
 }
 
 type upload struct {
 	raw, contentType string
-	name             string
+	name, fileID     string
 	data             []byte
+	priority         bool
+	ready            func(context.Context) error
 }
 
 const (
@@ -68,18 +72,18 @@ var (
 )
 
 // NewMirror 创建备份器，并在后台开始上传。
-func NewMirror(q db.Querier, tg *telegram.Client, log *slog.Logger) *Mirror {
+func NewMirror(q *db.Pool, tg *telegram.Client, log *slog.Logger) *Mirror {
 	m := newMirror(q, tg, log)
 	go m.loop()
 	return m
 }
 
-func newMirror(q db.Querier, tg *telegram.Client, log *slog.Logger) *Mirror {
+func newMirror(q *db.Pool, tg *telegram.Client, log *slog.Logger) *Mirror {
 	gap := uploadGap
 	if tg.Private() {
 		gap = privateUploadGap
 	}
-	return &Mirror{db: q, tg: tg, log: log, gap: gap, cooling: map[string]time.Time{}, wake: make(chan struct{}, 1)}
+	return &Mirror{db: q, tg: tg, log: log, gap: gap, active: map[string][]byte{}, cooling: map[[32]byte]time.Time{}, wake: make(chan struct{}, 1)}
 }
 
 func hashURL(raw string) []byte {
@@ -89,8 +93,12 @@ func hashURL(raw string) []byte {
 
 // Lookup 查一张图片的备份。
 func (m *Mirror) Lookup(ctx context.Context, raw string) (Record, bool, error) {
+	return lookup(ctx, m.db, raw)
+}
+
+func lookup(ctx context.Context, q db.Querier, raw string) (Record, bool, error) {
 	var r Record
-	err := m.db.QueryRow(ctx, `SELECT original_url, tg_file_id, content_type, bytes, created_at FROM image_mirrors WHERE url_hash = $1`,
+	err := q.QueryRow(ctx, `SELECT original_url, tg_file_id, content_type, bytes, created_at FROM image_mirrors WHERE url_hash = $1`,
 		hashURL(raw)).Scan(&r.OriginalURL, &r.FileID, &r.ContentType, &r.Bytes, &r.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Record{}, false, nil
@@ -100,14 +108,28 @@ func (m *Mirror) Lookup(ctx context.Context, raw string) (Record, bool, error) {
 
 // Offer 把刚从原图取到、还没备份的图片交给备份器。不会等待：排着的太多就算了。
 func (m *Mirror) Offer(raw, contentType string, data []byte, name string) {
-	key := hex.EncodeToString(hashURL(raw))
+	m.offer(upload{raw: raw, contentType: contentType, data: data, name: name})
+}
+
+func (m *Mirror) staged(raw string) []byte {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.active[raw]
+}
+
+func (m *Mirror) accepting(raw string) bool {
+	key := sha256.Sum256([]byte(raw))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.active[raw] == nil && time.Now().After(m.cooling[key]) && m.pendingBytes < maxPendingBytes
+}
+
+func (m *Mirror) offer(item upload) {
+	key := sha256.Sum256([]byte(item.raw))
 	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if until, ok := m.cooling[key]; ok && now.Before(until) {
-		return
-	}
-	if m.pendingBytes+len(data) > maxPendingBytes {
+	if m.active[item.raw] != nil || now.Before(m.cooling[key]) || m.pendingBytes+len(item.data) > maxPendingBytes {
 		return
 	}
 	if len(m.cooling) > 50000 {
@@ -117,9 +139,15 @@ func (m *Mirror) Offer(raw, contentType string, data []byte, name string) {
 			}
 		}
 	}
+	m.active[item.raw] = item.data
 	m.cooling[key] = now.Add(coolingFor)
-	m.pending = append(m.pending, upload{raw: raw, contentType: contentType, data: data, name: name})
-	m.pendingBytes += len(data)
+	if item.priority {
+		m.pending = slices.Insert(m.pending, m.warmPending, item)
+		m.warmPending++
+	} else {
+		m.pending = append(m.pending, item)
+	}
+	m.pendingBytes += len(item.data)
 	select {
 	case m.wake <- struct{}{}:
 	default:
@@ -133,10 +161,19 @@ func (m *Mirror) take() (upload, bool) {
 		return upload{}, false
 	}
 	item := m.pending[0]
+	if item.priority {
+		m.warmPending--
+	}
 	m.pending[0] = upload{}
 	m.pending = m.pending[1:]
-	m.pendingBytes -= len(item.data)
 	return item, true
+}
+
+func (m *Mirror) complete(item upload) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.active, item.raw)
+	m.pendingBytes -= len(item.data)
 }
 
 func (m *Mirror) loop() {
@@ -157,41 +194,75 @@ func (m *Mirror) drain() bool {
 		}
 		worked = true
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		if err := m.upload(ctx, item); err != nil {
+		stored, err := m.uploadWithRetry(ctx, &item)
+		if err == nil && stored && item.ready != nil {
+			err = item.ready(ctx)
+		}
+		if err != nil {
 			m.log.Warn("图片备份失败，一小时内不再重试", "error", err)
 		}
 		cancel()
+		m.complete(item)
 	}
 }
 
-// upload 上传一张图片并记下对应关系。被 Telegram 限流时按它说的时间等一会儿再试。
-func (m *Mirror) upload(ctx context.Context, item upload) error {
-	if _, found, err := m.Lookup(ctx, item.raw); err != nil || found {
-		return err
-	}
-	name := item.name
+func (m *Mirror) uploadWithRetry(ctx context.Context, item *upload) (bool, error) {
 	for try := 1; ; try++ {
 		if wait := time.Until(m.next); wait > 0 {
 			select {
 			case <-time.After(wait):
 			case <-ctx.Done():
-				return ctx.Err()
+				return false, ctx.Err()
 			}
 		}
-		m.next = time.Now().Add(m.gap)
-		uploaded, err := m.tg.Upload(ctx, name, item.contentType, item.data)
+		stored, err := m.upload(ctx, item)
 		var limited *telegram.RetryAfter
-		if errors.As(err, &limited) && try < uploadTries {
+		if errors.As(err, &limited) {
+			// Do not hold a database connection while waiting on Telegram's limit.
 			m.next = time.Now().Add(limited.Wait)
-			continue
+			if try < uploadTries {
+				continue
+			}
 		}
-		if err != nil {
-			return err
+		if err != nil && item.fileID != "" && ctx.Err() == nil {
+			// Retry persistence with the returned ID. Do not sendDocument again.
+			return m.upload(ctx, item)
 		}
-		_, err = m.db.Exec(ctx, `INSERT INTO image_mirrors (url_hash, original_url, tg_file_id, content_type, bytes)
-VALUES ($1, $2, $3, $4, $5) ON CONFLICT (url_hash) DO NOTHING`, hashURL(item.raw), item.raw, uploaded.FileID, item.contentType, len(item.data))
-		return err
+		return stored, err
 	}
+}
+
+// upload makes at most one upload attempt and records its file ID.
+func (m *Mirror) upload(ctx context.Context, item *upload) (bool, error) {
+	tx, err := m.db.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	// Hold a per-key lock from the final lookup through the upload and commit,
+	// including when web and worker run in different instances.
+	lock := int64(binary.BigEndian.Uint64(hashURL("moovie-image-upload:" + item.raw)))
+	var acquired bool
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, lock).Scan(&acquired); err != nil || !acquired {
+		return false, err
+	}
+	if _, found, err := lookup(ctx, tx, item.raw); err != nil || found {
+		return found, err
+	}
+	if item.fileID == "" {
+		m.next = time.Now().Add(m.gap)
+		uploaded, err := m.tg.Upload(ctx, item.name, item.contentType, item.data)
+		if err != nil {
+			return false, err
+		}
+		item.fileID = uploaded.FileID
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO image_mirrors (url_hash, original_url, tg_file_id, content_type, bytes)
+VALUES ($1, $2, $3, $4, $5) ON CONFLICT (url_hash) DO NOTHING`, hashURL(item.raw), item.raw, item.fileID, item.contentType, len(item.data)); err != nil {
+		return false, err
+	}
+	err = tx.Commit(ctx)
+	return err == nil, err
 }
 
 // Open 从 Telegram 读取备份。

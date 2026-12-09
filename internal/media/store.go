@@ -20,14 +20,14 @@ type Store struct{ pool *db.Pool }
 func NewStore(pool *db.Pool) *Store { return &Store{pool: pool} }
 
 const mediaColumns = `m.id, m.media_type, m.douban_id, m.tmdb_id, m.imdb_id, m.wikidata_id, m.hongguo_id, m.title, m.original_title, m.year, m.season, m.episode_count,
-m.poster, m.backdrops, m.summary, m.genres, m.countries, m.directors, m.actors, m.duration_minutes,
+m.poster, m.poster_color, m.backdrops, m.summary, m.genres, m.countries, m.directors, m.actors, m.duration_minutes,
 m.rating_douban, m.rating_tmdb, m.votes_tmdb, m.rating_hongguo, m.heat, m.series_status, m.series_key, m.hidden, m.metadata_status,
 m.metadata_synced_at, m.douban_restricted_at, m.douban_restricted_until, m.enriched_at, m.tmdb_series_checked_at, m.tmdb_season_unmatched, m.semantic_text, m.semantic_hash, m.embedding IS NOT NULL, m.created_at, m.updated_at`
 
 func scanMedia(row pgx.Row) (Media, error) {
 	var m Media
 	err := row.Scan(&m.ID, &m.Type, &m.DoubanID, &m.TMDBID, &m.IMDbID, &m.WikidataID, &m.HongguoID, &m.Title, &m.OriginalTitle, &m.Year, &m.Season, &m.EpisodeCount,
-		&m.Poster, &m.Backdrops, &m.Summary, &m.Genres, &m.Countries, &m.Directors, &m.Actors, &m.DurationMinutes,
+		&m.Poster, &m.PosterColor, &m.Backdrops, &m.Summary, &m.Genres, &m.Countries, &m.Directors, &m.Actors, &m.DurationMinutes,
 		&m.RatingDouban, &m.RatingTMDB, &m.VotesTMDB, &m.RatingHongguo, &m.Heat, &m.SeriesStatus, &m.SeriesKey, &m.Hidden, &m.MetadataStatus,
 		&m.MetadataSyncedAt, &m.DoubanRestrictedAt, &m.DoubanRestrictedUntil, &m.EnrichedAt, &m.TMDBSeriesCheckedAt, &m.TMDBSeasonUnmatched, &m.SemanticText, &m.SemanticHash, &m.HasEmbedding, &m.CreatedAt, &m.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -608,6 +608,13 @@ func abs(value int) int {
 func (s *Store) Chart(ctx context.Context, kind string, limit int) ([]Card, error) {
 	return scanCards(s.pool.Query(ctx, `SELECT `+cardColumns+` FROM chart_items c JOIN media m ON m.id = c.media_id
 WHERE c.kind = $1 AND NOT m.hidden AND m.title <> '' ORDER BY c.rank LIMIT $2`, kind, limit))
+}
+
+// RecordPosterColor applies a sampled color only to the same current poster.
+func (s *Store) RecordPosterColor(ctx context.Context, ids []int64, poster, color string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE media SET poster_color = $3
+WHERE id = ANY($1) AND poster = $2 AND poster_color = ''`, ids, poster, color)
+	return err
 }
 
 // Ranked 是热门榜候选里的一部作品。

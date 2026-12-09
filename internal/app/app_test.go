@@ -743,8 +743,16 @@ func TestStaticFiles(t *testing.T) {
 	if cached := s.do(s.client, http.MethodGet, "/static/css/app.css", nil, map[string]string{"If-None-Match": r.header.Get("ETag")}); cached.status != http.StatusNotModified {
 		t.Errorf("ETag 相同时应该返回 304，实际 %d", cached.status)
 	}
-	if versioned := s.get("/static/css/app.css?v=abc"); !strings.Contains(versioned.header.Get("Cache-Control"), "immutable") {
-		t.Errorf("带版本号的地址应该长期缓存: %q", versioned.header.Get("Cache-Control"))
+	home := s.get("/")
+	m := regexp.MustCompile(`data-v="([0-9a-f]+)"`).FindStringSubmatch(home.body)
+	if m == nil {
+		t.Fatalf("首页应包含 data-v: %d", home.status)
+	}
+	if versioned := s.get("/static/css/app.css?v=" + m[1]); !strings.Contains(versioned.header.Get("Cache-Control"), "immutable") {
+		t.Errorf("带当前版本号的地址应该长期缓存: %q", versioned.header.Get("Cache-Control"))
+	}
+	if mismatched := s.get("/static/css/app.css?v=abc"); mismatched.header.Get("Cache-Control") != "no-cache" {
+		t.Errorf("旧版本或错误版本号不得长期缓存: %q", mismatched.header.Get("Cache-Control"))
 	}
 	if r := s.get("/static/../go.mod"); r.status == http.StatusOK {
 		t.Error("不能读到静态目录之外的文件")

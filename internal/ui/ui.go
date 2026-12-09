@@ -105,7 +105,12 @@ func (r *Renderer) execute(c *gin.Context, status int, tmpl *template.Template, 
 			buffers.Put(buffer)
 		}
 	}()
-	if err := tmpl.ExecuteTemplate(buffer, name, merged); err != nil {
+	start := time.Now()
+	err := tmpl.ExecuteTemplate(buffer, name, merged)
+	timing := httpx.Timing(c)
+	timing.Add("tpl", "", time.Since(start))
+	timing.Write(c)
+	if err != nil {
 		c.Error(err)
 		c.String(http.StatusInternalServerError, "页面渲染失败")
 		return
@@ -117,6 +122,7 @@ func (r *Renderer) execute(c *gin.Context, status int, tmpl *template.Template, 
 func (r *Renderer) Page(c *gin.Context, status int, name string, data gin.H) {
 	if r.reload {
 		if err := r.load(); err != nil {
+			httpx.Timing(c).EnsureAndWrite(c)
 			c.String(http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -125,6 +131,7 @@ func (r *Renderer) Page(c *gin.Context, status int, name string, data gin.H) {
 	page, ok := r.pages[name]
 	r.mu.RUnlock()
 	if !ok {
+		httpx.Timing(c).EnsureAndWrite(c)
 		c.String(http.StatusInternalServerError, "模板不存在: "+name)
 		return
 	}
@@ -139,6 +146,7 @@ func (r *Renderer) Page(c *gin.Context, status int, name string, data gin.H) {
 func (r *Renderer) Partial(c *gin.Context, name string, data gin.H) {
 	if r.reload {
 		if err := r.load(); err != nil {
+			httpx.Timing(c).EnsureAndWrite(c)
 			c.String(http.StatusInternalServerError, err.Error())
 			return
 		}

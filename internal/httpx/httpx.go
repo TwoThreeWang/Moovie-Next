@@ -35,6 +35,7 @@ func ErrorPages(render func(*gin.Context, int, string)) gin.HandlerFunc {
 func Error(c *gin.Context, status int, message string) {
 	c.Header("Cache-Control", "no-store")
 	if WantsJSON(c) {
+		Timing(c).EnsureAndWrite(c)
 		c.AbortWithStatusJSON(status, gin.H{"error": message})
 		return
 	}
@@ -45,6 +46,7 @@ func Error(c *gin.Context, status int, message string) {
 			return
 		}
 	}
+	Timing(c).EnsureAndWrite(c)
 	c.Header("Content-Type", "text/plain; charset=utf-8")
 	c.String(status, message)
 	c.Abort()

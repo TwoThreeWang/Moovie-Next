@@ -42,7 +42,7 @@
 <script type="module" src="/static/js/app.js?v={{.AssetV}}"></script>
 {{range .Scripts}}<script type="module" src="/static/js/{{.}}?v={{$.AssetV}}"></script>
 {{end}}</head>
-<body class="{{.BodyClass}}{{if .Bare}} bare{{end}}{{if and .Back (not .Bare)}} has-back{{end}}"{{if .User}} data-user="{{.User.ID}}" data-adskip="{{.User.AdSkipEnabled}}"{{end}}>
+<body class="{{.BodyClass}}{{if .Bare}} bare{{end}}{{if and .Back (not .Bare)}} has-back{{end}}" data-v="{{.AssetV}}"{{if .User}} data-user="{{.User.ID}}" data-adskip="{{.User.AdSkipEnabled}}"{{end}}>
 {{template "sprite"}}
 {{if not .Bare}}{{template "nav" .}}{{end}}
 {{if and .Back (not .Bare)}}<a class="app-back" href="{{.Back}}" data-back aria-label="返回"><svg class="i"><use href="#i-chev-l"/></svg></a>{{end}}

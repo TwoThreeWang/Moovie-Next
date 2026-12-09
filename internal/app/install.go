@@ -1,14 +1,18 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
+	"moovie/internal/httpx"
 	"moovie/web"
 )
 
@@ -53,6 +57,27 @@ func (a *App) manifest(c *gin.Context) {
 	c.Data(http.StatusOK, "application/manifest+json; charset=utf-8", body)
 }
 
+func (a *App) swVersion() string {
+	hash := sha256.New()
+	hash.Write([]byte(a.assetV))
+	hash.Write([]byte{0})
+	hash.Write([]byte(a.Config.SiteName))
+	for _, tpl := range []string{"templates/layout.html", "templates/pages/offline.html"} {
+		hash.Write([]byte{0})
+		if a.Config.Dev() {
+			if body, err := os.ReadFile(filepath.Join("web", tpl)); err == nil {
+				hash.Write(body)
+				continue
+			}
+		}
+		if body, err := fs.ReadFile(web.Files, tpl); err == nil {
+			hash.Write(body)
+		}
+	}
+	sum := hash.Sum(nil)
+	return a.assetV + "-" + hex.EncodeToString(sum[:4])
+}
+
 // serviceWorker 返回 Service Worker 脚本，并把静态文件的版本号填进去，新版本上线后旧缓存会被清掉。
 // 必须放在网站根路径下，才能管到所有页面。
 func (a *App) serviceWorker(c *gin.Context) {
@@ -65,12 +90,22 @@ func (a *App) serviceWorker(c *gin.Context) {
 		body, err = fs.ReadFile(web.Files, "static/sw.js")
 	}
 	if err != nil {
+		httpx.Timing(c).EnsureAndWrite(c)
 		c.Status(http.StatusNotFound)
 		return
 	}
+	dev := "false"
+	if a.Config.Dev() {
+		dev = "true"
+	}
+	rendered := strings.NewReplacer(
+		"__STATIC_V__", a.assetV,
+		"__SW_VERSION__", a.swVersion(),
+		"__DEV__", dev,
+	).Replace(string(body))
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Service-Worker-Allowed", "/")
-	c.Data(http.StatusOK, "text/javascript; charset=utf-8", []byte(strings.ReplaceAll(string(body), "__VERSION__", a.assetV)))
+	c.Data(http.StatusOK, "text/javascript; charset=utf-8", []byte(rendered))
 }
 
 // backTarget 返回二级页面的返回地址。底部导航能直接到达的页面、自带返回按钮的详情页和播放页返回空字符串。

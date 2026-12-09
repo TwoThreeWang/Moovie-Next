@@ -32,6 +32,7 @@ type Collection struct {
 	UpdatedAt    time.Time
 	Count        int
 	Covers       []media.Picture // 前几部作品的海报及片名，用作片单封面
+	CoverKey     string
 }
 
 const (
@@ -94,9 +95,11 @@ func NewStore(pool *db.Pool) *Store { return &Store{pool: pool} }
 
 const collectionColumns = `c.id, c.owner_user_id, c.slug, c.title, c.description, u.username, u.avatar, c.status,
 CASE WHEN c.revision_submitted_at IS NOT NULL THEN 'pending' WHEN c.revision IS NOT NULL THEN 'returned' ELSE '' END,
-c.review_reason, c.link_visible, c.views, c.published_at, c.updated_at,
+c.review_reason, c.link_visible, c.views, c.published_at, c.updated_at, c.cover_key,
 (SELECT count(*) FROM collection_items i JOIN media m ON m.id = i.media_id WHERE i.collection_id = c.id AND NOT m.hidden),
-COALESCE((SELECT jsonb_agg(jsonb_build_object('url', p.poster, 'title', p.title) ORDER BY p.position, p.id)
+` + collectionCovers
+
+const collectionCovers = `COALESCE((SELECT jsonb_agg(jsonb_build_object('id', p.id, 'url', p.poster, 'title', p.title) ORDER BY p.position, p.id)
 FROM (SELECT m.id, m.poster, m.title, i.position FROM collection_items i JOIN media m ON m.id = i.media_id
       WHERE i.collection_id = c.id AND NOT m.hidden AND m.poster <> '' ORDER BY i.position, m.id LIMIT 4) p), '[]'::jsonb)`
 
@@ -106,7 +109,7 @@ const recentViews = `day >= (now() AT TIME ZONE 'UTC')::date - 6`
 func scanCollection(row pgx.Row) (Collection, error) {
 	var c Collection
 	err := row.Scan(&c.ID, &c.OwnerID, &c.Slug, &c.Title, &c.Description, &c.AuthorName, &c.AuthorAvatar,
-		&c.Status, &c.Revision, &c.ReviewReason, &c.LinkVisible, &c.Views, &c.PublishedAt, &c.UpdatedAt, &c.Count, &c.Covers)
+		&c.Status, &c.Revision, &c.ReviewReason, &c.LinkVisible, &c.Views, &c.PublishedAt, &c.UpdatedAt, &c.CoverKey, &c.Count, &c.Covers)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound
 	}

@@ -52,6 +52,7 @@
 .grid-wide .card, .grid-banner .card { width: auto; }
 .covers { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(4, 1fr); }
 .covers img { width: 100%; height: 100%; object-fit: cover; }
+.covers > .cover-composite { grid-column: 1 / -1; }
 .card-banner .card-art { background: var(--surface); }
 /* 图上压字的卡（片单横幅、观看历史）：底部渐变衬底，亮色海报 / 剧照上也看得清字。
    剧照卡（.still）没有文字，不加。这里不写 content，免得盖掉 .card-art-local 的片名首字 */

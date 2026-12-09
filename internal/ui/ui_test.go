@@ -2,6 +2,7 @@ package ui_test
 
 import (
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -57,5 +58,31 @@ func TestTimeAgo(t *testing.T) {
 	var missing *time.Time
 	if got := ui.TimeAgo(missing); got != "" {
 		t.Errorf("空指针应该返回空字符串，实际 %q", got)
+	}
+}
+
+func TestRendererServerTiming(t *testing.T) {
+	files := fstest.MapFS{
+		"templates/layout.html":       {Data: []byte(`{{define "layout"}}{{template "content" .}}{{end}}`)},
+		"templates/pages/test.html":   {Data: []byte(`{{define "content"}}ok{{end}}`)},
+		"templates/partials/row.html": {Data: []byte(`{{define "row"}}partial{{end}}`)},
+	}
+	r, err := ui.New(files, false, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	r.Page(c, 200, "test.html", nil)
+	if got := w.Header().Get("Server-Timing"); !strings.Contains(got, "tpl;dur=") {
+		t.Fatalf("整页响应应输出 Server-Timing tpl: %q", got)
+	}
+
+	pw := httptest.NewRecorder()
+	pc, _ := gin.CreateTestContext(pw)
+	r.Partial(pc, "row", nil)
+	if got := pw.Header().Get("Server-Timing"); !strings.Contains(got, "tpl;dur=") {
+		t.Fatalf("片段响应应输出 Server-Timing tpl: %q", got)
 	}
 }

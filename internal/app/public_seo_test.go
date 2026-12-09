@@ -3,7 +3,9 @@ package app_test
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -186,41 +188,35 @@ func TestHeadMeta(t *testing.T) {
 	mustContain(t, s.get("/"), "<title>Moovie 影牛 - 发现你的下一部电影</title>")
 }
 
-// 海报卡片：手机拿小的卡片图，桌面高清屏拿缩略图；srcset 里两个地址都要能直接用。
+// 海报卡片按视口和 DPR 选规格，避免小图和动图被错误标注固定宽度。
 func TestPosterCardsOfferSmallImageForPhones(t *testing.T) {
 	s := newSite(t)
 	if _, err := s.app.Pool.Exec(context.Background(), `INSERT INTO media (id, title, year, media_type, metadata_status, poster)
 VALUES (1, '有海报的电影', 2025, 'movie', 'complete', 'https://img9.doubanio.com/view/photo/l_ratio_poster/public/p1.jpg')`); err != nil {
 		t.Fatal(err)
 	}
-	s.client = s.browser()
 	page := s.get("/discover/movie")
-	srcset := regexp.MustCompile(`srcset="([^"]+)" sizes="([^"]+)"`).FindStringSubmatch(page.body)
-	if srcset == nil {
-		t.Fatalf("海报卡片应该有 srcset 和 sizes：\n%.800s", page.body)
+	card := regexp.MustCompile(`<div class="card-art"><picture>(.*?)</picture>`).FindStringSubmatch(page.body)
+	if card == nil {
+		t.Fatalf("海报卡片没有 picture：HTTP %d", page.status)
 	}
-	if srcset[2] != "(min-width: 1086px) 204px, (min-width: 720px) calc(14vw + 52px), calc(7vw + 26px)" {
-		t.Errorf("sizes 不对: %q", srcset[2])
+	candidates := regexp.MustCompile(`(?:srcset|src)="(/img/[^"]+)"`).FindAllStringSubmatch(card[1], -1)
+	if len(candidates) != 3 {
+		t.Fatalf("海报卡片候选图：%q", card[1])
 	}
-	candidates := strings.Split(srcset[1], ", ")
-	if len(candidates) != 2 || !strings.HasSuffix(candidates[0], " 240w") || !strings.HasSuffix(candidates[1], " 540w") ||
-		!strings.Contains(candidates[0], "size=card") || !strings.Contains(candidates[1], "size=thumb") {
-		t.Fatalf("srcset 应该是卡片图 240w、缩略图 540w: %q", srcset[1])
+	paths := map[string]bool{}
+	for i, size := range []string{"hero", "thumb", "card"} {
+		link, err := url.Parse(html.UnescapeString(candidates[i][1]))
+		if err != nil || link.Query().Get("size") != size || paths[link.Path] || strings.Contains(candidates[i][1], " ") {
+			t.Fatalf("候选图规格或路径不匹配: %q", candidates[i][1])
+		}
+		paths[link.Path] = true
 	}
-	// 详情页顶部的大海报：手机用 hero，桌面不变
+
 	detail := s.get("/m/1")
 	mustContain(t, detail, `<source media="(max-width:719px)" srcset="/img/`)
 	if !regexp.MustCompile(`<source media="\(max-width:719px\)" srcset="/img/[^"]*size=hero`).MatchString(detail.body) ||
 		!regexp.MustCompile(`<img class="fade" src="/img/[^"]*size=display`).MatchString(detail.body) {
-		t.Error("详情页的大海报：手机应该用 hero，其余仍是 display")
-	}
-	for _, candidate := range candidates {
-		link := strings.ReplaceAll(strings.Fields(candidate)[0], "&amp;", "&")
-		if !strings.HasPrefix(link, "/img/") || strings.Contains(link, " ") {
-			t.Errorf("srcset 里的地址不对: %q", link)
-		}
-	}
-	if !strings.Contains(page.body, `src="`+strings.Fields(candidates[0])[0]+`"`) {
-		t.Error("src 应该是卡片图，不支持 srcset 时也拿小图")
+		t.Error("详情页的大海报：手机应该用 hero，其余用 display")
 	}
 }

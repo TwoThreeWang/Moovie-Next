@@ -41,33 +41,40 @@ func stars(rating int) string {
 
 func (a *App) mePage(c *gin.Context) {
 	ctx, user := c.Request.Context(), auth.Current(c)
+	dbStart := time.Now()
 	wishCount, watchedCount, err := a.Library.Counts(ctx, user.ID)
 	if err != nil {
+		recordDB(c, dbStart)
 		a.fail(c, err)
 		return
 	}
 	recent, err := a.Positions.Recent(ctx, user.ID, 12, 0)
 	if err != nil {
+		recordDB(c, dbStart)
 		a.fail(c, err)
 		return
 	}
 	wish, err := a.Library.List(ctx, user.ID, library.StatusWish, 16, 0)
 	if err != nil {
+		recordDB(c, dbStart)
 		a.fail(c, err)
 		return
 	}
 	watched, err := a.Library.List(ctx, user.ID, library.StatusWatched, 16, 0)
 	if err != nil {
+		recordDB(c, dbStart)
 		a.fail(c, err)
 		return
 	}
 	unread, err := a.Social.Unread(ctx, user.ID)
 	if err != nil {
+		recordDB(c, dbStart)
 		a.fail(c, err)
 		return
 	}
 	month := time.Now().Format("2006-01")
 	monthly, err := a.Reports.Get(ctx, user.ID, month)
+	recordDB(c, dbStart)
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -88,9 +95,11 @@ func (a *App) meList(c *gin.Context) {
 	page, offset := httpx.Page(c, listPageSize)
 	data := gin.H{"Nav": "me", "Kind": kind, "Page": page}
 	count := 0
+	dbStart := time.Now()
 	switch kind {
 	case library.StatusWish, library.StatusWatched:
 		items, err := a.Library.List(ctx, user.ID, kind, listPageSize, offset)
+		recordDB(c, dbStart)
 		if err != nil {
 			a.fail(c, err)
 			return
@@ -100,6 +109,7 @@ func (a *App) meList(c *gin.Context) {
 		data["Empty"] = "这里还没有内容。"
 	case "history":
 		recent, err := a.Positions.Recent(ctx, user.ID, listPageSize, offset)
+		recordDB(c, dbStart)
 		if err != nil {
 			a.fail(c, err)
 			return
@@ -162,12 +172,16 @@ func (a *App) readNotification(c *gin.Context) {
 		return
 	}
 	ctx, user := c.Request.Context(), auth.Current(c)
+	dbStart := time.Now()
 	if err := a.Social.MarkRead(ctx, user.ID, id); err != nil {
+		recordDB(c, dbStart)
 		a.fail(c, err)
 		return
 	}
 	n, err := a.Social.Notification(ctx, user.ID, id)
+	recordDB(c, dbStart)
 	if err != nil {
+		httpx.Timing(c).EnsureAndWrite(c)
 		c.Status(http.StatusOK)
 		return
 	}
@@ -180,11 +194,15 @@ func (a *App) deleteNotification(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := a.Social.DeleteNotification(c.Request.Context(), auth.Current(c).ID, id); err != nil {
+	dbStart := time.Now()
+	err := a.Social.DeleteNotification(c.Request.Context(), auth.Current(c).ID, id)
+	recordDB(c, dbStart)
+	if err != nil {
 		a.fail(c, err)
 		return
 	}
 	c.Header("HX-Trigger", "notes-changed")
+	httpx.Timing(c).EnsureAndWrite(c)
 	c.Status(http.StatusOK)
 }
 

@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -13,7 +14,7 @@ import (
 	netmail "net/mail"
 	"net/url"
 	"os"
-	"strconv"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -137,6 +138,16 @@ func New(cfg config.Config, pool *db.Pool, log *slog.Logger, options Options) (*
 	if client == nil {
 		client = &http.Client{Timeout: time.Minute}
 	}
+	var webFS fs.FS = web.Files
+	if cfg.Dev() {
+		if _, err := os.Stat("web/static"); err == nil {
+			webFS = os.DirFS("web")
+		}
+	}
+	assetV, err := staticAssetVersion(webFS)
+	if err != nil {
+		return nil, fmt.Errorf("计算静态资源版本: %w", err)
+	}
 	app := &App{
 		Config: cfg, Pool: pool, Log: log,
 		Users: auth.NewStore(pool), Media: media.NewStore(pool), Library: library.NewStore(pool),
@@ -151,7 +162,7 @@ func New(cfg config.Config, pool *db.Pool, log *slog.Logger, options Options) (*
 		tvCalls:    httpx.NewLimiter(300, time.Minute),
 		extCalls:   httpx.NewLimiter(300, time.Minute),
 		extUploads: httpx.NewLimiter(1500, 24*time.Hour),
-		assetV:     strconv.FormatInt(time.Now().Unix(), 36),
+		assetV:     assetV,
 		resolve:    httpx.NewLimiter(120, time.Minute),
 		discover:   httpx.NewLimiter(20, time.Minute),
 		searched:   newRecentSet(10 * time.Minute), searchLog: httpx.NewLimiter(30, time.Minute),
@@ -235,6 +246,9 @@ func New(cfg config.Config, pool *db.Pool, log *slog.Logger, options Options) (*
 	}
 	app.Ingest = &ingest.Service{Media: app.Media, Queue: app.Queue, Douban: douban, Wikidata: wikidata, NeoDB: neodb, TMDB: tmdb, AI: ai, Embedder: embedder,
 		Hongguo: hongguo, ShortSync: cfg.HongguoSync, Log: log}
+	if app.images.Mirror != nil {
+		app.Ingest.ChartsUpdated = app.enqueueImageWarm
+	}
 	app.Danmaku = danmaku.NewService(danmaku.NewStore(pool), app.Media, danmu)
 	app.Danmaku.Log = log
 	app.DoubanSync = &doubansync.Service{Pool: pool, Users: app.Users, Douban: douban, Catalog: app.Ingest, Queue: app.Queue}
@@ -249,12 +263,12 @@ func New(cfg config.Config, pool *db.Pool, log *slog.Logger, options Options) (*
 			}
 		}
 	}
-	modules, err := buildModuleMap(app.assetV)
+	modules, err := buildModuleMapFrom(webFS, app.assetV)
 	if err != nil {
 		return nil, fmt.Errorf("整理前端模块: %w", err)
 	}
 	app.modules = modules
-	renderer, err := ui.New(templates, reload, app.common, app.images.URL)
+	renderer, err := ui.New(templates, reload, app.common, app.images.WebURL)
 	if err != nil {
 		return nil, fmt.Errorf("加载模板: %w", err)
 	}
@@ -263,13 +277,51 @@ func New(cfg config.Config, pool *db.Pool, log *slog.Logger, options Options) (*
 	return app, nil
 }
 
+func recordDB(c *gin.Context, start time.Time) {
+	httpx.Timing(c).Add("db", "", time.Since(start))
+}
+
+func staticAssetVersion(files fs.FS) (string, error) {
+	var paths []string
+	err := fs.WalkDir(files, "static", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			paths = append(paths, name)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	sort.Strings(paths)
+	hash := sha256.New()
+	var lenBuf [8]byte
+	for _, p := range paths {
+		body, err := fs.ReadFile(files, p)
+		if err != nil {
+			return "", err
+		}
+		hash.Write([]byte(p))
+		hash.Write([]byte{0})
+		binary.LittleEndian.PutUint64(lenBuf[:], uint64(len(body)))
+		hash.Write(lenBuf[:])
+		hash.Write(body)
+	}
+	sum := hash.Sum(nil)
+	return hex.EncodeToString(sum[:8]), nil
+}
+
 // common 返回每个页面都需要的数据。
 func (a *App) common(c *gin.Context) gin.H {
 	user := auth.Current(c)
 	// 导航栏上的未读提醒：只在整页渲染时查（HTMX 片段用不到）。
 	unread := 0
 	if user != nil && !httpx.IsHTMX(c) && !c.GetBool("errorPage") {
+		start := time.Now()
 		unread, _ = a.Social.Unread(c.Request.Context(), user.ID)
+		recordDB(c, start)
 	}
 	return gin.H{
 		"NavUnread": unread,
@@ -312,6 +364,11 @@ func (a *App) hongguoPause() time.Duration {
 func (a *App) RegisterJobs(worker *jobs.Worker) {
 	a.Ingest.Register(worker)
 	a.DoubanSync.Register(worker)
+	worker.Handle(imageWarmJob, a.warmImages)
+	if a.images.Mirror != nil {
+		worker.Every(imageWarmJob, time.Hour, 0)
+		worker.Lane(jobs.Lane{Kinds: []string{imageWarmJob}, Loops: 1})
+	}
 	worker.Lane(jobs.Lane{
 		// 三个执行位。请求的快慢由豆瓣的限速统一控制：所有执行位排队分同一份额度，
 		// 位置再多也不会多出请求，只会让每个任务分到的更少，所以不加位置。
@@ -354,7 +411,11 @@ func (a *App) Router() http.Handler {
 		a.Log.Warn("TRUSTED_PROXIES 格式不对，不信任任何代理", "error", err)
 		router.SetTrustedProxies(nil)
 	}
-	router.Use(a.accessLog(), httpx.Compress("/img/", "/media-img/"))
+	router.Use(a.accessLog(), httpx.Compress("/img/", "/media-img/", "/collection-cover/"))
+	router.Use(func(c *gin.Context) {
+		httpx.Timing(c)
+		c.Next()
+	})
 	router.Use(httpx.SecurityHeaders(a.Config.Dev(), a.modules.hash))
 	router.Use(httpx.ErrorPages(func(c *gin.Context, status int, message string) { a.errorPage(c, status, "", message) }))
 	router.Use(gin.CustomRecovery(func(c *gin.Context, _ any) {
@@ -369,6 +430,8 @@ func (a *App) Router() http.Handler {
 
 	a.static(router)
 	a.images.Register(router)
+	router.GET("/collection-cover/:id/:key", a.collectionCover)
+	router.HEAD("/collection-cover/:id/:key", a.collectionCover)
 	router.GET("/healthz", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
@@ -464,8 +527,9 @@ func (a *App) static(router *gin.Engine) {
 		return etags[name]
 	}
 	serve := func(c *gin.Context, name string) {
-		// 带版本号的地址内容不会变，可以长期缓存；其余的每次用 ETag 确认有没有变化。
-		if c.Query("v") != "" && !a.Config.Dev() {
+		// 仅生产环境且版本号与当前资产版本严格匹配时才允许 immutable 长缓存；
+		// 旧版本或无版本号的请求走 ETag 协商，避免用旧 URL 长期缓存新文件内容。
+		if !a.Config.Dev() && a.assetV != "" && c.Query("v") == a.assetV {
 			c.Header("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			c.Header("Cache-Control", "no-cache")

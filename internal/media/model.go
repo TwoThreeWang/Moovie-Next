@@ -70,6 +70,7 @@ var ErrNotFound = errors.New("作品不存在")
 
 // Picture 给组合封面保留所属作品的片名，供图片签名和 Telegram 文件命名使用。
 type Picture struct {
+	ID    int64  `json:"id,omitempty"`
 	URL   string `json:"url"`
 	Title string `json:"title"`
 }
@@ -89,6 +90,7 @@ type Media struct {
 	Season          int
 	EpisodeCount    int
 	Poster          string
+	PosterColor     string
 	Backdrops       []string
 	Summary         string
 	Genres          []string

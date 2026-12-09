@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -30,7 +31,9 @@ func (a *App) cinemaPage(c *gin.Context) {
 	if following {
 		c.Header("Cache-Control", "private, no-store")
 	}
+	start := time.Now()
 	comments, err := a.Social.Feed(c.Request.Context(), viewerID(c), following, pageSize+1, offset)
+	recordDB(c, start)
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -143,7 +146,9 @@ func (a *App) removeComment(c *gin.Context) {
 		httpx.Error(c, http.StatusForbidden, "只有管理员可以删除别人的短评")
 		return
 	}
+	dbStart := time.Now()
 	err := a.Social.RemoveComment(c.Request.Context(), user.ID, id, c.Query("reason"))
+	recordDB(c, dbStart)
 	if errors.Is(err, social.ErrNotFound) {
 		httpx.Error(c, http.StatusNotFound, "短评不存在")
 		return
@@ -152,6 +157,7 @@ func (a *App) removeComment(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
+	httpx.Timing(c).EnsureAndWrite(c)
 	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(`<p class="comment removed hint">这条短评已删除，已通知作者。</p>`))
 }
 

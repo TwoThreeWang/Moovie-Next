@@ -6,24 +6,79 @@
 //   3. 新版本上线后清掉旧缓存。
 //   4. 预取交接：给不支持 Speculation Rules 的浏览器（Safari / Firefox）用，见下面 handoff 部分。
 // 不缓存 HTML 页面，避免看到过期的内容；不缓存 /api/，也不经手任何播放源的请求（跨域请求一律不拦截）。
-const VERSION = '__VERSION__';
-const CACHE = 'moovie-' + VERSION;
-const CORE = [
-  '/offline',
-  '/static/css/app.css?v=' + VERSION,
-  '/static/css/site.css?v=' + VERSION,
-  '/static/js/htmx.min.js?v=' + VERSION,
-  '/static/img/apple-touch-icon.png',
-];
+const STATIC_V = '__STATIC_V__';
+const SW_VERSION = '__SW_VERSION__';
+const DEV = __DEV__;
+const STATIC_CACHE = 'moovie-static-' + STATIC_V;
+const SHELL_CACHE = 'moovie-shell-' + SW_VERSION;
+const SHELL_OPTIONAL = DEV ? [] : ['/static/img/apple-touch-icon.png'];
+const STATIC_CORE = DEV
+  ? []
+  : [
+      '/static/css/app.css?v=' + STATIC_V,
+      '/static/css/site.css?v=' + STATIC_V,
+      '/static/js/htmx.min.js?v=' + STATIC_V,
+    ];
+
+function shouldCacheShell(res) {
+  if (!res || res.status !== 200) return false;
+  const cc = res.headers.get('Cache-Control') || '';
+  return !/\bno-store\b/i.test(cc);
+}
+
+function shouldCacheStatic(url, res) {
+  if (DEV || !STATIC_V || !url.pathname.startsWith('/static/') || url.searchParams.get('v') !== STATIC_V) {
+    return false;
+  }
+  if (!res || !res.ok) return false;
+  const cc = res.headers.get('Cache-Control') || '';
+  return /\bimmutable\b/i.test(cc) && !/\b(?:no-store|no-cache)\b/i.test(cc);
+}
+
+function isStaleCache(name) {
+  if (!name.startsWith('moovie-')) return false;
+  if (name === SHELL_CACHE) return false;
+  if (!DEV && STATIC_V && name === STATIC_CACHE) return false;
+  return true;
+}
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(CORE)).then(() => self.skipWaiting()));
+  event.waitUntil((async () => {
+    const offlineRes = await fetch('/offline');
+    if (!shouldCacheShell(offlineRes)) {
+      throw new Error('offline shell unavailable: ' + (offlineRes ? offlineRes.status : 'no response'));
+    }
+    const shellCache = await caches.open(SHELL_CACHE);
+    await shellCache.put('/offline', offlineRes).catch(async (err) => {
+      await caches.delete(SHELL_CACHE).catch(() => {});
+      throw err;
+    });
+    await Promise.all(SHELL_OPTIONAL.map(async (path) => {
+      try {
+        const res = await fetch(path);
+        if (shouldCacheShell(res)) await shellCache.put(path, res);
+      } catch {}
+    }));
+    if (STATIC_CORE.length > 0 && STATIC_V) {
+      const staticCache = await caches.open(STATIC_CACHE);
+      await Promise.all(STATIC_CORE.map(async (path) => {
+        try {
+          if (await staticCache.match(path)) return;
+          const res = await fetch(path);
+          if (shouldCacheStatic(new URL(path, self.location.origin), res)) {
+            await staticCache.put(path, res);
+          }
+        } catch {}
+      }));
+    }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const names = await caches.keys();
-    await Promise.all(names.filter((name) => name.startsWith('moovie-') && name !== CACHE).map((name) => caches.delete(name)));
+    await Promise.all(names.filter(isStaleCache).map((name) => caches.delete(name)));
     if (self.registration.navigationPreload) await self.registration.navigationPreload.enable();
     await self.clients.claim();
   })());
@@ -105,21 +160,24 @@ self.addEventListener('fetch', (event) => {
         }
         return await network;
       } catch {
-        return (await caches.match('/offline')) || Response.error();
+        const shellCache = await caches.open(SHELL_CACHE);
+        return (await shellCache.match('/offline')) || Response.error();
       }
     })());
     return;
   }
 
-  // 只缓存带版本号的静态文件：内容不会变，可以放心长期用。
-  if (url.pathname.startsWith('/static/') && url.searchParams.has('v')) {
+  // 仅生产环境缓存带当前版本号且响应允许长缓存的静态文件；旧版本 ?v= 或开发态不写入 CacheStorage。
+  if (!DEV && STATIC_V && url.pathname.startsWith('/static/') && url.searchParams.get('v') === STATIC_V) {
     event.respondWith((async () => {
-      const cached = await caches.match(request);
+      const cache = await caches.open(STATIC_CACHE);
+      const cached = await cache.match(request);
       if (cached) return cached;
       const response = await fetch(request);
-      if (response.ok) {
+      if (shouldCacheStatic(url, response)) {
         const copy = response.clone();
-        caches.open(CACHE).then((cache) => cache.put(request, copy));
+        const writing = cache.put(request, copy);
+        if (event.waitUntil) event.waitUntil(writing);
       }
       return response;
     })());

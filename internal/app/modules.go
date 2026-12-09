@@ -57,14 +57,30 @@ const speculationRules = `{"prerender":[{"where":{"and":[{"href_matches":"/*"},{
 
 // imageGuard 是放在 <head> 最前面的一小段脚本，比页面里的任何图片都早开始监听：
 //   - 图片加载完成时加上 is-loaded，大图据此从透明渐显（样式见 site.css 的 img.fade）；
+//   - 详情大图若在初次样式计算前就已加载，opacity 会直接到 1，立即清除小图；发生渐显时等 opacity 的 transitionend；
 //   - 图片加载失败时换成站内的默认图（<picture> 里的其他尺寸一并去掉），不显示破图图标。
 //
 // 放在页面脚本里就晚了：首屏的图片可能在它运行之前就已经加载完或失败了。
 const imageGuard = `(function(d){d.documentElement.classList.add("js");` +
-	`d.addEventListener("load",function(e){var t=e.target;if(t.tagName==="IMG")t.classList.add("is-loaded")},true);` +
+	`var m=/^\/m\/(\d+)$/.exec(location.pathname),c=function(){d.documentElement.style.removeProperty("--d-preview")};` +
+	`var l=function(t){t.classList.add("is-loaded");if(m&&t.closest(".d-media")&&d.documentElement.style.getPropertyValue("--d-preview")){` +
+	`var s=getComputedStyle(t);if(s.opacity==="1"||s.transitionProperty==="none"||parseFloat(s.transitionDuration)===0)c()}};` +
+	`d.addEventListener("load",function(e){if(e.target.tagName==="IMG")l(e.target)},true);` +
 	`d.addEventListener("error",function(e){var t=e.target;if(t.tagName!=="IMG"||t.dataset.fallback)return;t.dataset.fallback="1";` +
+	`if(t.dataset.cover&&t.parentNode){var f=t.parentNode.querySelector("template");if(f){t.replaceWith(f.content.cloneNode(true));f.remove();return}}` +
 	`var p=t.parentNode;if(p&&p.tagName==="PICTURE")p.querySelectorAll("source").forEach(function(s){s.remove()});` +
-	`t.removeAttribute("srcset");t.src="/static/img/fallback.svg"},true)})(document)`
+	`t.removeAttribute("srcset");t.src="/static/img/fallback.svg"},true);` +
+	`if(!m)return;` +
+	`d.addEventListener("DOMContentLoaded",function(){var t=d.querySelector(".d-media img");` +
+	`if(t&&(t.classList.contains("is-loaded")||(t.complete&&t.naturalWidth)))l(t)},{once:true});` +
+	`d.addEventListener("transitionend",function(e){if(e.propertyName==="opacity"&&e.target&&e.target.closest&&e.target.closest(".d-media"))c()});` +
+	`var f=function(){try{if(d.querySelector(".d-media img.is-loaded")){c();sessionStorage.removeItem("mv:poster");return}` +
+	`var r=sessionStorage.getItem("mv:poster");sessionStorage.removeItem("mv:poster");if(!r)return;` +
+	`var p=JSON.parse(r),n=Date.now();` +
+	`if(p&&p.id===m[1]&&p.at<=n+1000&&n-p.at<=15000&&typeof p.src==="string"&&p.src.length<=4096&&/^\/img\/[A-Za-z0-9_-]+\?[A-Za-z0-9_=&%-]+$/.test(p.src))` +
+	`d.documentElement.style.setProperty("--d-preview",'url("'+p.src+'")')` +
+	`}catch(e){}};` +
+	`if(d.prerendering)d.addEventListener("prerenderingchange",f,{once:true});else f()})(document)`
 
 func scriptHash(content []byte) string {
 	sum := sha256.Sum256(content)
@@ -118,8 +134,12 @@ func dependencies(graph map[string][]string, entry string) []string {
 }
 
 func buildModuleMap(version string) (moduleMap, error) {
+	return buildModuleMapFrom(web.Files, version)
+}
+
+func buildModuleMapFrom(files fs.FS, version string) (moduleMap, error) {
 	imports := map[string]string{}
-	err := fs.WalkDir(web.Files, "static/js", func(path string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(files, "static/js", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".js") || strings.HasSuffix(path, ".min.js") {
 			return err
 		}
@@ -141,7 +161,7 @@ func buildModuleMap(version string) (moduleMap, error) {
 	head.WriteString("</script>\n")
 	// app.js 每个页面都加载：把它整棵依赖树一次性并行下载，不必等上一层下载、解析完才发现下一层。
 	// 页面脚本的依赖树按页面另外预加载（见 preload）。依赖关系从源码里读，加了新的 import 不用手动维护列表。
-	graph, err := moduleGraph(web.Files)
+	graph, err := moduleGraph(files)
 	if err != nil {
 		return moduleMap{}, err
 	}

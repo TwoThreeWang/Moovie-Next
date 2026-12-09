@@ -205,6 +205,7 @@ func (s *Service) ensureShort(ctx context.Context, seriesID, form string, priori
 // RefreshShortLists 是每天一次的短剧榜单和重点剧目刷新。
 func (s *Service) RefreshShortLists(ctx context.Context) error {
 	var failures []string
+	updated := false
 	// 1. 热播榜、新剧榜：生成短剧频道的两个榜单，上榜的剧顺便刷新热度。
 	for chart, kind := range map[string]string{ChartShortHot: "hot-drama", ChartShortNew: "new-drama"} {
 		ids := []int64{}
@@ -229,7 +230,11 @@ func (s *Service) RefreshShortLists(ctx context.Context) error {
 			if err := s.Media.ReplaceChart(ctx, chart, uniqueIDs(ids, shortChartSize)); err != nil {
 				return err
 			}
+			updated = true
 		}
+	}
+	if updated && s.ChartsUpdated != nil {
+		s.ChartsUpdated(ctx)
 	}
 	// 2. 分剧种的榜单：只为了知道这些剧是真人剧、漫剧还是 AI 剧。
 	for _, form := range providers.HongguoForms {

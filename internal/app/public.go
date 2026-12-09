@@ -225,7 +225,9 @@ func (a *App) similarPage(c *gin.Context) {
 	if !ok {
 		return
 	}
+	start := time.Now()
 	cards, err := a.Media.Similar(c.Request.Context(), m, 48)
+	httpx.Timing(c).Add("similar", "", time.Since(start))
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -281,11 +283,13 @@ func (a *App) recordSearch(c *gin.Context) {
 	c.ShouldBindJSON(&body)
 	keyword := strings.TrimSpace(body.Q)
 	if keyword == "" || len([]rune(keyword)) > 40 {
+		httpx.Timing(c).EnsureAndWrite(c)
 		c.Status(http.StatusNoContent)
 		return
 	}
 	ctx := c.Request.Context()
 	if a.searched.Add(visitorKey(c) + "|" + media.Normalize(keyword)) {
+		start := time.Now()
 		cards, err := a.Media.Search(ctx, keyword, 1)
 		if err != nil {
 			c.Error(err)
@@ -294,7 +298,9 @@ func (a *App) recordSearch(c *gin.Context) {
 				c.Error(err)
 			}
 		}
+		recordDB(c, start)
 	}
+	httpx.Timing(c).EnsureAndWrite(c)
 	c.Status(http.StatusNoContent)
 }
 
@@ -303,7 +309,9 @@ func (a *App) trendsPage(c *gin.Context) {
 	if c.Query("range") == "week" {
 		days, label = 7, "本周"
 	}
+	dbStart := time.Now()
 	keywords, err := a.Trends.Top(c.Request.Context(), days, 2, 50)
+	recordDB(c, dbStart)
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -327,8 +335,11 @@ func (a *App) mediaReady(c *gin.Context) {
 	if !ok {
 		return
 	}
+	start := time.Now()
 	m, err := a.Media.Get(c.Request.Context(), id)
+	recordDB(c, start)
 	if errors.Is(err, media.ErrNotFound) {
+		httpx.Timing(c).EnsureAndWrite(c)
 		c.Status(http.StatusNotFound)
 		return
 	}
@@ -339,6 +350,7 @@ func (a *App) mediaReady(c *gin.Context) {
 	attempt := httpx.QueryInt(c, "n", 0)
 	if !m.Fetching() {
 		c.Header("HX-Refresh", "true")
+		httpx.Timing(c).EnsureAndWrite(c)
 		c.Status(http.StatusOK)
 		return
 	}

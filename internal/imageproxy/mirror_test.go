@@ -106,6 +106,9 @@ func TestTelegramMirror(t *testing.T) {
 	if first.Code != http.StatusOK || first.Header().Get("X-Image-From") != "origin" || first.Body.String() != string(image) {
 		t.Fatalf("第一次应该从原图取: %d %s", first.Code, first.Header().Get("X-Image-From"))
 	}
+	if st := first.Header().Get("Server-Timing"); !strings.Contains(st, `mirror;desc="miss";dur=`) || !strings.Contains(st, "origin;dur=") {
+		t.Fatalf("mirror miss 应输出 mirror(miss) 和 origin Server-Timing: %q", st)
+	}
 	get() // 还没传完时再看一次：同一张图不重复排
 	if len(mirror.pending) != 1 {
 		t.Fatalf("应该排了一张，实际 %d 张", len(mirror.pending))
@@ -130,6 +133,9 @@ func TestTelegramMirror(t *testing.T) {
 	second := get()
 	if second.Header().Get("X-Image-From") != "telegram" || second.Body.String() != string(image) || second.Header().Get("Content-Type") != "image/png" {
 		t.Errorf("备份之后应该从 Telegram 取: %s %q", second.Header().Get("X-Image-From"), second.Body.String())
+	}
+	if st := second.Header().Get("Server-Timing"); !strings.Contains(st, `mirror;desc="hit";dur=`) || !strings.Contains(st, "tg;dur=") {
+		t.Fatalf("mirror hit 应输出 mirror(hit) 和 tg Server-Timing: %q", st)
 	}
 	// Telegram 取不到时退回原图
 	downloadsFail.Store(true)
@@ -243,6 +249,9 @@ func TestCardSizeResizesFromExistingBackup(t *testing.T) {
 	config, _, err := image.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
 	if w.Code != 200 || err != nil || config.Width != 243 || config.Height != 360 || originHits.Load() != 0 {
 		t.Fatalf("卡片图应该由 m 图备份缩到 243×360、不请求豆瓣: %d %+v %v 回源 %d 次", w.Code, config, err, originHits.Load())
+	}
+	if st := w.Header().Get("Server-Timing"); !strings.Contains(st, `mirror;desc="hit";dur=`) || !strings.Contains(st, "tg;dur=") || !strings.Contains(st, "resize;dur=") {
+		t.Fatalf("TG 备份缩图应输出 mirror(hit)、tg 和 resize Server-Timing: %q", st)
 	}
 	if len(h.Mirror.pending) != 1 || !strings.HasPrefix(h.Mirror.pending[0].name, "某电影_海报_卡片图_") || h.Mirror.pending[0].raw == mURL {
 		t.Fatalf("卡片图要按自己的键备份，不能占用 m 图的键: %+v", h.Mirror.pending)

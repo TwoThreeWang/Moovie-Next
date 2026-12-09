@@ -15,7 +15,7 @@
 @media (min-width: 1200px) { .d-top { display: none; } }
 
 .d-hero { position: relative; container-type: inline-size; margin-top: calc(var(--nav-h) * -1); }
-.d-media { display: block; aspect-ratio: 4 / 5; max-height: 74svh; width: 100%; overflow: hidden; background: var(--c, var(--surface)); }
+.d-media { display: block; aspect-ratio: 4 / 5; max-height: 74svh; width: 100%; overflow: hidden; background: var(--d-preview, none) center / cover no-repeat, var(--c, var(--surface)); }
 .d-media img { width: 100%; height: 100%; object-fit: cover; }
 .d-hero::after {
   content: ""; position: absolute; inset: 0; pointer-events: none;

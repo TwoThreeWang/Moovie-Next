@@ -9,13 +9,16 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/errgroup"
 
 	"moovie/internal/ads"
 	"moovie/internal/auth"
+	"moovie/internal/collections"
 	"moovie/internal/httpx"
 	"moovie/internal/library"
 	"moovie/internal/media"
 	"moovie/internal/playback"
+	"moovie/internal/social"
 )
 
 // EpisodeView 是详情页和播放页上一集的展示数据。
@@ -53,7 +56,9 @@ func (a *App) loadMedia(c *gin.Context) (media.Media, bool) {
 	if !ok {
 		return media.Media{}, false
 	}
+	start := time.Now()
 	m, err := a.Media.Get(c.Request.Context(), id)
+	recordDB(c, start)
 	if errors.Is(err, media.ErrNotFound) || (err == nil && m.Hidden && !auth.Current(c).IsAdmin()) {
 		if httpx.WantsJSON(c) || httpx.IsHTMX(c) {
 			httpx.Error(c, http.StatusNotFound, "作品不存在")
@@ -153,41 +158,65 @@ func (a *App) detailPage(c *gin.Context) {
 		return
 	}
 	ctx, viewer := c.Request.Context(), viewerID(c)
-	// 标记和播放进度只有登录用户才有；没登录的访客（包括爬虫）不用查这两次。
+	timing := httpx.Timing(c)
 	var (
 		entry     library.Entry
 		hasEntry  bool
 		positions []playback.Position
-		err       error
+		units     []media.Unit
+		series    []media.Card
+		aliases   []string
+		lists     []collections.Collection
+		listsErr  error
+		comments  []social.Comment
+		similar   []media.Card
+		sideAds   []ads.Ad
 	)
+	groupStart := time.Now()
+	group, groupCtx := errgroup.WithContext(ctx)
 	if viewer != 0 {
-		if entry, hasEntry, err = a.Library.Get(ctx, viewer, m.ID); err != nil {
-			a.fail(c, err)
+		// 标记和播放进度只有登录用户才有；没登录的访客（包括爬虫）不用查这两次。
+		group.Go(func() (err error) { entry, hasEntry, err = a.Library.Get(groupCtx, viewer, m.ID); return })
+		group.Go(func() (err error) { positions, err = a.Positions.ForMedia(groupCtx, viewer, m.ID); return })
+	}
+	group.Go(func() (err error) { units, err = a.Media.Units(groupCtx, m.ID); return })
+	group.Go(func() (err error) { series, err = a.Media.Series(groupCtx, m); return })
+	group.Go(func() (err error) { aliases, err = a.Media.Aliases(groupCtx, m.ID, 6); return })
+	// 收录这部作品的片单：所有人都直接写在页面里（一次走索引的小查询）。读不出来不影响页面，只是不显示这一行。
+	group.Go(func() error {
+		lists, listsErr = a.Collections.ContainingMedia(groupCtx, m.ID, 4)
+		return nil
+	})
+	group.Go(func() error {
+		sideAds = a.Ads.Current(groupCtx, ads.Sidebar)
+		return nil
+	})
+	if viewer == 0 {
+		// 没登录的访客里有搜索引擎的爬虫，很多（比如百度）不执行脚本：
+		// 短评和相似推荐直接写在页面里，而不是滚动到附近才加载。这样爬虫能读到内容，也能顺着链接发现其他作品。
+		group.Go(func() (err error) { comments, err = a.Social.MediaComments(groupCtx, 0, m.ID, 10, 0); return })
+		group.Go(func() (err error) {
+			simStart := time.Now()
+			similar, err = a.Media.Similar(groupCtx, m, 16)
+			timing.Add("similar", "in_group", time.Since(simStart))
 			return
-		}
-		if positions, err = a.Positions.ForMedia(ctx, viewer, m.ID); err != nil {
-			a.fail(c, err)
-			return
-		}
+		})
 	}
-	// 有人打开了一部还没补全资料的作品：让后台优先去补。只有登录用户打开才会去请求豆瓣，访客和爬虫只排建档。
-	if err := a.Ingest.Viewed(ctx, m, viewer != 0); err != nil {
-		c.Error(err)
-	}
-	units, err := a.Media.Units(ctx, m.ID)
+	err := group.Wait()
+	timing.Add("detail_group", "concurrent", time.Since(groupStart))
 	if err != nil {
 		a.fail(c, err)
 		return
 	}
-	series, err := a.Media.Series(ctx, m)
-	if err != nil {
-		a.fail(c, err)
-		return
+	// 必需查询全部成功后，才触发后台补全（避免必需查询失败时误入队）。
+	viewedStart := time.Now()
+	if viewedErr := a.Ingest.Viewed(ctx, m, viewer != 0); viewedErr != nil {
+		c.Error(viewedErr)
 	}
-	client, err := a.clientMedia(c, m)
-	if err != nil {
-		a.fail(c, err)
-		return
+	recordDB(c, viewedStart)
+	client := ClientMedia{
+		ID: m.ID, Title: m.Title, OriginalTitle: m.OriginalTitle, Aliases: aliases, Year: m.Year, Type: m.Type,
+		Season: m.Season, EpisodeCount: m.EpisodeCount, DoubanID: m.DoubanID, Poster: m.Poster,
 	}
 
 	// 播放按钮：有进度就接着看，没有就从头开始。
@@ -219,34 +248,21 @@ func (a *App) detailPage(c *gin.Context) {
 		"IMDb": m.IMDbID, "SEO": a.mediaSEO(m), "Card": a.mediaCard(m), "Fetching": m.Fetching(),
 		"Login": "/auth/login?redirect=" + url.QueryEscape(mediaHref(m.ID)),
 	}
-	// 收录这部作品的片单：所有人都直接写在页面里（一次走索引的小查询）。读不出来不影响页面，只是不显示这一行。
-	if lists, err := a.Collections.ContainingMedia(ctx, m.ID, 4); err != nil {
-		a.Log.Warn("读取收录作品的片单失败", "media", m.ID, "error", err)
+	if listsErr != nil {
+		a.Log.Warn("读取收录作品的片单失败", "media", m.ID, "error", listsErr)
 	} else {
 		data["Lists"] = lists
 	}
 	if viewer != 0 {
 		data["Scripts"] = []string{"pages/detail.js"}
 	} else {
-		// 没登录的访客里有搜索引擎的爬虫，很多（比如百度）不执行脚本：
-		// 短评和相似推荐直接写在页面里，而不是滚动到附近才加载。这样爬虫能读到内容，也能顺着链接发现其他作品。
-		comments, err := a.Social.MediaComments(ctx, 0, m.ID, 10, 0)
-		if err != nil {
-			a.fail(c, err)
-			return
-		}
-		similar, err := a.Media.Similar(ctx, m, 16)
-		if err != nil {
-			a.fail(c, err)
-			return
-		}
 		more := ""
 		if len(comments) == 10 {
 			more = "/api/htmx/m/" + strconv.FormatInt(m.ID, 10) + "/comments?page=2"
 		}
 		data["Inline"], data["Comments"], data["CommentsMore"], data["Similar"] = true, comments, more, cardViews(similar)
 	}
-	data["SideAds"] = sideCardViews(a.Ads.Current(c.Request.Context(), ads.Sidebar))
+	data["SideAds"] = sideCardViews(sideAds)
 	a.render.Page(c, http.StatusOK, "detail.html", data)
 }
 
@@ -256,18 +272,22 @@ func (a *App) playPage(c *gin.Context) {
 		return
 	}
 	ctx, user := c.Request.Context(), auth.Current(c)
+	dbStart := time.Now()
 	positions, err := a.Positions.ForMedia(ctx, user.ID, m.ID)
 	if err != nil {
+		recordDB(c, dbStart)
 		a.fail(c, err)
 		return
 	}
 	units, err := a.Media.Units(ctx, m.ID)
 	if err != nil {
+		recordDB(c, dbStart)
 		a.fail(c, err)
 		return
 	}
 	client, err := a.clientMedia(c, m)
 	if err != nil {
+		recordDB(c, dbStart)
 		a.fail(c, err)
 		return
 	}
@@ -278,14 +298,17 @@ func (a *App) playPage(c *gin.Context) {
 	episodes, aired := a.episodes(m, units, positions, episode)
 	entry, hasEntry, err := a.Library.Get(ctx, user.ID, m.ID)
 	if err != nil {
+		recordDB(c, dbStart)
 		a.fail(c, err)
 		return
 	}
+	sideAds := sideCardViews(a.Ads.Current(c.Request.Context(), ads.Sidebar))
+	recordDB(c, dbStart)
 	a.render.Page(c, http.StatusOK, "play.html", gin.H{
 		"Title": m.Title + " - 播放", "Nav": "home", "CSS": []string{"player"}, "BodyClass": "player-page",
 		"Scripts": []string{"pages/play.js"},
 		"M":       m, "Client": client, "Episode": episode, "Episodes": episodes, "Status": episodeStatus(m, aired),
-		"Positions": positions, "Entry": entry, "HasEntry": hasEntry, "SideAds": sideCardViews(a.Ads.Current(c.Request.Context(), ads.Sidebar)),
+		"Positions": positions, "Entry": entry, "HasEntry": hasEntry, "SideAds": sideAds,
 	})
 }
 
@@ -335,10 +358,14 @@ func (a *App) discoverAPI(c *gin.Context) {
 		httpx.Error(c, http.StatusTooManyRequests, "操作太频繁")
 		return
 	}
-	if err := a.Ingest.DiscoverDoubanID(c.Request.Context(), body.DoubanID); err != nil {
+	dbStart := time.Now()
+	err := a.Ingest.DiscoverDoubanID(c.Request.Context(), body.DoubanID)
+	recordDB(c, dbStart)
+	if err != nil {
 		a.fail(c, err)
 		return
 	}
+	httpx.Timing(c).EnsureAndWrite(c)
 	c.Status(http.StatusNoContent)
 }
 
@@ -350,7 +377,9 @@ func (a *App) mediaComments(c *gin.Context) {
 		return
 	}
 	page, offset := httpx.Page(c, 10)
+	start := time.Now()
 	comments, err := a.Social.MediaComments(c.Request.Context(), viewerID(c), m.ID, 10, offset)
+	recordDB(c, start)
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -367,7 +396,9 @@ func (a *App) mediaSimilar(c *gin.Context) {
 	if !ok {
 		return
 	}
+	start := time.Now()
 	cards, err := a.Media.Similar(c.Request.Context(), m, 16)
+	httpx.Timing(c).Add("similar", "", time.Since(start))
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -378,7 +409,9 @@ func (a *App) mediaSimilar(c *gin.Context) {
 // ---------- 想看 / 看过 ----------
 
 func (a *App) libraryActions(c *gin.Context, mediaID int64) {
+	start := time.Now()
 	entry, hasEntry, err := a.Library.Get(c.Request.Context(), auth.Current(c).ID, mediaID)
+	recordDB(c, start)
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -430,7 +463,9 @@ func (a *App) markForm(c *gin.Context) {
 	if !ok {
 		return
 	}
+	start := time.Now()
 	entry, _, err := a.Library.Get(c.Request.Context(), auth.Current(c).ID, m.ID)
+	recordDB(c, start)
 	if err != nil {
 		a.fail(c, err)
 		return

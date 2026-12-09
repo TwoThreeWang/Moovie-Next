@@ -31,7 +31,9 @@ func (a *App) listIndex(c *gin.Context) {
 		a.errorPage(c, http.StatusNotFound, "这页片单不存在", "可以返回片单列表继续浏览。")
 		return
 	}
+	start := time.Now()
 	list, err := a.Collections.Browse(c.Request.Context(), order, pageSize+1, offset)
+	recordDB(c, start)
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -66,8 +68,10 @@ func listEntry(card media.Card, note string) collectionEntry {
 func (a *App) listDetail(c *gin.Context) {
 	ctx := c.Request.Context()
 	c.Header("Cache-Control", "private, no-store")
+	dbStart := time.Now()
 	collection, items, err := a.Collections.VisibleDetail(ctx, c.Param("slug"))
 	if err != nil {
+		recordDB(c, dbStart)
 		a.collectionError(c, err)
 		return
 	}
@@ -79,6 +83,7 @@ func (a *App) listDetail(c *gin.Context) {
 		"Card": a.listCard(collection, cards), "SEO": seo,
 	}
 	if collection.Status != collections.Published {
+		recordDB(c, dbStart)
 		c.Header("Referrer-Policy", "no-referrer")
 		data["Shared"] = true
 		a.render.Page(c, http.StatusOK, "list.html", data)
@@ -86,10 +91,12 @@ func (a *App) listDetail(c *gin.Context) {
 	}
 	engagement, err := a.Collections.Engagement(ctx, collection.ID, viewerID(c))
 	if err != nil {
+		recordDB(c, dbStart)
 		a.fail(c, err)
 		return
 	}
 	related, err := a.Collections.RelatedTo(ctx, collection.ID)
+	recordDB(c, dbStart)
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -123,10 +130,14 @@ func (a *App) collectionView(c *gin.Context) {
 	}
 	mac := hmac.New(sha256.New, []byte(a.Config.AppSecret))
 	mac.Write([]byte("collection-view:" + now.Format(time.DateOnly) + ":" + key))
-	if err := a.Collections.RecordView(c.Request.Context(), c.Param("slug"), viewer, now, mac.Sum(nil)[:16]); err != nil {
+	dbStart := time.Now()
+	err := a.Collections.RecordView(c.Request.Context(), c.Param("slug"), viewer, now, mac.Sum(nil)[:16])
+	recordDB(c, dbStart)
+	if err != nil {
 		a.fail(c, err)
 		return
 	}
+	httpx.Timing(c).EnsureAndWrite(c)
 	c.Status(http.StatusNoContent)
 }
 

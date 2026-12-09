@@ -143,6 +143,7 @@ func (a *App) index(c *gin.Context) {
 		lists         []collections.Collection
 		listsErr      error
 	)
+	groupStart := time.Now()
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.Go(func() (err error) { recent, err = a.Positions.Recent(groupCtx, user.ID, 12, 0); return })
 	group.Go(func() (err error) { airing, err = a.Media.AiringOn(groupCtx, user.ID, time.Now(), 12); return })
@@ -156,7 +157,9 @@ func (a *App) index(c *gin.Context) {
 		return nil
 	})
 	group.Go(func() error { lists, listsErr = a.Collections.Browse(groupCtx, "new", 8, 0); return nil })
-	if err := group.Wait(); err != nil {
+	err := group.Wait()
+	httpx.Timing(c).Add("home_group", "concurrent", time.Since(groupStart))
+	if err != nil {
 		a.fail(c, err)
 		return
 	}
@@ -217,6 +220,7 @@ func heroCards(movies, shows []media.Card) []media.Card {
 
 func (a *App) row(c *gin.Context, row RowView) {
 	if len(row.Cards) == 0 && len(row.Wide) == 0 {
+		httpx.Timing(c).EnsureAndWrite(c)
 		c.Status(http.StatusOK) // 空内容：HTMX 会把占位行换成空
 		return
 	}
@@ -232,7 +236,9 @@ func chartRow(kind string, cards []media.Card) RowView {
 }
 
 func (a *App) rowForYou(c *gin.Context) {
+	start := time.Now()
 	cards, err := a.Recommend.ForUser(c.Request.Context(), auth.Current(c).ID, 20)
+	recordDB(c, start)
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -245,10 +251,17 @@ func (a *App) rowForYou(c *gin.Context) {
 func (a *App) rowChart(c *gin.Context) {
 	kind := c.Param("kind")
 	if !media.ValidType(kind) {
+		httpx.Timing(c).EnsureAndWrite(c)
 		c.Status(http.StatusNotFound)
 		return
 	}
-	cards, err := a.chart(c.Request.Context(), kind, chartCacheSize)
+	start := time.Now()
+	cards, hit, err := a.chartCached(c.Request.Context(), kind, chartCacheSize)
+	if hit {
+		httpx.Timing(c).Add("cache", "hit", time.Since(start))
+	} else {
+		recordDB(c, start)
+	}
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -264,12 +277,15 @@ func (a *App) rowChart(c *gin.Context) {
 
 func (a *App) rowCollections(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
+	start := time.Now()
 	list, err := a.Collections.Browse(c.Request.Context(), "new", 8, 0)
+	recordDB(c, start)
 	if err != nil {
 		a.fail(c, err)
 		return
 	}
 	if len(list) == 0 {
+		httpx.Timing(c).EnsureAndWrite(c)
 		c.Status(http.StatusOK)
 		return
 	}
@@ -277,7 +293,9 @@ func (a *App) rowCollections(c *gin.Context) {
 }
 
 func (a *App) rowFriends(c *gin.Context) {
+	start := time.Now()
 	comments, err := a.Social.Feed(c.Request.Context(), auth.Current(c).ID, true, 16, 0)
+	recordDB(c, start)
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -312,18 +330,23 @@ type shortTopics struct {
 }
 
 func (a *App) shortTopicList(ctx context.Context) []string {
+	list, _ := a.shortTopicListCached(ctx)
+	return list
+}
+
+func (a *App) shortTopicListCached(ctx context.Context) ([]string, bool) {
 	a.topics.mu.Lock()
 	defer a.topics.mu.Unlock()
 	if time.Now().Before(a.topics.expiry) {
-		return a.topics.list
+		return a.topics.list, true
 	}
 	list, err := a.Media.ShortTopics(ctx, 20)
 	if err != nil {
 		a.Log.Warn("统计短剧题材失败", "error", err)
-		return a.topics.list
+		return a.topics.list, false
 	}
 	a.topics.list, a.topics.expiry = list, time.Now().Add(time.Hour)
-	return list
+	return list, false
 }
 
 func discoverFilter(c *gin.Context, mediaType string, offset int) media.Filter {
@@ -422,7 +445,9 @@ func (a *App) discoverPage(c *gin.Context) {
 		return
 	}
 	filter := discoverFilter(c, mediaType, offset)
+	dbStart := time.Now()
 	cards, err := a.Media.Discover(c.Request.Context(), filter)
+	recordDB(c, dbStart)
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -450,13 +475,26 @@ func (a *App) discoverPage(c *gin.Context) {
 	}
 	if mediaType == media.TypeShort {
 		// 短剧频道：题材用短剧自己的标签，另有剧种一栏；排序按红果的热度、评分、上架时间。
-		data["Genres"], data["Forms"], data["Short"] = a.shortTopicList(c.Request.Context()), media.ShortForms, true
+		topicStart := time.Now()
+		topics, topicHit := a.shortTopicListCached(c.Request.Context())
+		if topicHit {
+			httpx.Timing(c).Add("cache", "hit", time.Since(topicStart))
+		} else {
+			recordDB(c, topicStart)
+		}
+		data["Genres"], data["Forms"], data["Short"] = topics, media.ShortForms, true
 		if filter.Genre == "" && filter.Form == "" && filter.Offset == 0 && filter.Sort == "hot" {
 			rows := []RowView{}
 			for _, chart := range []struct{ kind, title, sub string }{
 				{ingest.ChartShortHot, "热播榜", "红果热度"}, {ingest.ChartShortNew, "新剧榜", "近三天上架"},
 			} {
-				list, err := a.chart(c.Request.Context(), chart.kind, 24)
+				chartStart := time.Now()
+				list, hit, err := a.chartCached(c.Request.Context(), chart.kind, 24)
+				if hit {
+					httpx.Timing(c).Add("cache", "hit", time.Since(chartStart))
+				} else {
+					recordDB(c, chartStart)
+				}
 				if err != nil {
 					a.fail(c, err)
 					return
@@ -475,11 +513,14 @@ func (a *App) discoverMore(c *gin.Context) {
 	mediaType := c.Query("type")
 	page, offset, valid := httpx.ParsePage(c.Query("page"), discoverPageSize)
 	if !valid || (mediaType != "" && !media.ValidType(mediaType)) {
+		httpx.Timing(c).EnsureAndWrite(c)
 		c.Status(http.StatusNotFound)
 		return
 	}
 	filter := discoverFilter(c, mediaType, offset)
+	start := time.Now()
 	cards, err := a.Media.Discover(c.Request.Context(), filter)
+	recordDB(c, start)
 	if err != nil {
 		a.fail(c, err)
 		return
@@ -492,14 +533,24 @@ func (a *App) discoverMore(c *gin.Context) {
 
 func (a *App) searchPage(c *gin.Context) {
 	// "大家都在搜"：有热搜就用热搜，没有（刚上线、搜的人少）就用热门剧集榜。
+	dbStart := time.Now()
 	trending, err := a.Trends.Top(c.Request.Context(), 7, 2, 10)
+	recordDB(c, dbStart)
 	if err != nil {
 		a.fail(c, err)
 		return
 	}
 	var hot []media.Card
 	if len(trending) < 5 {
-		if hot, err = a.chart(c.Request.Context(), media.TypeTV, 10); err != nil {
+		chartStart := time.Now()
+		var hit bool
+		hot, hit, err = a.chartCached(c.Request.Context(), media.TypeTV, 10)
+		if hit {
+			httpx.Timing(c).Add("cache", "hit", time.Since(chartStart))
+		} else {
+			recordDB(c, chartStart)
+		}
+		if err != nil {
 			a.fail(c, err)
 			return
 		}
@@ -523,29 +574,41 @@ func (a *App) searchPage(c *gin.Context) {
 func (a *App) searchResults(c *gin.Context) {
 	query := strings.TrimSpace(c.Query("q"))
 	if query == "" || len([]rune(query)) > 60 {
+		httpx.Timing(c).EnsureAndWrite(c)
 		c.Status(http.StatusOK)
 		return
 	}
 	ctx := c.Request.Context()
+	timing := httpx.Timing(c)
+	dbStart := time.Now()
 	cards, err := a.Media.Search(ctx, query, 36)
+	timing.Add("db", "", time.Since(dbStart))
 	if err != nil {
 		a.fail(c, err)
 		return
 	}
 	if len(cards) < 3 && len([]rune(query)) >= 2 && viewerID(c) != 0 && a.discover.Allow(visitorKey(c)) {
 		probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		if err := a.Ingest.Discover(probeCtx, query); err == nil {
-			if again, err := a.Media.Search(ctx, query, 36); err == nil {
+		discStart := time.Now()
+		discErr := a.Ingest.Discover(probeCtx, query)
+		timing.Add("discover", "douban", time.Since(discStart))
+		cancel()
+		if discErr == nil {
+			againStart := time.Now()
+			again, err := a.Media.Search(ctx, query, 36)
+			timing.Add("db", "", time.Since(againStart))
+			if err == nil {
 				cards = again
 			}
 		}
-		cancel()
 	}
 	a.render.Partial(c, "search_results", gin.H{"Cards": cardViews(cards), "Query": query})
 }
 
 func (a *App) forYouPage(c *gin.Context) {
+	start := time.Now()
 	cards, err := a.Recommend.ForUser(c.Request.Context(), auth.Current(c).ID, 60)
+	recordDB(c, start)
 	if err != nil {
 		a.fail(c, err)
 		return

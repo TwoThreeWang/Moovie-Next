@@ -36,8 +36,10 @@ type Handler struct {
 	requests    *httpx.Limiter
 	originals   *httpx.Limiter
 
-	mu     sync.Mutex
-	failed map[string]time.Time // 最近从原图取不到的地址：10 分钟内不再去取，免得每次打开页面都重复请求对方
+	mu       sync.Mutex
+	failed   map[string]time.Time // 最近从原图取不到的地址：10 分钟内不再去取，免得每次打开页面都重复请求对方
+	warmNext time.Time
+	flights  map[string]*variantFlight
 	// Mirror 不为空时，图片先从 Telegram 备份里取，没有备份的交给它去备份。
 	Mirror *Mirror
 }
@@ -101,25 +103,30 @@ func (h *Handler) serve(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+	timing := httpx.Timing(c)
 	budget := &reservation{memory: h.memory, ctx: ctx}
+	if ref.Variant != "" {
+		h.serveVariant(c, ref, size, budget, timing)
+		return
+	}
 	defer budget.release()
 	wait := waitsFor(size)
-	if data, contentType, ok := h.readBackup(budget, key, wait.backup); ok {
+	if data, contentType, ok := h.readBackup(budget, key, wait.backup, timing); ok {
 		h.write(c, contentType, "telegram", data)
 		return
 	}
-	data, contentType, from, err := h.readSource(budget, target, resize > 0, wait)
+	data, contentType, from, err := h.readSource(budget, target, resize > 0, wait, timing)
 	if err != nil && size != "original" && target != ref.URL {
 		// 单张图片缺少上游的小尺寸版本时，用来源版本（或它的 TG 备份）在本机缩图。
 		// 结果按本机缩图的 key 备份：上游尺寸地址可能被别的规格共用（豆瓣的 display 和 original 都是 l 图），
 		// 不能让缩小的兜底图占用它。
 		resize = resizeEdge(size)
 		key = backupKey(ref.URL, size, resize)
-		if data, contentType, ok := h.readBackup(budget, key, wait.backup); ok {
+		if data, contentType, ok := h.readBackup(budget, key, wait.backup, timing); ok {
 			h.write(c, contentType, "telegram", data)
 			return
 		}
-		data, contentType, from, err = h.readSource(budget, ref.URL, true, wait)
+		data, contentType, from, err = h.readSource(budget, ref.URL, true, wait, timing)
 	}
 	if err != nil {
 		h.fail(c)
@@ -130,9 +137,12 @@ func (h *Handler) serve(c *gin.Context) {
 		case h.resizeSlots <- struct{}{}:
 			defer func() { <-h.resizeSlots }()
 		case <-ctx.Done():
+			timing.Write(c)
 			return
 		}
+		resizeStart := time.Now()
 		data, contentType, err = resizeImageQuality(data, contentType, resize, jpegQuality(size), budget.take)
+		timing.Add("resize", "", time.Since(resizeStart))
 		if err != nil {
 			h.fail(c)
 			return
@@ -171,12 +181,30 @@ type reservation struct {
 }
 
 func (r *reservation) take(n int64) error {
-	n = min(max(n, 1), memoryBudget)
-	if err := r.memory.Acquire(r.ctx, n); err != nil {
+	if err := r.ctx.Err(); err != nil {
+		return err
+	}
+	if n <= 0 || n > memoryBudget-r.held {
+		return fmt.Errorf("图片超出内存预算")
+	}
+	// Never wait for more memory while holding memory another request might need.
+	if r.held > 0 {
+		if !r.memory.TryAcquire(n) {
+			return fmt.Errorf("图片内存预算繁忙")
+		}
+	} else if err := r.memory.Acquire(r.ctx, n); err != nil {
 		return err
 	}
 	r.held += n
 	return nil
+}
+
+func (r *reservation) put(n int64) {
+	if n == 0 {
+		return
+	}
+	r.memory.Release(n)
+	r.held -= n
 }
 
 func (r *reservation) release() {
@@ -186,42 +214,62 @@ func (r *reservation) release() {
 	}
 }
 
-func (h *Handler) readBackup(budget *reservation, key string, wait time.Duration) ([]byte, string, bool) {
+func (h *Handler) readBackup(budget *reservation, key string, wait time.Duration, timing *httpx.ServerTiming) ([]byte, string, bool) {
 	if h.Mirror == nil {
 		return nil, "", false
 	}
 	ctx, cancel := context.WithTimeout(budget.ctx, wait)
 	defer cancel()
+	lookupStart := time.Now()
 	record, found, err := h.Mirror.Lookup(ctx, key)
-	if err != nil || !found || record.Bytes <= 0 || record.Bytes > maxImageBytes || budget.take(int64(record.Bytes)) != nil {
+	timing.Add("mirror", "miss", time.Since(lookupStart))
+	if err != nil || !found {
 		return nil, "", false
 	}
+	return h.readRecord(budget, ctx, record, timing)
+}
+
+func (h *Handler) readRecord(budget *reservation, ctx context.Context, record Record, timing *httpx.ServerTiming) ([]byte, string, bool) {
+	n := int64(record.Bytes)
+	if n <= 0 || n > maxImageBytes || budget.take(n) != nil {
+		return nil, "", false
+	}
+	tgStart := time.Now()
 	body, err := h.Mirror.Open(ctx, record)
 	if err != nil {
+		timing.Add("tg", "", time.Since(tgStart))
+		budget.put(n)
 		return nil, "", false
 	}
 	defer body.Close()
 	data, err := readImage(body, int64(record.Bytes))
+	timing.Add("tg", "", time.Since(tgStart))
 	if err != nil || len(data) != record.Bytes {
+		budget.put(n)
 		return nil, "", false
 	}
+	timing.SetDesc("mirror", "hit")
 	return data, record.ContentType, true
 }
 
-func (h *Handler) readSource(budget *reservation, target string, backup bool, wait waits) ([]byte, string, string, error) {
+func (h *Handler) readSource(budget *reservation, target string, backup bool, wait waits, timing *httpx.ServerTiming) ([]byte, string, string, error) {
 	if backup {
-		if data, typ, ok := h.readBackup(budget, target, wait.backup); ok {
+		if data, typ, ok := h.readBackup(budget, target, wait.backup, timing); ok {
 			return data, typ, "telegram", nil
 		}
 	}
 	if h.recentlyFailed(target) {
 		return nil, "", "", fmt.Errorf("图片来源冷却中")
 	}
+	originStart := time.Now()
 	ctx, cancel := context.WithTimeout(budget.ctx, wait.source)
 	defer cancel()
 	response, err := openOrigin(ctx, h.client, target)
 	if err != nil {
-		h.markFailed(target)
+		timing.Add("origin", "", time.Since(originStart))
+		if budget.ctx.Err() == nil {
+			h.markFailed(target)
+		}
 		return nil, "", "", err
 	}
 	defer response.Body.Close()
@@ -231,13 +279,24 @@ func (h *Handler) readSource(budget *reservation, target string, backup bool, wa
 		limit = response.ContentLength
 	}
 	if err := budget.take(limit); err != nil {
+		timing.Add("origin", "", time.Since(originStart))
 		return nil, "", "", err
 	}
 	data, err := readImage(response.Body, limit)
+	timing.Add("origin", "", time.Since(originStart))
+	if err == nil && response.ContentLength > 0 && response.ContentLength != int64(len(data)) {
+		err = fmt.Errorf("原图下载不完整")
+	}
 	if err != nil {
-		h.markFailed(target)
+		budget.put(limit)
+		if budget.ctx.Err() == nil {
+			h.markFailed(target)
+		}
 		return nil, "", "", err
 	}
+	// 没给长度时按上限预留了 8 MiB，读完只留实际大小：之后的缩图只尝试（不等待）追加预算，
+	// 多占的额度会让并发请求的缩图无谓地失败。
+	budget.put(limit - int64(len(data)))
 	return data, mediaType(response.Header.Get("Content-Type")), "origin", nil
 }
 
@@ -245,6 +304,7 @@ const failedFor = 10 * time.Minute
 
 // 失败冷却只保存在应用里，不能让 CDN 把失败缓存成所有访客都打不开的图片。
 func (h *Handler) fail(c *gin.Context) {
+	httpx.Timing(c).Write(c)
 	c.Header("Cache-Control", "no-store")
 	c.Status(http.StatusBadGateway)
 }
@@ -273,19 +333,29 @@ func (h *Handler) markFailed(target string) {
 }
 
 func (h *Handler) write(c *gin.Context, contentType, from string, data []byte) error {
-	c.Header("Content-Type", contentType)
 	c.Header("Cache-Control", "public, max-age=2592000, immutable")
-	c.Header("X-Content-Type-Options", "nosniff")
-	c.Header("X-Image-From", from)
 	sum := sha256.Sum256(data)
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
 	c.Header("ETag", etag)
 	for _, tag := range strings.Split(c.GetHeader("If-None-Match"), ",") {
 		if tag = strings.TrimSpace(tag); tag == "*" || strings.TrimPrefix(tag, "W/") == etag {
+			h.imageHeaders(c, contentType, from)
 			c.Status(http.StatusNotModified)
 			return nil
 		}
 	}
+	return h.writeImage(c, contentType, from, data)
+}
+
+func (h *Handler) imageHeaders(c *gin.Context, contentType, from string) {
+	httpx.Timing(c).Write(c)
+	c.Header("Content-Type", contentType)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("X-Image-From", from)
+}
+
+func (h *Handler) writeImage(c *gin.Context, contentType, from string, data []byte) error {
+	h.imageHeaders(c, contentType, from)
 	c.Header("Content-Length", fmt.Sprint(len(data)))
 	c.Status(http.StatusOK)
 	if c.Request.Method == http.MethodHead {

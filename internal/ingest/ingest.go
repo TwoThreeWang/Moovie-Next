@@ -86,6 +86,8 @@ type Service struct {
 	// ShortSync 为 true 时定期从红果抓榜单、重点剧目、分类和新剧；为 false 时只在有人打开时刷新单部短剧。
 	ShortSync bool
 	Log       *slog.Logger
+	// ChartsUpdated schedules optional work after a chart update commits.
+	ChartsUpdated func(context.Context)
 
 	short shortState
 
@@ -774,6 +776,7 @@ func (s *Service) RefreshCharts(ctx context.Context) error {
 	}
 
 	var failures []error
+	updated := false
 	for _, kind := range ChartKinds {
 		items, err := s.Douban.Popular(ctx, kind)
 		if err != nil {
@@ -801,6 +804,10 @@ func (s *Service) RefreshCharts(ctx context.Context) error {
 		if err := s.Media.ReplaceChart(ctx, kind, ids); err != nil {
 			return err
 		}
+		updated = true
+	}
+	if updated && s.ChartsUpdated != nil {
+		s.ChartsUpdated(ctx)
 	}
 	if len(failures) == len(ChartKinds) {
 		// 每个错误都包住，不只留文字：都是被限流时，任务队列要靠它们认出限流（ErrThrottled），

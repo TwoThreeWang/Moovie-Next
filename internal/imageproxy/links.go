@@ -20,6 +20,7 @@ type imageRef struct {
 	URL     string `json:"u"`
 	Title   string `json:"t"`
 	Purpose string `json:"p"`
+	Variant string `json:"v,omitempty"`
 }
 
 func (h *Handler) signature(encoded, size string) []byte {
@@ -30,6 +31,15 @@ func (h *Handler) signature(encoded, size string) []byte {
 
 // URL 生成稳定的签名地址。展示图不依赖登录、IP 或短期令牌，便于搜索抓取和 CDN 缓存。
 func (h *Handler) URL(raw, size, title, purpose string) string {
+	return h.link(raw, size, title, purpose, false)
+}
+
+// WebURL uses the v2 variants. Original and the TV/share integrations retain their existing URLs.
+func (h *Handler) WebURL(raw, size, title, purpose string) string {
+	return h.link(raw, size, title, purpose, size != "original")
+}
+
+func (h *Handler) link(raw, size, title, purpose string, variant bool) string {
 	if raw == "" || len(h.key) == 0 || !validSize(size) || !validPurpose(purpose) {
 		return ""
 	}
@@ -42,6 +52,11 @@ func (h *Handler) URL(raw, size, title, purpose string) string {
 		return ""
 	}
 	ref := imageRef{URL: raw, Title: cleanTitle(title), Purpose: purpose}
+	if variant {
+		// Put the format version AND the size in the path. CDN rules that drop all
+		// query parameters must still distinguish v1, card, thumb, hero and display.
+		ref.Variant = variantVersion + "-" + size
+	}
 	data, _ := json.Marshal(ref)
 	encoded := base64.RawURLEncoding.EncodeToString(data)
 	if len(encoded) > 8192 {
@@ -64,6 +79,9 @@ func (h *Handler) verify(encoded string, query url.Values) (imageRef, string, er
 	data, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil || json.Unmarshal(data, &ref) != nil || !Allowed(ref.URL) || !validPurpose(ref.Purpose) || ref.Title != cleanTitle(ref.Title) {
 		return ref, "", errors.New("invalid image reference")
+	}
+	if ref.Variant != "" && (size == "original" || ref.Variant != variantVersion+"-"+size) {
+		return ref, "", errors.New("invalid image variant")
 	}
 	return ref, size, nil
 }

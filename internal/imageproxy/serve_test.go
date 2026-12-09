@@ -248,3 +248,42 @@ func TestResizeKeepsSmallImageAsIs(t *testing.T) {
 		t.Fatal("不大于目标尺寸的图片应原样返回，不解码也不重新编码")
 	}
 }
+
+func TestImageServerTiming(t *testing.T) {
+	var large bytes.Buffer
+	jpeg.Encode(&large, image.NewRGBA(image.Rect(0, 0, 900, 1200)), nil)
+	var failOrigin atomic.Bool
+	h := New(&http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		if failOrigin.Load() {
+			return &http.Response{StatusCode: 503, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("err"))}, nil
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"image/jpeg"}}, Body: io.NopCloser(bytes.NewReader(large.Bytes()))}, nil
+	})}, "secret")
+	r := imageRouter(h)
+	link := h.URL("https://image.tmdb.org/t/p/original/timing.jpg", "card", "电影", "poster")
+
+	okResp := fetchImage(r, link, nil)
+	if okResp.Code != 200 {
+		t.Fatalf("status = %d", okResp.Code)
+	}
+	if st := okResp.Header().Get("Server-Timing"); !strings.Contains(st, "origin;dur=") || !strings.Contains(st, "resize;dur=") {
+		t.Fatalf("200 缩图应包含 origin 和 resize Server-Timing: %q", st)
+	}
+
+	notMod := fetchImage(r, link, map[string]string{"If-None-Match": okResp.Header().Get("ETag")})
+	if notMod.Code != 304 {
+		t.Fatalf("304 status = %d", notMod.Code)
+	}
+	if st := notMod.Header().Get("Server-Timing"); !strings.Contains(st, "origin;dur=") || !strings.Contains(st, "resize;dur=") {
+		t.Fatalf("304 应包含 Server-Timing: %q", st)
+	}
+
+	failOrigin.Store(true)
+	failResp := fetchImage(r, h.URL("https://image.tmdb.org/t/p/original/fail.jpg", "original", "电影", "poster"), nil)
+	if failResp.Code != 502 {
+		t.Fatalf("502 status = %d", failResp.Code)
+	}
+	if st := failResp.Header().Get("Server-Timing"); !strings.Contains(st, "origin;dur=") {
+		t.Fatalf("502 失败响应应包含 origin Server-Timing: %q", st)
+	}
+}

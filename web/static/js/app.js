@@ -1,6 +1,6 @@
 // 全站通用的交互。页面在这个脚本加载失败时依然可看、可点。
 // 导航滚动态 / 懒加载内容行 / 首页轮播 / 行内翻页 / 卡片视差 / 长按菜单 / 弹窗 / 预取 / 键盘导航按需加载
-import { api, csrfToken, h, icon, toast, userId, showSyncError } from './core/api.js';
+import { api, assetURL, csrfToken, h, icon, savePosterPreview, showSyncError, toast, userId } from './core/api.js';
 import * as sources from './core/sources.js';
 import { flushPositions } from './core/history.js';
 import * as install from './core/install.js';
@@ -215,7 +215,7 @@ function openSheet(card) {
   if (!sheet || !card.dataset.id || sheet.open) return;
   sheetCard = card;
   const image = $('#sheet-img');
-  if (card.dataset.img) { image.src = card.dataset.img; image.hidden = false; } else image.hidden = true;
+  if (card.dataset.img) { image.src = card.dataset.img; image.hidden = false; } else { image.removeAttribute('src'); image.hidden = true; }
   $('#sheet-title').textContent = card.dataset.title;
   $('#sheet-meta').textContent = card.dataset.meta ?? '';
   // 本地（加密历史）的卡片没有作品页，只能直接播放。
@@ -392,6 +392,7 @@ addEventListener('click', (ev) => {
   if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self') || link.origin !== location.origin) return;
   // 只是跳到本页的某个位置，不算离开
   if (link.pathname === location.pathname && link.search === location.search && link.hash) return;
+  savePosterPreview(link, { card: link.id === 'sheet-detail' ? sheetCard : null });
   parkImages();
 });
 addEventListener('pageshow', (ev) => { if (ev.persisted) unparkImages(); });
@@ -406,7 +407,7 @@ d.addEventListener('keydown', (ev) => {
   if (!focusLoaded && /^Arrow/.test(ev.key)) {
     focusLoaded = true;
     const script = d.createElement('script');
-    script.src = '/static/js/focus.js';
+    script.src = assetURL('/static/js/focus.js');
     script.onload = () => window.mvFocus?.(ev.key);
     d.head.append(script);
   }

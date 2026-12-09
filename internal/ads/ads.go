@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"moovie/internal/db"
 )
 
@@ -63,7 +65,7 @@ func (a Ad) Visible() bool {
 
 // Store 读写 ads 表。
 type Store struct {
-	pool  *db.Pool
+	pool  db.Querier
 	mu    sync.Mutex
 	cache map[string]cached
 }
@@ -73,8 +75,20 @@ type cached struct {
 	at  time.Time
 }
 
-func NewStore(pool *db.Pool) *Store {
+func NewStore(pool db.Querier) *Store {
 	return &Store{pool: pool, cache: map[string]cached{}}
+}
+
+func isTimeoutOrCanceled(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr != nil && pgErr.Code == "57014" {
+		return true
+	}
+	var sqlState interface{ SQLState() string }
+	return errors.As(err, &sqlState) && sqlState != nil && sqlState.SQLState() == "57014"
 }
 
 // List 返回一个广告位的所有广告（包括关着的），按显示顺序。
@@ -105,15 +119,24 @@ func (s *Store) Current(ctx context.Context, slot string) []Ad {
 	if ok && time.Since(entry.at) < cacheFor {
 		return entry.ads
 	}
+	if ctx.Err() != nil {
+		return entry.ads
+	}
 	list, err := s.List(ctx, slot)
-	var shown []Ad
 	if err != nil {
-		shown = entry.ads
-	} else {
-		for _, ad := range list {
-			if ad.Visible() {
-				shown = append(shown, ad)
-			}
+		if isTimeoutOrCanceled(ctx, err) {
+			return entry.ads
+		}
+		shown := entry.ads
+		s.mu.Lock()
+		s.cache[slot] = cached{ads: shown, at: time.Now()}
+		s.mu.Unlock()
+		return shown
+	}
+	var shown []Ad
+	for _, ad := range list {
+		if ad.Visible() {
+			shown = append(shown, ad)
 		}
 	}
 	s.mu.Lock()

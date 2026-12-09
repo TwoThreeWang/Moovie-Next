@@ -32,27 +32,33 @@ type chartEntry struct {
 }
 
 func (a *App) chart(ctx context.Context, kind string, limit int) ([]media.Card, error) {
+	cards, _, err := a.chartCached(ctx, kind, limit)
+	return cards, err
+}
+
+func (a *App) chartCached(ctx context.Context, kind string, limit int) ([]media.Card, bool, error) {
 	a.charts.mu.Lock()
 	entry, ok := a.charts.entries[kind]
 	a.charts.mu.Unlock()
-	if !ok || time.Now().After(entry.expiry) {
-		cards, err := a.Media.Chart(ctx, kind, chartCacheSize)
-		if err != nil {
-			if ok {
-				a.Log.Warn("读取榜单失败，先用旧的", "kind", kind, "error", err)
-				return firstN(entry.cards, limit), nil
-			}
-			return nil, err
-		}
-		entry = chartEntry{cards: cards, expiry: time.Now().Add(chartCacheTTL)}
-		a.charts.mu.Lock()
-		if a.charts.entries == nil {
-			a.charts.entries = map[string]chartEntry{}
-		}
-		a.charts.entries[kind] = entry
-		a.charts.mu.Unlock()
+	if ok && !time.Now().After(entry.expiry) {
+		return firstN(entry.cards, limit), true, nil
 	}
-	return firstN(entry.cards, limit), nil
+	cards, err := a.Media.Chart(ctx, kind, chartCacheSize)
+	if err != nil {
+		if ok {
+			a.Log.Warn("读取榜单失败，先用旧的", "kind", kind, "error", err)
+			return firstN(entry.cards, limit), false, nil
+		}
+		return nil, false, err
+	}
+	entry = chartEntry{cards: cards, expiry: time.Now().Add(chartCacheTTL)}
+	a.charts.mu.Lock()
+	if a.charts.entries == nil {
+		a.charts.entries = map[string]chartEntry{}
+	}
+	a.charts.entries[kind] = entry
+	a.charts.mu.Unlock()
+	return firstN(entry.cards, limit), false, nil
 }
 
 // forgetCharts 清空榜单缓存（隐藏、恢复作品之后调用）。

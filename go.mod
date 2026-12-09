@@ -3,6 +3,7 @@ module moovie
 go 1.25.4
 
 require (
+	github.com/deepteams/webp v1.2.9
 	github.com/gin-gonic/gin v1.11.0
 	github.com/jackc/pgx/v5 v5.8.0
 	golang.org/x/crypto v0.49.0

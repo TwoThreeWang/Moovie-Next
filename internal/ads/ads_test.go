@@ -3,9 +3,14 @@ package ads_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"moovie/internal/ads"
+	"moovie/internal/db"
 	"moovie/internal/db/testdb"
 )
 
@@ -107,5 +112,102 @@ func TestStore(t *testing.T) {
 	var input *ads.InputError
 	if _, err := store.Create(ctx, ads.Ad{Slot: ads.Sidebar, Kind: "text", Text: "第 11 条"}); !errors.As(err, &input) {
 		t.Errorf("一个广告位最多 10 条: %v", err)
+	}
+}
+
+func TestCurrentCanceledContextDoesNotPolluteCache(t *testing.T) {
+	store := ads.NewStore(testdb.Pool(t))
+	ctx := context.Background()
+	id, err := store.Create(ctx, ads.Ad{Slot: ads.Sidebar, Position: 1, Enabled: true, Kind: "text", Text: "正常广告"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if got := store.Current(canceled, ads.Sidebar); len(got) != 0 {
+		t.Fatalf("已取消且无缓存时应返回空，实际 %+v", got)
+	}
+
+	if got := store.Current(ctx, ads.Sidebar); len(got) != 1 || got[0].ID != id {
+		t.Fatalf("取消的请求不能污染 30s 缓存，后续正常查询应读到广告: %+v", got)
+	}
+}
+
+type injectOnceQuerier struct {
+	db.Querier
+	err     error
+	queries int
+}
+
+func (q *injectOnceQuerier) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	q.queries++
+	if q.err != nil {
+		err := q.err
+		q.err = nil
+		return nil, err
+	}
+	return q.Querier.Query(ctx, sql, args...)
+}
+
+type sqlStateErr struct{ code string }
+
+func (e sqlStateErr) Error() string    { return "db error " + e.code }
+func (e sqlStateErr) SQLState() string { return e.code }
+
+func TestCurrentPG57014DoesNotPolluteCache(t *testing.T) {
+	pool := testdb.Pool(t)
+	ctx := context.Background()
+	id, err := ads.NewStore(pool).Create(ctx, ads.Ad{Slot: ads.Sidebar, Position: 1, Enabled: true, Kind: "text", Text: "有效广告"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "direct PgError 57014",
+			err:  &pgconn.PgError{Code: "57014", Message: "canceling statement due to statement timeout"},
+		},
+		{
+			name: "wrapped PgError 57014",
+			err:  fmt.Errorf("query ads: %w", &pgconn.PgError{Code: "57014", Message: "canceling statement due to user request"}),
+		},
+		{
+			name: "SQLState 57014",
+			err:  sqlStateErr{code: "57014"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &injectOnceQuerier{Querier: pool, err: tc.err}
+			store := ads.NewStore(q)
+
+			if got := store.Current(ctx, ads.Sidebar); len(got) != 0 {
+				t.Fatalf("57014 降级应返回空，实际 %+v", got)
+			}
+			got := store.Current(ctx, ads.Sidebar)
+			if q.queries != 2 {
+				t.Fatalf("57014 不得写入 30s 空缓存，期望重新查库 2 次，实际 %d 次", q.queries)
+			}
+			if len(got) != 1 || got[0].ID != id {
+				t.Fatalf("下一次健康请求应拿到有效广告 id=%d，实际 %+v", id, got)
+			}
+		})
+	}
+
+	// 非 57014 的普通数据库错误仍按原逻辑写 30 秒降级缓存，避免持续打库。
+	q := &injectOnceQuerier{
+		Querier: pool,
+		err:     &pgconn.PgError{Code: "42P01", Message: "relation does not exist"},
+	}
+	store := ads.NewStore(q)
+	if got := store.Current(ctx, ads.Sidebar); len(got) != 0 {
+		t.Fatalf("普通错误降级应返回空，实际 %+v", got)
+	}
+	if got := store.Current(ctx, ads.Sidebar); len(got) != 0 || q.queries != 1 {
+		t.Fatalf("普通 DB 错误应命中 30s 降级缓存不再查库: queries=%d got=%+v", q.queries, got)
 	}
 }
