@@ -35,8 +35,9 @@ jobs:
         with:
           node-version: "22"
 
+      # 用文件匹配模式：Node 22 会把目录参数（test/）当成模块去加载，报找不到
       - name: 测试
-        run: node --test test/
+        run: node --test 'test/*.test.js'
 
       - name: 没配置 Cloudflare 时跳过部署
         if: env.CONFIGURED != 'true'
