@@ -1,7 +1,7 @@
 // Service Worker：让"添加到桌面"后的启动更快，断网时给出提示页。
 //
 // 只做四件事，不碰任何接口和用户数据：
-//   1. 带版本号的静态文件（/static/…?v=…）缓存起来，下次直接从本机读。
+//   1. 带版本号的静态文件（/static/…?v=…）和第三方库（/static/vendor/，文件名带库的版本号）缓存起来，下次直接从本机读。
 //   2. 页面导航走网络（借助 navigation preload 不额外等待），断网时显示离线页。
 //   3. 新版本上线后清掉旧缓存。
 //   4. 预取交接：给不支持 Speculation Rules 的浏览器（Safari / Firefox）用，见下面 handoff 部分。
@@ -17,7 +17,7 @@ const STATIC_CORE = DEV
   : [
       '/static/css/app.css?v=' + STATIC_V,
       '/static/css/site.css?v=' + STATIC_V,
-      '/static/js/htmx.min.js?v=' + STATIC_V,
+      '/static/vendor/htmx-1.9.10.min.js',
     ];
 
 function shouldCacheShell(res) {
@@ -26,10 +26,15 @@ function shouldCacheShell(res) {
   return !/\bno-store\b/i.test(cc);
 }
 
+// 能放进静态缓存的地址：带当前版本号的静态文件，或者第三方库。
+// 第三方库的文件名带着库自己的版本号，内容永远不变；网站更新换掉静态缓存后，再取时浏览器缓存里也还有，不用重新下载。
+function isStaticAsset(url) {
+  if (DEV || !STATIC_V || !url.pathname.startsWith('/static/')) return false;
+  return url.pathname.startsWith('/static/vendor/') || url.searchParams.get('v') === STATIC_V;
+}
+
 function shouldCacheStatic(url, res) {
-  if (DEV || !STATIC_V || !url.pathname.startsWith('/static/') || url.searchParams.get('v') !== STATIC_V) {
-    return false;
-  }
+  if (!isStaticAsset(url)) return false;
   if (!res || !res.ok) return false;
   const cc = res.headers.get('Cache-Control') || '';
   return /\bimmutable\b/i.test(cc) && !/\b(?:no-store|no-cache)\b/i.test(cc);
@@ -167,8 +172,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 仅生产环境缓存带当前版本号且响应允许长缓存的静态文件；旧版本 ?v= 或开发态不写入 CacheStorage。
-  if (!DEV && STATIC_V && url.pathname.startsWith('/static/') && url.searchParams.get('v') === STATIC_V) {
+  // 仅生产环境缓存带当前版本号（或第三方库）且响应允许长缓存的静态文件；旧版本 ?v= 或开发态不写入 CacheStorage。
+  if (isStaticAsset(url)) {
     event.respondWith((async () => {
       const cache = await caches.open(STATIC_CACHE);
       const cached = await cache.match(request);

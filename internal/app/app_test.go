@@ -754,6 +754,28 @@ func TestStaticFiles(t *testing.T) {
 	if mismatched := s.get("/static/css/app.css?v=abc"); mismatched.header.Get("Cache-Control") != "no-cache" {
 		t.Errorf("旧版本或错误版本号不得长期缓存: %q", mismatched.header.Get("Cache-Control"))
 	}
+	// 第三方库的文件名带库的版本号：不带 ?v= 也长缓存，网站更新不失效。
+	if vendor := s.get("/static/vendor/hls-1.7.1.min.js"); vendor.status != http.StatusOK || vendor.header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Errorf("第三方库应该长期缓存: %d %q", vendor.status, vendor.header.Get("Cache-Control"))
+	}
+	// 搬家前的旧地址继续可用，但不能拿到长缓存。
+	for _, old := range []string{"/static/js/hls.min.js?v=abc", "/static/js/htmx.min.js"} {
+		if r := s.get(old); r.status != http.StatusOK || r.header.Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s 应该还能取到、走协商缓存: %d %q", old, r.status, r.header.Get("Cache-Control"))
+		}
+	}
+	// 目录不列文件清单，不存在的文件不让缓存（版本号对得上、在第三方库目录下也一样）。
+	for _, path := range []string{"/static/vendor/", "/static/img/", "/static/js/?v=" + m[1], "/static/vendor/missing.js", "/static/js/missing.js?v=" + m[1], "/static/img/missing.png"} {
+		if r := s.get(path); r.status != http.StatusNotFound || r.header.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s 应该是不缓存的 404: %d %q", path, r.status, r.header.Get("Cache-Control"))
+		}
+	}
+	// 不带版本号的图片：缓存一天，过期后先给旧的、后台更新。
+	for _, path := range []string{"/static/img/icon-512.png", "/static/img/fallback.svg", "/favicon.ico"} {
+		if r := s.get(path); r.status != http.StatusOK || r.header.Get("Cache-Control") != "public, max-age=86400, stale-while-revalidate=604800" {
+			t.Errorf("%s 应该缓存一天并允许先给旧的: %d %q", path, r.status, r.header.Get("Cache-Control"))
+		}
+	}
 	if r := s.get("/static/../go.mod"); r.status == http.StatusOK {
 		t.Error("不能读到静态目录之外的文件")
 	}
@@ -808,7 +830,8 @@ func TestInstallSupport(t *testing.T) {
 	// Service Worker 预先缓存的文件都要真的存在。
 	for _, match := range regexp.MustCompile(`'(/[^']+)'`).FindAllStringSubmatch(worker.body, -1) {
 		path := match[1]
-		if strings.HasSuffix(path, "=") {
+		// 以 = 结尾的要拼版本号，以 / 结尾的是用来比对路径的前缀（目录不是文件，打开就是 404）
+		if strings.HasSuffix(path, "=") || strings.HasSuffix(path, "/") {
 			continue
 		}
 		if r := s.get(path); r.status != http.StatusOK {

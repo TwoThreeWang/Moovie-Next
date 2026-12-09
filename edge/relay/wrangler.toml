@@ -1,0 +1,13 @@
+# 片源查询的边缘转发（Cloudflare Worker）。说明见 src/relay.js 开头，部署见 docs/deploy.md 的"片源查询的边缘转发"。
+# 由 GitHub Actions 部署（.github/workflows/edge-relay.yml），本机不需要装任何东西。
+name = "moovie-relay"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+# 只通过网站域名上的这条路由访问，不开 workers.dev 地址。换域名时改这里。
+workers_dev = false
+routes = [
+  { pattern = "mooviebox.c2v2.com/api/relay*", zone_name = "c2v2.com" },
+]
+
+# 密钥 RELAY_SECRET 不写在这里，部署时从 GitHub 仓库的 Secrets 写入，和源站 .env 的 RELAY_EDGE_SECRET 相同。

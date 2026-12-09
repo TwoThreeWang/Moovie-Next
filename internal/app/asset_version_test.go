@@ -1,6 +1,9 @@
 package app
 
 import (
+	"io/fs"
+	"regexp"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -63,5 +66,50 @@ func TestStaticAssetVersionDeterministicAndSensitive(t *testing.T) {
 	}
 	if hA == hRenamed {
 		t.Fatalf("renaming static file path must change version: %q", hRenamed)
+	}
+}
+
+// 第三方库靠文件名里的版本号保证内容不变（长缓存、不跟网站版本走）。升级时要换文件名，
+// 这里检查：vendor/ 下的文件名都带版本号，页面、脚本、Service Worker 里引用的都真的存在，旧地址也指向存在的文件。
+func TestVendorFilesAreVersionedAndReferencesExist(t *testing.T) {
+	named := regexp.MustCompile(`-\d+\.\d+\.\d+(\.min)?\.js$`)
+	entries, err := fs.ReadDir(web.Files, "static/vendor")
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("static/vendor 应该有文件: %v", err)
+	}
+	for _, entry := range entries {
+		if !named.MatchString(entry.Name()) {
+			t.Errorf("第三方库的文件名要带版本号: %s", entry.Name())
+		}
+	}
+	reference := regexp.MustCompile(`/static/vendor/[A-Za-z0-9._-]+`)
+	found := 0
+	err = fs.WalkDir(web.Files, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || strings.HasPrefix(name, "static/vendor/") ||
+			!(strings.HasSuffix(name, ".html") || strings.HasSuffix(name, ".js")) {
+			return err
+		}
+		body, err := fs.ReadFile(web.Files, name)
+		if err != nil {
+			return err
+		}
+		for _, path := range reference.FindAllString(string(body), -1) {
+			found++
+			if _, err := fs.Stat(web.Files, strings.TrimPrefix(path, "/")); err != nil {
+				t.Errorf("%s 引用了不存在的 %s", name, path)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found == 0 {
+		t.Error("页面和脚本里应该引用了第三方库")
+	}
+	for old, target := range vendorAliases {
+		if _, err := fs.Stat(web.Files, "static/"+target); err != nil {
+			t.Errorf("旧地址 %s 指向的 %s 不存在", old, target)
+		}
 	}
 }

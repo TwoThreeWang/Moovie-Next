@@ -36,7 +36,7 @@ func TestAssetVersionStableAndImmutableScripts(t *testing.T) {
 	if m2[1] != assetV {
 		t.Fatalf("assetV should stay identical across App restarts: %q vs %q", assetV, m2[1])
 	}
-	mustContain(t, home1, "/static/js/htmx.min.js?v="+assetV, "/static/js/app.js?v="+assetV)
+	mustContain(t, home1, "/static/vendor/htmx-1.9.10.min.js", "/static/js/app.js?v="+assetV)
 
 	sw := s1.get("/sw.js")
 	if sw.status != http.StatusOK || !strings.Contains(sw.body, "const STATIC_V = '"+assetV+"';") || !strings.Contains(sw.body, "const DEV = false;") {

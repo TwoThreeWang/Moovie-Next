@@ -79,7 +79,7 @@ test('安装时分桶缓存离线页与静态核心文件；激活时仅清理�
   const sw = load({
     staticV: 'v1',
     swVersion: 'v1-site1',
-    respond: (url) => (url.startsWith('/static/') && url.includes('?v=') ? immutableResponse('static ' + url) : new Response('shell ' + url)),
+    respond: (url) => ((url.startsWith('/static/') && url.includes('?v=')) || url.startsWith('/static/vendor/') ? immutableResponse('static ' + url) : new Response('shell ' + url)),
   });
   sw.stores.set('moovie-old', new Map([['x', new Response('old')]]));
   sw.stores.set('moovie-shell-old', new Map([['/offline', new Response('old shell')]]));
@@ -92,7 +92,7 @@ test('安装时分桶缓存离线页与静态核心文件；激活时仅清理�
   assert.ok(sw.stores.get('moovie-shell-v1-site1').has('/static/img/apple-touch-icon.png'));
   assert.ok(sw.stores.get('moovie-static-v1').has('/static/css/app.css?v=v1'));
   assert.ok(sw.stores.get('moovie-static-v1').has('/static/css/site.css?v=v1'));
-  assert.ok(sw.stores.get('moovie-static-v1').has('/static/js/htmx.min.js?v=v1'));
+  assert.ok(sw.stores.get('moovie-static-v1').has('/static/vendor/htmx-1.9.10.min.js'));
 });
 
 test('页面导航走网络，断网时显示离线页', async () => {
@@ -160,6 +160,24 @@ test('只缓存匹配 STATIC_V 且响应允许 immutable 的静态文件；旧�
   assert.equal(await sw.dispatch('fetch', { request: { url: 'https://moovie.example/static/x.js?v=v2', mode: 'no-cors', method: 'POST' } }), null);
 });
 
+test('第三方库（/static/vendor/，文件名带版本号）不带 ?v= 也缓存；响应不允许长缓存时不缓存', async () => {
+  const sw = load({ staticV: 'v2', swVersion: 'v2-site1', respond: () => immutableResponse('hls') });
+  const url = 'https://moovie.example/static/vendor/hls-1.7.1.min.js';
+  assert.equal(await (await sw.dispatch('fetch', { request: sw.request(url) })).text(), 'hls');
+  await new Promise((r) => setTimeout(r, 10));
+  const before = sw.network.length;
+  assert.equal(await (await sw.dispatch('fetch', { request: sw.request(url) })).text(), 'hls', '第二次从缓存读');
+  assert.equal(sw.network.length, before, '第二次不再请求网络');
+
+  const plain = load({ staticV: 'v2', swVersion: 'v2-site1', respond: () => new Response('x', { headers: { 'Cache-Control': 'no-cache' } }) });
+  await plain.dispatch('fetch', { request: plain.request(url) });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(plain.stores.get('moovie-static-v2')?.has('/static/vendor/hls-1.7.1.min.js') ?? false, false);
+
+  const dev = load({ dev: true, respond: () => immutableResponse('hls') });
+  assert.equal(await dev.dispatch('fetch', { request: dev.request(url) }), null, '开发环境不拦截');
+});
+
 test('改站名后 SW_VERSION 变化而 STATIC_V 不变：更新离线页且保留 STATIC_CACHE 中的按需静态资源', async () => {
   const stores = new Map();
   let siteTitle = '影牛一号';
@@ -215,7 +233,7 @@ test('跨版本安装遇到旧后端返回 200/no-cache 旧版 CSS 时不写入 
   const staticStore = sw.stores.get('moovie-static-v2');
   assert.equal(staticStore?.has('/static/css/app.css?v=v2') ?? false, false);
   assert.equal(staticStore?.has('/static/css/site.css?v=v2') ?? false, false);
-  assert.equal(staticStore?.has('/static/js/htmx.min.js?v=v2') ?? false, false);
+  assert.equal(staticStore?.has('/static/vendor/htmx-1.9.10.min.js') ?? false, false);
 
   const oldCss = await sw.dispatch('fetch', { request: sw.request('https://moovie.example/static/css/app.css?v=v2') });
   assert.equal(await oldCss.text(), 'old-body');

@@ -2,7 +2,7 @@
 //
 // 视频由浏览器直接连用户自己的源播放，本站服务器不参与。这个脚本负责：
 // 找到这一集在各个源里的地址 → 播放，失败时自动换下一个 → 记录进度 → 跳过已确认的广告 → 弹幕。
-import { api, assetURL, h, icon, toast, userId, userKey } from '../core/api.js';
+import { api, h, icon, toast, userId, userKey } from '../core/api.js';
 import * as idb from '../core/idb.js';
 import * as sources from '../core/sources.js';
 import { reportPosition, savePrivate, getPrivate } from '../core/history.js';
@@ -468,8 +468,9 @@ const loadScript = (src) => new Promise((resolve, reject) => {
   d.head.append(script);
 });
 // hls.js 有 188KB：不是 Safari 的话，页面一打开就开始下载，和查源同时进行，查到源时多半已经下好了。
+// 文件名带着库自己的版本号，网站更新不会让它失效，下载过一次就一直用浏览器缓存里的。
 let hlsLoading = null;
-const loadHls = () => (hlsLoading ??= window.Hls ? Promise.resolve() : loadScript(assetURL('/static/js/hls.min.js')).catch((error) => { hlsLoading = null; throw error; }));
+const loadHls = () => (hlsLoading ??= window.Hls ? Promise.resolve() : loadScript('/static/vendor/hls-1.7.1.min.js').catch((error) => { hlsLoading = null; throw error; }));
 if (!nativeHLS) loadHls().catch(() => {});
 
 const HLS_CONFIG = {

@@ -1,0 +1,54 @@
+# 部署片源查询的边缘转发（Cloudflare Worker，edge/relay/）。本机不需要装 Node.js 或 wrangler。
+# 触发：
+#   - 推送到 main 且改动了 edge/relay/ 或本文件：跑测试，然后部署；
+#   - 在 Actions 页面手动运行（workflow_dispatch）：同上，第一次部署或者改了仓库 Secrets 之后用。
+# 仓库 Secrets 里要有 CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID、RELAY_SECRET 三项，缺任何一项只跑测试、不部署。
+# 配置步骤见 docs/deploy.md 的"片源查询的边缘转发"。
+name: 片源转发 Worker
+
+on:
+  push:
+    branches: [main]
+    paths: ["edge/relay/**", ".github/workflows/edge-relay.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: edge-relay
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: edge/relay
+    env:
+      CONFIGURED: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' && secrets.RELAY_SECRET != '' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 测试
+        run: node --test test/
+
+      - name: 没配置 Cloudflare 时跳过部署
+        if: env.CONFIGURED != 'true'
+        run: echo "::notice::仓库 Secrets 里缺 CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID 或 RELAY_SECRET，这次只跑了测试，没有部署。"
+
+      # 先部署再写密钥：两步之间 Worker 没有密钥，所有请求都原样交回源站，不会出错。
+      - name: 部署
+        if: env.CONFIGURED == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RELAY_SECRET: ${{ secrets.RELAY_SECRET }}
+        run: |
+          npx --yes wrangler@4 deploy
+          printf '%s' "$RELAY_SECRET" | npx --yes wrangler@4 secret put RELAY_SECRET

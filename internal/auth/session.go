@@ -18,6 +18,9 @@ import (
 
 const sessionCookie = "mv_session"
 
+// SessionCookie 是登录凭证的 Cookie 名。边缘转发的通行证绑定在它上面（见 internal/relay/token.go）。
+const SessionCookie = sessionCookie
+
 // Sessions 签发和校验登录凭证。凭证是无状态的：用户 ID、密码版本、过期时间，加上 HMAC 签名。
 type Sessions struct {
 	secret []byte

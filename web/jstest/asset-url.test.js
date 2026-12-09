@@ -25,9 +25,10 @@ test('assetURL 读取 body.dataset.v 并正确拼接查询参数', () => {
   }
 });
 
-test('app.js 与 play.js 动态加载脚本均通过 assetURL 附带版本参数', () => {
+test('动态加载的站内脚本通过 assetURL 附带版本参数，第三方库用带库版本号的文件名', () => {
   const appSrc = fs.readFileSync(new URL('../static/js/app.js', import.meta.url), 'utf8');
   const playSrc = fs.readFileSync(new URL('../static/js/pages/play.js', import.meta.url), 'utf8');
   assert.match(appSrc, /assetURL\('\/static\/js\/focus\.js'\)/);
-  assert.match(playSrc, /assetURL\('\/static\/js\/hls\.min\.js'\)/);
+  // hls.js 不跟网站版本走：网站更新后不用重新下载
+  assert.match(playSrc, /loadScript\('\/static\/vendor\/hls-\d+\.\d+\.\d+\.min\.js'\)/);
 });

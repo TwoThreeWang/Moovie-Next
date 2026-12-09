@@ -63,6 +63,7 @@ type Relay struct {
 	client  *http.Client
 	slots   chan struct{}
 	limiter *httpx.Limiter
+	secret  []byte // 边缘转发通行证的签名密钥，空表示没有启用边缘转发，见 token.go
 }
 
 // New 创建转发器。检查放在建立连接的那一刻（拿到真正要连的 IP 之后），
@@ -101,6 +102,13 @@ func newRelay(allowPrivate bool) *Relay {
 	return &Relay{client: client, slots: make(chan struct{}, concurrent), limiter: httpx.NewLimiter(300, time.Minute)}
 }
 
+// WithEdgeSecret 启用边缘转发：处理转发请求时顺带给 Cloudflare Worker 发通行证（见 token.go）。
+// 密钥为空时不启用，行为和以前一样。
+func (r *Relay) WithEdgeSecret(secret string) *Relay {
+	r.secret = []byte(secret)
+	return r
+}
+
 // Register 挂载路由。要登录：游客用不到播放源，也免得被人当成公共代理。
 func (r *Relay) Register(router gin.IRouter) {
 	router.GET("/api/relay", auth.Require(), r.serve)
@@ -108,6 +116,9 @@ func (r *Relay) Register(router gin.IRouter) {
 
 func (r *Relay) serve(c *gin.Context) {
 	user := auth.Current(c)
+	// 标明这次是源站转发的（边缘 Worker 转发的是 edge），方便在浏览器里确认走的是哪一边。
+	c.Header("X-Relay", "origin")
+	r.issueToken(c, user.ID)
 	if !r.limiter.Allow(strconv.FormatInt(user.ID, 10)) {
 		httpx.Error(c, http.StatusTooManyRequests, "查询太频繁，请稍后再试")
 		return

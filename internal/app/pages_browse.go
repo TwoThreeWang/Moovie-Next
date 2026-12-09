@@ -268,7 +268,8 @@ func (a *App) rowChart(c *gin.Context) {
 	}
 	httpx.CSRFToken(c) // 先决定要不要写 Cookie，下面才知道能不能公开缓存
 	if c.Writer.Header().Get("Set-Cookie") == "" {
-		c.Header("Cache-Control", "public, max-age=300")
+		// 过期后 10 分钟内，CDN 先给旧的榜单、在后台更新，访客不用等回源
+		c.Header("Cache-Control", "public, max-age=300, stale-while-revalidate=600")
 	} else {
 		c.Header("Cache-Control", "private, max-age=300")
 	}

@@ -467,7 +467,7 @@ func (a *App) Router() http.Handler {
 	vaultHandler.RegisterKeyring(site)
 	site.GET("/api/example-subscription", auth.Require(), a.pendingExampleSubscription) // 临时，见 example_subscription.go
 	adskip.NewHandler(a.AdSkip).Register(site)
-	relay.New().Register(site)
+	relay.New().WithEdgeSecret(a.Config.RelayEdgeSecret).Register(site)
 	danmaku.NewHandler(a.Danmaku).Register(site)
 
 	admin := member.Group("/admin", auth.RequireAdmin())
@@ -527,13 +527,20 @@ func (a *App) static(router *gin.Engine) {
 		return etags[name]
 	}
 	serve := func(c *gin.Context, name string) {
-		// 仅生产环境且版本号与当前资产版本严格匹配时才允许 immutable 长缓存；
-		// 旧版本或无版本号的请求走 ETag 协商，避免用旧 URL 长期缓存新文件内容。
-		if !a.Config.Dev() && a.assetV != "" && c.Query("v") == a.assetV {
-			c.Header("Cache-Control", "public, max-age=31536000, immutable")
-		} else {
-			c.Header("Cache-Control", "no-cache")
+		file := name
+		if target, ok := vendorAliases[name]; ok {
+			file = target
 		}
+		// 只给真实存在的文件。目录（文件服务器会把它列成一页文件清单）和不存在的路径一律 404，
+		// 并且不让 CDN 缓存，免得刚上线的文件在边缘被记成 404，或者清单页被长期缓存。
+		if info, err := fs.Stat(files, file); err != nil || info.IsDir() {
+			c.Header("Cache-Control", "no-store")
+			c.String(http.StatusNotFound, "404 page not found")
+			return
+		}
+		// 缓存头按请求的地址算：旧地址即使映射到第三方库，也不能拿到长缓存。
+		c.Header("Cache-Control", staticCacheControl(a.Config.Dev(), a.assetV, name, c.Request.URL.Query()))
+		name = file
 		if value := etag(name); value != "" {
 			c.Header("ETag", value)
 			if c.GetHeader("If-None-Match") == value {
@@ -552,6 +559,36 @@ func (a *App) static(router *gin.Engine) {
 		"/favicon.ico":                      "img/favicon-64.png",
 	} {
 		router.GET(path, func(c *gin.Context) { serve(c, name) })
+	}
+}
+
+// vendorAliases 让第三方库搬进 static/vendor/ 之前的旧地址继续可用：网站更新时还开着的旧页面
+// 会按旧地址去取。缓存头按旧地址本身算（见 serve），不会拿到第三方库的长缓存。
+var vendorAliases = map[string]string{
+	"js/htmx.min.js": "vendor/htmx-1.9.10.min.js",
+	"js/hls.min.js":  "vendor/hls-1.7.1.min.js",
+}
+
+// staticCacheControl 决定静态文件的缓存头。name 是 static/ 下的路径，query 是请求的查询参数。
+//   - 第三方库（vendor/）：文件名带着库自己的版本号，内容永远不变，长缓存，网站更新也不失效；
+//   - 带当前版本号（?v=）：长缓存；
+//   - 不带版本号的图片（图标、分享图、兜底图，地址写死在页面和清单里）：缓存一天；
+//     过期后 CDN 先给旧的、在后台更新，访客不用等回源；
+//   - 其他（版本号对不上的旧页面、不带版本号的脚本和样式）：ETag 协商，避免用旧地址长期缓存新内容；
+//   - 开发环境一律协商，改了文件刷新就能看到。
+func staticCacheControl(dev bool, assetV, name string, query url.Values) string {
+	const immutable = "public, max-age=31536000, immutable"
+	switch {
+	case dev:
+		return "no-cache"
+	case strings.HasPrefix(name, "vendor/") && !query.Has("v"):
+		return immutable
+	case assetV != "" && query.Get("v") == assetV:
+		return immutable
+	case strings.HasPrefix(name, "img/") && !query.Has("v"):
+		return "public, max-age=86400, stale-while-revalidate=604800"
+	default:
+		return "no-cache"
 	}
 }
 
