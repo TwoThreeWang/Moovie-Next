@@ -146,7 +146,7 @@ CDN 需要设置以下规则（具体选项名取决于提供商）：
 3. **账户 ID**：Cloudflare 后台 → 选这个域名 → 概述页右侧 API 一栏里的“账户 ID”（Account ID）。
 4. **GitHub 仓库 Secrets**：仓库 → Settings → Secrets and variables → Actions → New repository secret，加三项：`CLOUDFLARE_API_TOKEN`（第 2 步的令牌）、`CLOUDFLARE_ACCOUNT_ID`（第 3 步）、`RELAY_SECRET`（第 1 步的密钥，和服务器的一样）。
 5. **部署**：仓库 → Actions → 片源转发 Worker → Run workflow。以后改了 `edge/relay/` 推到 main 会自动部署。三项 Secrets 缺任何一项时只跑测试、不部署。
-6. **免费额度用完时放行**：Workers 免费版每天 10 万次请求（UTC 零点重置）。Cloudflare 后台 → Workers 和 Pages → `moovie-relay` → 设置 → 域和路由（Settings → Domains & Routes），把 `mooviebox.c2v2.com/api/relay*` 这条路由的请求限制失败模式（Request limit failure mode）设成放行（Fail open）：用完后请求就像没有 Worker 一样，直接到服务器。部署后确认一次。
+6. **失败时放行（必须改，默认是阻止）**：Workers 免费版每天 10 万次请求（UTC 零点重置）。编辑 `mooviebox.c2v2.com/api/relay*` 这条路由（Cloudflare 后台 → Workers 和 Pages → `moovie-relay` 顶部的“域”标签，或者域名下的“Workers 路由”），在“编辑路由”里把“失败模式”从默认的“失败时自动关闭（阻止）”改成“失败时自动打开（继续）”，保存。改了以后，额度用完或者 Worker 执行失败时，请求绕过 Worker 直接到服务器；不改的话，额度用完后查询会一直返回 Cloudflare 的错误页，到 UTC 零点（北京时间 8 点）才恢复。以后 Worker 重新部署后，回来确认一次这个选项没有被改回去。
 7. **确认**：登录后打开一个作品页，开发者工具里看 `/api/relay` 的响应头是 `X-Relay: edge`。第一次查询会是 `origin`（服务器发通行证），之后就是 `edge`。
 
 换域名时改 `edge/relay/wrangler.toml` 里的路由。停用：在 Cloudflare 后台删掉这条路由（或者删掉 Worker），查询马上全部回到服务器，服务器不用改；不再需要时也可以清空 `RELAY_EDGE_SECRET`。换密钥：同时改服务器 `.env` 和 GitHub 的 `RELAY_SECRET`，再手动运行一次部署；换的过程中通行证对不上，请求会交给服务器处理，不影响使用。
