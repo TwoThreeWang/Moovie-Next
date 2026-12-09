@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -510,18 +511,48 @@ func (s *Store) Search(ctx context.Context, query string, limit int) ([]Card, er
 	if normalized == "" {
 		return []Card{}, nil
 	}
-	return scanCards(s.pool.Query(ctx, `WITH hits AS (
-  SELECT a.media_id, max(CASE
+	ctx, cancel := context.WithTimeout(ctx, searchTimeout)
+	defer cancel()
+	return scanCards(s.pool.Query(ctx, searchSQL[min(utf8.RuneCountInString(normalized), 3)-1], normalized, limit))
+}
+
+// searchTimeout 是一次搜索最多等多久。正常的搜索在几十到几百毫秒；超过这个时间就放弃，
+// 免得少数慢查询占住连接池，拖慢其他页面。
+const searchTimeout = 3 * time.Second
+
+// searchSQL 按关键词长度（规范化后的字数）分三种查法。
+//
+// 别名的三字母索引要关键词至少三个字才用得上。不到三个字时，包含匹配和相似匹配只能逐行扫描整张别名表，
+// 线上搜一两个字要几秒，其中大部分时间花在逐行算相似度上；前缀匹配不受影响，仍然能用索引。所以：
+//   - 一个字：只做完全匹配和前缀匹配。包含一个字的片名成千上万，结果也没有意义；
+//   - 两个字：完全、前缀、包含匹配，不做相似匹配。两个字的片名很多，要能从"三体"搜到"我的三体"；
+//   - 三个字及以上：再加上相似匹配，容忍错字。
+var searchSQL = [3]string{
+	searchQuery(`a.normalized LIKE $1 || '%'`, `
+    WHEN a.normalized = $1 THEN 3.0
+    ELSE 2.0`),
+	searchQuery(`a.normalized LIKE '%' || $1 || '%'`, `
+    WHEN a.normalized = $1 THEN 3.0
+    WHEN a.normalized LIKE $1 || '%' THEN 2.0
+    ELSE 1.5`),
+	searchQuery(`a.normalized LIKE '%' || $1 || '%' OR a.normalized % $1`, `
     WHEN a.normalized = $1 THEN 3.0
     WHEN a.normalized LIKE $1 || '%' THEN 2.0
     WHEN a.normalized LIKE '%' || $1 || '%' THEN 1.5
-    ELSE similarity(a.normalized, $1) END) AS score
+    ELSE similarity(a.normalized, $1)`),
+}
+
+// searchQuery 拼出一种搜索语句：match 是别名的筛选条件，score 是打分的 CASE 分支。
+// 规范化后的关键词只剩字母、数字和附加符号，不会含 LIKE 的通配符 % 和 _。
+func searchQuery(match, score string) string {
+	return `WITH hits AS (
+  SELECT a.media_id, max(CASE` + score + ` END) AS score
   FROM media_aliases a
-  WHERE a.normalized LIKE '%' || $1 || '%' OR a.normalized % $1
+  WHERE ` + match + `
   GROUP BY a.media_id
 )
-SELECT `+cardColumns+` FROM hits h JOIN media m ON m.id = h.media_id
-WHERE NOT m.hidden ORDER BY h.score DESC, m.media_type = 'short', m.rating_douban DESC, m.heat DESC, m.id DESC LIMIT $2`, normalized, limit))
+SELECT ` + cardColumns + ` FROM hits h JOIN media m ON m.id = h.media_id
+WHERE NOT m.hidden ORDER BY h.score DESC, m.media_type = 'short', m.rating_douban DESC, m.heat DESC, m.id DESC LIMIT $2`
 }
 
 const briefColumns = `m.id, m.title, m.year, m.media_type, m.season, m.episode_count, m.poster`

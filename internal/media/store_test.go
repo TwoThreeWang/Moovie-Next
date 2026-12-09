@@ -122,6 +122,37 @@ func TestSearchFindsByAliasAndOrdersExactFirst(t *testing.T) {
 	}
 }
 
+// 不到三个字的关键词用不上三字母索引，查法收窄：一个字只看完全和前缀匹配，两个字再加包含匹配；
+// 三个字及以上还会做相似匹配，容忍错字。
+func TestSearchNarrowsShortKeywords(t *testing.T) {
+	store := media.NewStore(testdb.Pool(t))
+	ctx := context.Background()
+	santi := seed(t, store, "30000020", "三体", 2023, media.TypeTV)
+	mine := seed(t, store, "30000021", "我的三体", 2014, media.TypeTV)
+	thirty := seed(t, store, "30000022", "三十而已", 2020, media.TypeTV)
+	harbor := seed(t, store, "30000023", "雾港往事", 2020, media.TypeMovie)
+	ids := func(cards []media.Card) map[int64]bool {
+		found := map[int64]bool{}
+		for _, card := range cards {
+			found[card.ID] = true
+		}
+		return found
+	}
+
+	cards, err := store.Search(ctx, "三", 10)
+	if found := ids(cards); err != nil || len(cards) != 2 || !found[santi] || !found[thirty] {
+		t.Fatalf("一个字只按前缀找，应得到三体和三十而已，不含我的三体: %+v err=%v", cards, err)
+	}
+	cards, err = store.Search(ctx, "三体", 10)
+	if err != nil || len(cards) != 2 || cards[0].ID != santi || cards[1].ID != mine {
+		t.Fatalf("两个字应按包含找到我的三体，完全匹配排第一: %+v err=%v", cards, err)
+	}
+	cards, err = store.Search(ctx, "雾港往是", 10)
+	if err != nil || !ids(cards)[harbor] {
+		t.Fatalf("三个字及以上应该还能容忍错字: %+v err=%v", cards, err)
+	}
+}
+
 func TestResolve(t *testing.T) {
 	store := media.NewStore(testdb.Pool(t))
 	ctx := context.Background()
