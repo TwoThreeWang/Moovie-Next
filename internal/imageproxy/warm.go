@@ -20,6 +20,8 @@ func WarmSource(raw, purpose string) string {
 }
 
 // Warm generates only missing variants, using one source fetch and decode.
+// saveColor 不为空表示调用方还要这张海报的主色：即使各规格都已经生成过，也读一次源图来取色。
+// 有规格正在排队上传、或者上传队列满了时不取色，等下一轮，免得重复读源图。
 func (h *Handler) Warm(ctx context.Context, raw, title, purpose string, sizes []string, saveColor func(string) error) error {
 	ref := imageRef{URL: raw, Title: cleanTitle(title), Purpose: purpose}
 	source := WarmSource(raw, purpose)
@@ -27,9 +29,14 @@ func (h *Handler) Warm(ctx context.Context, raw, title, purpose string, sizes []
 		return nil
 	}
 	var missing []string
+	busy := false
 	for _, size := range sizes {
 		key := variantKey(source, size)
-		if variantWidth(size) == 0 || !h.Mirror.accepting(key) {
+		if variantWidth(size) == 0 {
+			continue
+		}
+		if !h.Mirror.accepting(key) {
+			busy = busy || h.Mirror.busy(key)
 			continue
 		}
 		_, found, err := h.Mirror.Lookup(ctx, key)
@@ -40,7 +47,7 @@ func (h *Handler) Warm(ctx context.Context, raw, title, purpose string, sizes []
 			missing = append(missing, size)
 		}
 	}
-	if len(missing) == 0 {
+	if len(missing) == 0 && (saveColor == nil || busy) {
 		return nil
 	}
 	budget := &reservation{memory: h.memory, ctx: ctx}

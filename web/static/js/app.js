@@ -426,9 +426,10 @@ const shimmerIO = 'IntersectionObserver' in window && new IntersectionObserver((
   for (const entry of entries) entry.target.classList.toggle('in-view', entry.isIntersecting);
 });
 function shimmer(root) {
-  for (const image of $$('.card-art > img', root)) {
+  // 普通海报卡的图片包在 <picture> 里（按屏幕挑规格），横版卡直接是 <img>，两种都要找到
+  for (const image of $$('.card-art img', root)) {
     if (image.complete) continue; // 已经加载完；失败的已经被换成了默认图（见 modules.go 的 imageGuard）
-    const art = image.parentElement;
+    const art = image.closest('.card-art');
     art.classList.add('is-loading');
     if (shimmerIO) shimmerIO.observe(art);
     else art.classList.add('in-view');

@@ -34,10 +34,11 @@ func (a *App) warmImages(ctx context.Context, _ jobs.Job) error {
 
 	type target struct {
 		raw, title, purpose string
-		colors              map[string][]int64
+		colors              map[string][]int64 // 还没有海报主色的作品，按海报地址分组；空表示不用取色
 	}
 	var targets []*target
 	bySource := map[string]*target{}
+	var needColor map[int64]bool
 	add := func(raw, title, purpose string, mediaID int64) {
 		source := imageproxy.WarmSource(raw, purpose)
 		if source == "" {
@@ -49,17 +50,27 @@ func (a *App) warmImages(ctx context.Context, _ jobs.Job) error {
 			bySource[source] = t
 			targets = append(targets, t)
 		}
-		if purpose == "poster" {
+		if purpose == "poster" && needColor[mediaID] {
 			t.colors[raw] = append(t.colors[raw], mediaID)
 		}
 	}
 	var charts [][]media.Card
+	var ids []int64
 	for _, kind := range append(slices.Clone(ingest.ChartKinds), ingest.ChartShortHot) {
 		cards, err := a.Media.Chart(ctx, kind, 6)
 		if err != nil {
 			return err
 		}
 		charts = append(charts, cards)
+		for _, card := range cards {
+			ids = append(ids, card.ID)
+		}
+	}
+	// 只给还没有主色的海报取色：各规格都已经生成过（比如先被访客看过）的海报，也要补上主色，
+	// 而已经有主色的不用每小时重读一遍源图。
+	needColor, err := a.Media.WithoutPosterColor(ctx, ids)
+	if err != nil {
+		return err
 	}
 	for rank := range 6 {
 		for _, chart := range charts {
@@ -78,10 +89,11 @@ func (a *App) warmImages(ctx context.Context, _ jobs.Job) error {
 			return ctx.Err()
 		}
 		sizes := []string{"card", "thumb", "hero", "display"}
+		if target.purpose != "poster" {
+			sizes = sizes[1:] // card 是海报卡片专用的规格
+		}
 		var saveColor func(string) error
-		if len(target.colors) == 0 {
-			sizes = sizes[1:]
-		} else {
+		if len(target.colors) > 0 {
 			saveColor = func(tint string) error {
 				for poster, ids := range target.colors {
 					if err := a.Media.RecordPosterColor(ctx, ids, poster, tint); err != nil {

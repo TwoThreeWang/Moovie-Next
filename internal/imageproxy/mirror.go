@@ -117,6 +117,13 @@ func (m *Mirror) staged(raw string) []byte {
 	return m.active[raw]
 }
 
+// busy 表示这个键正在排队或上传，或者上传队列已满。和 accepting 不同，刚上传完、还在冷却期的键不算忙。
+func (m *Mirror) busy(raw string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.active[raw] != nil || m.pendingBytes >= maxPendingBytes
+}
+
 func (m *Mirror) accepting(raw string) bool {
 	key := sha256.Sum256([]byte(raw))
 	m.mu.Lock()

@@ -219,6 +219,9 @@ SELECT i, '作品' || i, 'https://image.tmdb.org/t/p/original/' || i || '.jpg', 
 	if !strings.Contains(detail.Body.String(), `style="--c:#123456"`) {
 		t.Fatal("detail must use the recorded tint")
 	}
+	if missing, err := a.Media.WithoutPosterColor(ctx, []int64{1}); err != nil || missing[1] {
+		t.Fatalf("a poster that already has a tint must not be re-read for color: %v %v", missing, err)
+	}
 	if _, err := pool.Exec(ctx, "UPDATE media SET poster=$1 WHERE id=1", raw+"2.jpg"); err != nil {
 		t.Fatal(err)
 	}
@@ -228,5 +231,8 @@ SELECT i, '作品' || i, 'https://image.tmdb.org/t/p/original/' || i || '.jpg', 
 	m, err := a.Media.Get(ctx, 1)
 	if err != nil || m.PosterColor != "" {
 		t.Fatalf("poster replacement should clear color: %q, %v", m.PosterColor, err)
+	}
+	if missing, err := a.Media.WithoutPosterColor(ctx, []int64{1}); err != nil || !missing[1] {
+		t.Fatalf("a replaced poster without a tint must be warmed for color again: %v %v", missing, err)
 	}
 }

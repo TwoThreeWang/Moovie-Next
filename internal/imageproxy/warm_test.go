@@ -156,6 +156,15 @@ DROP FUNCTION test_fail_mirror_write(); DROP SEQUENCE test_mirror_write`); err !
 			t.Fatalf("key %q: %#v present=%v err=%v", key, record, found, err)
 		}
 	}
+	// 各规格都已经有了：不要主色时什么都不读；还要主色时（比如海报先被访客看过、规格早就生成了）读一次源图取色。
+	reads := oldReads.Load()
+	if err := h.Warm(ctx, raw, "片名", "poster", []string{"card", "thumb"}, nil); err != nil || oldReads.Load() != reads {
+		t.Fatalf("variants present and no color wanted must not read the source: %v reads %d→%d", err, reads, oldReads.Load())
+	}
+	if err := warm(ctx); err != nil || colorWrites != 2 || oldReads.Load() != reads+1 || len(m.pending) != 0 {
+		t.Fatalf("color still wanted should read the source once and queue nothing: %v colors=%d reads %d→%d pending=%d",
+			err, colorWrites, reads, oldReads.Load(), len(m.pending))
+	}
 	if res := fetchImage(r, link, nil); res.Code != 200 || res.Header().Get("X-Image-From") != "telegram" ||
 		!bytes.Equal(res.Body.Bytes(), files["returned-1"]) {
 		t.Fatalf("v2 hit: %d %v", res.Code, res.Header())

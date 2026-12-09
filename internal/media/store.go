@@ -641,6 +641,23 @@ func (s *Store) Chart(ctx context.Context, kind string, limit int) ([]Card, erro
 WHERE c.kind = $1 AND NOT m.hidden AND m.title <> '' ORDER BY c.rank LIMIT $2`, kind, limit))
 }
 
+// WithoutPosterColor 从 ids 里挑出有海报、但还没有海报主色的作品。
+func (s *Store) WithoutPosterColor(ctx context.Context, ids []int64) (map[int64]bool, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM media WHERE id = ANY($1) AND poster <> '' AND poster_color = ''`, ids)
+	if err != nil {
+		return nil, err
+	}
+	ids, err = pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, err
+	}
+	missing := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		missing[id] = true
+	}
+	return missing, nil
+}
+
 // RecordPosterColor applies a sampled color only to the same current poster.
 func (s *Store) RecordPosterColor(ctx context.Context, ids []int64, poster, color string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE media SET poster_color = $3
