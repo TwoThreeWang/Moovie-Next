@@ -76,8 +76,6 @@ type Config struct {
 	TVVersionFile    string // 电视版最新安装包的说明文件（JSON），见 internal/app/tv_update.go
 	// 只信任这些地址发来的 X-Forwarded-For / X-Forwarded-Proto（反向代理所在的地址或网段）
 	TrustedProxies []string
-	// 边缘转发（Cloudflare Worker，见 edge/relay）通行证的签名密钥，和 Worker 的 RELAY_SECRET 相同。空表示不启用
-	RelayEdgeSecret string
 }
 
 // Dev 表示是否是开发环境。
@@ -128,8 +126,7 @@ func Load() (Config, error) {
 		DanmuBase:      strings.TrimRight(get("DANMU_API_BASE", ""), "/"),
 		TVVersionFile:  get("TV_VERSION_FILE", "data/tv-version.json"),
 		// 默认只信任本机和内网：反向代理一般就在这些地址；外面直接连进来的请求，伪造的转发头不算数。
-		TrustedProxies:  strings.Split(get("TRUSTED_PROXIES", "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"), ","),
-		RelayEdgeSecret: get("RELAY_EDGE_SECRET", ""),
+		TrustedProxies: strings.Split(get("TRUSTED_PROXIES", "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"), ","),
 	}
 	if cfg.ContactEmail == "" {
 		if parsed, err := mail.ParseAddress(cfg.MailFrom); err == nil {

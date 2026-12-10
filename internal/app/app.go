@@ -467,7 +467,7 @@ func (a *App) Router() http.Handler {
 	vaultHandler.RegisterKeyring(site)
 	site.GET("/api/example-subscription", auth.Require(), a.pendingExampleSubscription) // 临时，见 example_subscription.go
 	adskip.NewHandler(a.AdSkip).Register(site)
-	relay.New().WithEdgeSecret(a.Config.RelayEdgeSecret).Register(site)
+	relay.New().Register(site)
 	danmaku.NewHandler(a.Danmaku).Register(site)
 
 	admin := member.Group("/admin", auth.RequireAdmin())

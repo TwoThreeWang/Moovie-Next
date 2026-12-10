@@ -111,7 +111,7 @@ Caddy 一行就够：`moovie.example.com { reverse_proxy 127.0.0.1:5200 }`。
 | --- | --- |
 | 豆瓣、TMDB、Wikidata、AI、Telegram、作品图片 | `OUTBOUND_PROXY`（默认 `socks5://cloudflare-warp:1080`）。写成空值就直连；需要按协议区分时用 `HTTP_PROXY`、`HTTPS_PROXY` |
 | 豆瓣（配了 `DOUBAN_PROXY` 时） | 走 `DOUBAN_PROXY`，比如自建的 mihomo；`docker-compose.yml` 已让网站和 worker 加入 `mihomo_default` 网络，见 [作品资料](metadata.md#豆瓣请求节奏) |
-| 播放源查询的转发（`/api/relay`） | 直连，不走代理；只允许连公网地址。启用了边缘转发时，大部分查询由 Cloudflare Worker 在边缘直接取，不经过服务器（见下面[片源查询的边缘转发](#片源查询的边缘转发)） |
+| 播放源查询的转发（`/api/relay`） | 直连，不走代理；只允许连公网地址 |
 | 数据库、Ollama、弹幕服务、内网地址 | 直连（列在 `NO_PROXY` 里） |
 | 视频 | 不经过服务器，由用户的浏览器直接加载 |
 
@@ -132,30 +132,6 @@ CDN 需要设置以下规则（具体选项名取决于提供商）：
 修改 `APP_SECRET` 后要刷新 CDN 缓存的旧 HTML 页面，让页面引用新的签名链接；已被别人下载或被 CDN 缓存的公开图片，不会因为源站密钥变化立刻失效。
 
 检查时分别测试：正常页面图片返回 200 且可缓存；修改 `size` 或 `sig` 返回 403 / no-store；缺少 Referer 的有效签名请求返回 200；外站嵌图即使缓存命中也被 CDN 规则拦截；错误请求后再次请求有效链接仍能正常显示。用搜索引擎站长工具检查页面渲染和图片抓取。这里仅提供配置要求，应用更新不会自动修改 CDN 设置。
-
-## 片源查询的边缘转发
-
-可选。网页查资源站要经过 `/api/relay`（大多数资源站不允许跨域）。服务器离用户远时，每次查询都要绕到服务器再去资源站。`edge/relay/` 是一个 Cloudflare Worker，挂在网站域名的 `/api/relay` 路径上，在离用户最近的 Cloudflare 机房直接去资源站取；页面上的代码不用改。规则和服务器的转发一样，说明见 `edge/relay/src/relay.js` 开头。
-
-拿不准的请求它一律原样交给服务器处理，所以开没开、有没有出问题，查询都照常进行：没有通行证、通行证快过期或和登录凭证对不上（服务器检查登录后补发）、目标是 IP 地址、内网主机名或非标准端口、Worker 还没有密钥、Worker 自己出错。在浏览器开发者工具里看 `/api/relay` 的响应头 `X-Relay`：`edge` 是 Worker 转发的，`origin` 是服务器转发的。
-
-部署由 GitHub Actions 完成（`.github/workflows/edge-relay.yml`），本机不需要装任何东西。第一次配置：
-
-1. **生成密钥**：`openssl rand -hex 32`。服务器 `.env` 里写 `RELAY_EDGE_SECRET=<密钥>`，然后 `./build.sh`。服务器从这时开始在转发查询时下发通行证（只发给 `/api/relay`，有效 6 小时，脚本读不到）。
-2. **Cloudflare API 令牌**：Cloudflare 后台 → 右上角头像 → 我的个人资料 → API 令牌（My Profile → API Tokens）→ 创建令牌 → 选“编辑 Cloudflare Workers”（Edit Cloudflare Workers）模板；账户资源选你的账户，区域资源选网站所在的域名（比如 `c2v2.com`）。创建后复制令牌（只显示一次）。
-3. **账户 ID**：Cloudflare 后台 → 选这个域名 → 概述页右侧 API 一栏里的“账户 ID”（Account ID）。
-4. **GitHub 仓库 Secrets**：仓库 → Settings → Secrets and variables → Actions → New repository secret，加三项：`CLOUDFLARE_API_TOKEN`（第 2 步的令牌）、`CLOUDFLARE_ACCOUNT_ID`（第 3 步）、`RELAY_SECRET`（第 1 步的密钥，和服务器的一样）。
-5. **部署**：仓库 → Actions → 片源转发 Worker → Run workflow。以后改了 `edge/relay/` 推到 main 会自动部署。三项 Secrets 缺任何一项时只跑测试、不部署。
-6. **失败时放行（必须改，默认是阻止）**：Workers 免费版每天 10 万次请求（UTC 零点重置）。编辑 `mooviebox.c2v2.com/api/relay*` 这条路由（Cloudflare 后台 → Workers 和 Pages → `moovie-relay` 顶部的“域”标签，或者域名下的“Workers 路由”），在“编辑路由”里把“失败模式”从默认的“失败时自动关闭（阻止）”改成“失败时自动打开（继续）”，保存。改了以后，额度用完或者 Worker 执行失败时，请求绕过 Worker 直接到服务器；不改的话，额度用完后查询会一直返回 Cloudflare 的错误页，到 UTC 零点（北京时间 8 点）才恢复。以后 Worker 重新部署后，回来确认一次这个选项没有被改回去。
-7. **确认**：登录后打开一个作品页，开发者工具里看 `/api/relay` 的响应头是 `X-Relay: edge`。第一次查询会是 `origin`（服务器发通行证），之后就是 `edge`。
-
-换域名时改 `edge/relay/wrangler.toml` 里的路由。停用：在 Cloudflare 后台删掉这条路由（或者删掉 Worker），查询马上全部回到服务器，服务器不用改；不再需要时也可以清空 `RELAY_EDGE_SECRET`。换密钥：同时改服务器 `.env` 和 GitHub 的 `RELAY_SECRET`，再手动运行一次部署；换的过程中通行证对不上，请求会交给服务器处理，不影响使用。
-
-注意：
-
-- 通行证绑定登录凭证：退出登录、重新登录或者换账号后，旧通行证在边缘马上失效。但 Worker 不查数据库，账号被封、改了密码这类只在服务器上生效的变化，已经发出的通行证最多还能用 6 小时，能做的也只是转发公开的文本查询。
-- 边缘没有按账号限流（服务器的转发是每个账号每分钟 300 次）。有人大量刷的话，最多是提前用完当天的免费额度，之后按第 6 步回到服务器，由服务器限流。
-- 资源站看到的是 Cloudflare 的地址。个别资源站不接受 Cloudflare 的请求时，这个源在边缘会查询失败；这种情况多了可以停用边缘转发。
 
 ## 资源
 
