@@ -70,9 +70,10 @@ const view = {
   probing: '',        // 正在试下的源
   probed: false,      // 试下已经做完
   round: 0,           // 第几次查询（点"重新查询"加一，丢掉上一次迟到的检查结果）
+  force: false,
 };
 const run = lines.queue(6);
-let probeController = null;
+let probeController = null, queryController = null;
 
 /** 一个源排序和显示用的信息：取它几条线路里最好的那条。 */
 function entryInfo(entry) {
@@ -154,7 +155,8 @@ async function probeTop() {
   if (tried && round === view.round) rank();
 }
 // 离开页面：停止试下；检查结果和测到的速度立即存下来，进播放页直接用
-addEventListener('pagehide', () => { probeController?.abort(); lines.flush(); });
+addEventListener('pagehide', () => { queryController?.abort(); probeController?.abort(); lines.flush(); });
+addEventListener('pageshow', (event) => { if (event.persisted && !view.done) start(view.force); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) lines.flush(); }); // 切到后台：手机上之后可能直接被关掉
 
 // ---------- 显示 ----------
@@ -268,7 +270,12 @@ function onUpdate(result, { done }) {
 }
 
 async function start(force = false) {
+  queryController?.abort();
+  probeController?.abort();
+  const round = ++view.round;
+  view.force = force;
   const subscription = await sources.getSubscription();
+  if (round !== view.round) return;
   if (!subscription) {
     status.textContent = '';
     list.replaceChildren(h('div', { class: 'src-empty' },
@@ -276,17 +283,23 @@ async function start(force = false) {
       h('a', { class: 'btn btn-glass', href: '/settings#sources', text: '去设置播放源' })));
     return;
   }
-  probeController?.abort();
-  Object.assign(view, { entries: [], done: false, ranked: null, probing: '', probed: false, pending: 0, round: view.round + 1 });
+  const controller = new AbortController();
+  queryController = controller;
+  Object.assign(view, { entries: [], done: false, ranked: null, probing: '', probed: false, pending: 0 });
   view.order.clear();
   view.started.clear();
   status.textContent = '正在查询…';
   list.replaceChildren(h('p', { class: 'hint', text: '正在查询你的播放源…' }));
   await lines.ready;
+  if (round !== view.round || controller.signal.aborted) return;
   try {
-    await sources.findForMedia(media, { onUpdate, force });
-  } catch {
-    status.textContent = '查询失败';
+    await sources.findForMedia(media, {
+      onUpdate,
+      force,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (round === view.round && error?.name !== 'AbortError') status.textContent = '查询失败';
   }
 }
 

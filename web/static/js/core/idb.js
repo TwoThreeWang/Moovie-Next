@@ -32,6 +32,37 @@ export const get = (store, key) => run(store, 'readonly', (s) => (s ? s.get(key)
 export const set = (store, key, value) => run(store, 'readwrite', (s) => (s ? s.put(value, key) : void memory[store].set(key, value)));
 export const del = (store, key) => run(store, 'readwrite', (s) => (s ? s.delete(key) : void memory[store].delete(key)));
 
+/** 在同一个 kv 写事务里取值并更新。change 同步返回待写入的键值对，值为 undefined 时删除该键。 */
+export async function updateKV(keys, change) {
+  const db = await open();
+  const changes = (values) => Object.entries(change(...values) ?? {});
+  if (!db) {
+    for (const [key, value] of changes(keys.map((key) => structuredClone(memory.kv.get(key))))) {
+      if (value === undefined) memory.kv.delete(key); else memory.kv.set(key, value);
+    }
+    return;
+  }
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('kv', 'readwrite');
+    const store = tx.objectStore('kv');
+    const reads = keys.map((key) => store.get(key));
+    let failure;
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(failure ?? tx.error);
+    const commit = () => {
+      try {
+        for (const [key, value] of changes(reads.map((request) => request.result))) {
+          if (value === undefined) store.delete(key); else store.put(value, key);
+        }
+      } catch (error) {
+        failure = error;
+        tx.abort();
+      }
+    };
+    if (reads.length) reads.at(-1).onsuccess = commit; else commit();
+  });
+}
+
 /** 返回 key 以 prefix 开头的所有条目：[{ key, value }]。 */
 export async function entries(store, prefix = '') {
   const db = await open();

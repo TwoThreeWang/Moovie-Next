@@ -84,6 +84,9 @@ const state = {
   switched: false,  // 是否换过源（换源后往回倒几秒）
   cast: false,      // 安卓投屏中（或正在准备）：不用 hls.js，让浏览器直接播放地址，见"投屏"一节
   castSwitched: false, // 为了投屏从 hls.js 换成了直接播放，结束后要换回去
+  autoRequeried: false,
+  queryDone: false,
+  queryController: null,
 };
 
 function showMessage(...children) {
@@ -229,7 +232,7 @@ function renderEpisodes() {
 
 // ---------- 找源 ----------
 
-const optionKey = (option) => option.key + '|' + option.line;
+const optionKey = (option) => JSON.stringify([option.key, option.line, option.url]);
 
 function buildOptions() {
   const previous = new Map(state.options.map((o) => [optionKey(o), o]));
@@ -248,9 +251,15 @@ function buildOptions() {
       }
     }
   }
-  const current = state.options[state.current];
+  const current = state.started ? state.options[state.current] : null;
+  let index = current ? options.findIndex((o) => optionKey(o) === optionKey(current)) : -1;
+  if (current && index < 0) {
+    current.retained = true; // 查询结果已移除这条地址，保留到当前播放结束或切线
+    index = options.length;
+    options.push(current);
+  }
   state.options = options;
-  state.current = current ? options.findIndex((o) => optionKey(o) === optionKey(current)) : -1;
+  state.current = index;
   rankOptions();
 }
 
@@ -275,6 +284,13 @@ function rankOptions() {
   const current = state.options[state.current];
   state.options.sort((a, b) => compareLines(lineInfo(a), lineInfo(b)));
   state.current = current ? state.options.indexOf(current) : -1;
+}
+
+function selectOption(option) {
+  const current = state.options[state.current];
+  if (current?.retained && current !== option) state.options.splice(state.current, 1);
+  state.current = option ? state.options.indexOf(option) : -1;
+  renderOptions();
 }
 
 function renderOptions() {
@@ -352,18 +368,36 @@ function pickStart(done) {
   return best;
 }
 
+function hasPlayableEpisode(entries) {
+  const ok = entries.filter((e) => e.status === 'ok');
+  if (!ok.length) return false;
+  if (state.isShow) {
+    assignIssues(ok.flatMap((e) => e.item.lines));
+    const codes = ok.flatMap((e) => e.item.lines.flatMap((l) => l.episodes.map((ep) => ep.issue))).filter((c) => c != null);
+    const target = state.episode % 100 === 0 ? resolveIssue(state.episode, codes) : state.episode;
+    return ok.some((e) => e.item.lines.some((l) => findEpisode(l, target, false, 'issue')));
+  }
+  return ok.some((e) => e.item.lines.some((l) => findEpisode(l, state.episode, state.isMovie, 'number')));
+}
+
 function onEntries(result, { done }) {
   state.entries = result.entries;
+  state.queryDone = !!done;
   alignIssues();
   buildOptions();
   renderOptions();
   renderEpisodes();
   scheduleChecks();
+  if (done) clearTimeout(state.startWait);
   const index = pickStart(done);
   if (index >= 0) playOption(index);
   if (!done) { srcStatus.textContent = '正在查询…'; return; }
   srcStatus.textContent = state.options.length > 1 ? '按速度排序，播放失败会自动换下一个' : state.options.length ? '播放失败会自动切换到下一个' : '';
-  if (state.options.length || state.started) return;
+  if (state.started) return;
+  if (state.options.length) {
+    if (!state.options.some((o) => o.unsure)) finishExhausted();
+    return;
+  }
   const found = state.entries.some((e) => e.status === 'ok');
   const hidden = state.entries.some((e) => e.hidden); // 只有预告片或枪版，见 match.js 的 incompleteKind
   showMessage(h('p', { text: found ? `你的源里没有${episodeName(state.episode)}。` : hidden ? '你的源里目前只有预告片或枪版（已隐藏），还没有正片。' : '你的源里没有找到这部作品。' }),
@@ -372,8 +406,13 @@ function onEntries(result, { done }) {
 }
 
 async function findSources(force = false) {
+  state.queryController?.abort();
+  state.queryController = new AbortController();
+  const { signal } = state.queryController;
+  if (force) state.autoRequeried = true;
   // 重新查询：开播前"再等一会儿看有没有更快的"重新计时
   state.firstOptionsAt = 0;
+  state.queryDone = false;
   clearTimeout(state.startWait);
   if (state.manual) {
     state.options = [{ key: 'manual', name: '你的链接', line: '', url: state.manual.url, insecure: state.manual.insecure, ms: 0 }];
@@ -382,28 +421,39 @@ async function findSources(force = false) {
     playOption(0);
     return;
   }
-  if (!(await sources.getSubscription())) {
+  const subscription = await sources.getSubscription();
+  if (signal.aborted) return;
+  if (!subscription) {
     showMessage(h('p', { text: '还没有设置播放源。本站只提供播放器，视频来源需要你自己配置。' }), h('a', { class: 'btn btn-primary', href: '/settings#sources', text: '去设置播放源' }));
     return;
   }
   vp.classList.add('is-loading');
   if (!local) {
-    await sources.findForMedia(state.media, { onUpdate: onEntries, force });
+    await sources.findForMedia(state.media, {
+      onUpdate: onEntries,
+      force,
+      signal,
+      freshMs: sources.PLAY_FRESH,
+      preferred: state.explicit || state.preferred,
+      hasPlayable: hasPlayableEpisode,
+    });
     return;
   }
   // 没有元数据的作品：先查当初找到它的那个源；那里找不到了，再去其他源找同名的同一部。
-  const list = await sources.getSources();
+  const list = await sources.getSources({ bypassCooldown: true });
+  if (signal.aborted) return;
   const original = list.find((s) => s.key === state.media.source);
   const entries = [];
   if (original) {
     const entry = { key: original.key, name: original.name, status: 'none', ms: 0, item: null };
     try {
-      const { items, ms } = await sources.querySource(original, state.media.title);
+      const { items, ms } = await sources.querySource(original, state.media.title, { fresh: force, signal });
       entry.ms = ms;
       const item = items.find((i) => i.vodId === state.media.vodId) ?? items.find((i) => normalizeTitle(i.name) === normalizeTitle(state.media.title))
         ?? bestMatch({ ...state.media, type: state.isMovie ? 'movie' : 'tv' }, items)?.item;
       if (item) { entry.status = 'ok'; entry.item = item; }
     } catch { entry.status = 'error'; }
+    if (signal.aborted) return;
     entries.push(entry);
   }
   const playable = entries.some((e) => e.status === 'ok' && e.item.lines.some((line) => findEpisode(line, state.episode, state.isMovie)));
@@ -411,16 +461,18 @@ async function findSources(force = false) {
     onEntries({ entries }, { done: true });
     return;
   }
-  await searchOthers(list, entries, original ? '原来的源里找不到这部了' : '找到这部作品的那个源已经不在你的订阅里了');
+  await searchOthers(list, entries, original ? '原来的源里找不到这部了' : '找到这部作品的那个源已经不在你的订阅里了', { fresh: force });
 }
 
 /**
  * 没有元数据的作品：在原来那个源以外的源里找同一部（规则见 sameWork）。
  * 年份能对上的自动换过去；对不上号的只列出来。换过去之后，观看记录会跟着新的源走。
  */
-async function searchOthers(list, entries, reason) {
+async function searchOthers(list, entries, reason, { fresh = false } = {}) {
   state.fallback = true;
+  const { signal } = state.queryController;
   const others = list.filter((source) => source.key !== state.media.source);
+  if (others.length) state.queryDone = false;
   srcStatus.textContent = reason + '，正在其他源里找…';
   if (!others.length) {
     onEntries({ entries }, { done: true });
@@ -431,11 +483,12 @@ async function searchOthers(list, entries, reason) {
   await Promise.all(others.map(async (source) => {
     const entry = { key: source.key, name: source.name, status: 'none', ms: 0, item: null, other: true, sure: false };
     try {
-      const { items, ms } = await sources.querySource(source, state.media.title);
+      const { items, ms } = await sources.querySource(source, state.media.title, { fresh, signal });
       entry.ms = ms;
       const found = sameWork(media, items);
       if (found) { entry.status = 'ok'; entry.item = found.item; entry.sure = found.sure; }
     } catch { entry.status = 'error'; }
+    if (signal.aborted) return;
     entries.push(entry);
     // 确定的排前面，再按速度
     entries.sort((a, b) => (b.status === 'ok') - (a.status === 'ok') || (b.sure === true) - (a.sure === true) || a.ms - b.ms);
@@ -443,7 +496,7 @@ async function searchOthers(list, entries, reason) {
     onEntries({ entries: [...entries] }, { done: ++finished === others.length });
     if (!wasStarted && state.started) toast(`${reason}，已换到「${state.options[state.current]?.name}」上的同名作品。不是同一部的话，在下面换一个。`);
   }));
-  if (!state.started && state.options.length) {
+  if (!signal.aborted && !state.started && state.options.length) {
     showMessage(h('p', { text: reason + '。其他源里有同名的作品，但没法确认是不是同一部（资源站没写年份），请在下面的「来源」里选一个。' }));
     srcStatus.textContent = '同名作品，请确认后再播放';
   }
@@ -521,10 +574,11 @@ function attachHls(url) {
     onRefused: (host, persistent) => { if (persistent) lines.blockParallel(host); },
   });
   prefetcher = pf;
-  hls = new window.Hls({ ...HLS_CONFIG, pLoader: playlistObserver((text, finalURL, level) => analyzePlaylist(text, finalURL, level, token)), fLoader: prefetcher.loader(window.Hls.DefaultConfig.loader) });
-  prefetcher.attach(hls);
+  const player = hls = new window.Hls({ ...HLS_CONFIG, pLoader: playlistObserver((text, finalURL, level) => analyzePlaylist(text, finalURL, level, token)), fLoader: pf.loader(window.Hls.DefaultConfig.loader) });
+  pf.attach(player);
   let networkRetries = 0, mediaRecoveries = 0;
-  hls.on(window.Hls.Events.ERROR, (_, data) => {
+  player.on(window.Hls.Events.ERROR, (_, data) => {
+    if (hls !== player) return;
     // 分片出错：这条线路先退回一段一段下，免得同时下的请求挤占名额
     if (data.details === window.Hls.ErrorDetails.FRAG_LOAD_ERROR || data.details === window.Hls.ErrorDetails.FRAG_LOAD_TIMEOUT) pf.disable();
     if (!data.fatal) return;
@@ -535,53 +589,70 @@ function attachHls(url) {
     // 网络错误：重新拉流，最多 3 次（加载成功一个分片就清零）
     if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && networkRetries < 3) {
       networkRetries++;
-      setTimeout(() => hls?.startLoad(), 500 * networkRetries);
+      setTimeout(() => { if (hls === player) player.startLoad(); }, 500 * networkRetries);
       return;
     }
     // 解码错误：先让 hls.js 自己恢复；第二次连音频编码一起换
     if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
       mediaRecoveries++;
-      if (mediaRecoveries === 2) hls.swapAudioCodec();
-      hls.recoverMediaError();
+      if (mediaRecoveries === 2) player.swapAudioCodec();
+      player.recoverMediaError();
       return;
     }
     retryNative('线路出错');
   });
-  hls.on(window.Hls.Events.FRAG_LOADED, () => {
+  player.on(window.Hls.Events.FRAG_LOADED, () => {
+    if (hls !== player) return;
     networkRetries = 0;
     applyBufferTarget();
     checkLineSpeed();
     recordLine();
   });
   // 清单拿到了说明线路是通的，给第一个分片再留 15 秒，慢的源不至于还没开播就被换掉
-  hls.on(window.Hls.Events.MANIFEST_PARSED, () => { clearTimeout(startTimer); startTimer = setTimeout(() => failover('超时'), 15000); });
-  hls.on(window.Hls.Events.LEVEL_SWITCHED, (_, data) => {
+  player.on(window.Hls.Events.MANIFEST_PARSED, () => {
+    if (hls !== player) return;
+    clearTimeout(startTimer);
+    startTimer = setTimeout(() => failover('超时'), 15000);
+  });
+  player.on(window.Hls.Events.LEVEL_SWITCHED, (_, data) => {
+    if (hls !== player) return;
     ads.level = data.level;
     if (ads.levels.has(data.level)) ads.candidates = ads.levels.get(data.level);
   });
-  hls.loadSource(url);
-  hls.attachMedia(v);
+  player.loadSource(url);
+  player.attachMedia(v);
+}
+
+function detachPlayer() {
+  clearTimeout(startTimer);
+  prefetcher?.disable();
+  prefetcher = null;
+  const player = hls;
+  hls = null;
+  if (player) {
+    player.destroy();
+  } else if (v.hasAttribute('src')) {
+    v.removeAttribute('src');
+    v.load(); // 取消旧的原生请求，再等新线路的播放组件
+  }
 }
 
 async function playOption(index, { keepTime = false } = {}) {
   const option = state.options[index];
   if (!option) return;
+  clearTimeout(state.startWait);
   if (keepTime && v.currentTime > 0) { state.resume = Math.max(0, v.currentTime - 5); state.switched = true; }
+  const autoplay = !v.paused || state.switched || state.autoplay !== false;
+  detachPlayer();
   resetLine(option.url); // 先记下上一条线路量到的速度，下面的列表就能显示出来
   state.started = true;
-  state.current = index;
-  renderOptions();
+  selectOption(option);
   message.hidden = true;
   vp.classList.add('is-loading');
   resetAds();
-  prefetcher?.disable(); // 作废上一条线路提前下的，包括还在等着开始的
-  prefetcher = null;
-  hls?.destroy();
-  hls = null;
-  clearTimeout(startTimer);
+  const token = ads.token;
   // HTTP 地址浏览器不让播：有些 CDN 两种协议都支持，换成 HTTPS 试一次。
   const url = option.insecure ? option.url.replace(/^http:/, 'https:') : option.url;
-  const autoplay = !v.paused || state.switched || state.autoplay !== false;
   startTimer = setTimeout(() => failover('超时'), 15000);
   v.preload = 'metadata';
   if (/\.mp4(\?|#|$)/i.test(url) || useNative(option, url) || state.cast) {
@@ -589,7 +660,11 @@ async function playOption(index, { keepTime = false } = {}) {
   } else {
     try {
       await loadHls();
-    } catch { return showMessage(h('p', { text: '播放组件加载失败，请刷新重试。' })); }
+    } catch {
+      if (state.started && token === ads.token) showMessage(h('p', { text: '播放组件加载失败，请刷新重试。' }));
+      return;
+    }
+    if (!state.started || token !== ads.token) return;
     if (window.Hls?.isSupported()) {
       attachHls(url);
     } else if (v.canPlayType('application/vnd.apple.mpegurl')) {
@@ -633,36 +708,60 @@ function retryNative(reason) {
   failover(reason);
 }
 
+function stopPlayback() {
+  state.started = false;
+  detachPlayer();
+  resetLine();
+  selectOption(null);
+}
+
+function finishExhausted() {
+  stopPlayback();
+  if (!local && state.queryDone && !state.autoRequeried) {
+    state.failed.clear();
+    showHint('线路不可用，正在重新查询…', 2000);
+    findSources(true);
+    return;
+  }
+  const http = state.options.length > 0 && state.options.every((o) => o.insecure);
+  showMessage(h('p', { text: http ? '这一集只有 HTTP 地址，浏览器不允许在 HTTPS 页面里播放。' : '这一集在你的源里都没能播放。' }),
+    h('button', { class: 'btn btn-glass', type: 'button', text: '重新查询', onclick: () => { state.failed.clear(); message.hidden = true; findSources(true); } }));
+}
+
 function failover(reason) {
-  clearTimeout(startTimer);
   const option = state.options[state.current];
-  if (!option || state.failed.has(option.url)) return;
-  state.failed.add(option.url);
+  if (!option || state.failed.has(line.url)) return;
+  clearTimeout(startTimer);
+  state.failed.add(line.url);
   // 按排好的顺序往下换，先跳过检查判成播不了的
-  const candidates = state.options.map((o, i) => [o, i]).filter(([o]) => !state.failed.has(o.url) && !o.unsure);
-  const next = (candidates.find(([o]) => !isDead(o)) ?? candidates[0])?.[1] ?? -1;
+  const candidates = state.options.filter((o) => !state.failed.has(o.url) && !o.unsure);
+  const next = state.options.indexOf(candidates.find((o) => !isDead(o)) ?? candidates[0]);
   if (next < 0 && local && !state.fallback) {
     // 原来那个源的地址都播不了（比如视频被删了）：去其他源找同一部
-    renderOptions();
-    hls?.destroy(); hls = null;
-    state.started = false;
-    sources.getSources().then((list) => searchOthers(list, state.entries.filter((e) => !e.other), `「${option.name}」上的视频播放不了`));
+    stopPlayback();
+    const { signal } = state.queryController;
+    sources.getSources().then((list) => {
+      if (!signal.aborted) searchOthers(list, state.entries.filter((e) => !e.other), `「${option.name}」上的视频播放不了`);
+    });
     return;
   }
   if (next < 0 && manual) {
-    hls?.destroy(); hls = null;
+    stopPlayback();
     showMessage(h('p', { text: option.insecure
       ? '这是 HTTP 链接，浏览器不允许在 HTTPS 页面里播放。换成 HTTPS 地址再试试。'
       : '这个链接播放不了：可能已经过期，或者对方的服务器不允许在其他网站播放。' }),
     h('button', { class: 'btn btn-glass', type: 'button', text: '重试', onclick: () => openLink(option.url) }));
     return;
   }
+  if (next < 0 && !state.queryDone) {
+    stopPlayback();
+    state.autoplay = true;
+    vp.classList.add('is-loading');
+    showHint(`${option.name}${reason}，正在等待其他源…`, 2000);
+    return;
+  }
   if (next < 0) {
-    renderOptions();
-    hls?.destroy(); hls = null;
-    const http = state.options.every((o) => o.insecure);
-    showMessage(h('p', { text: http ? '这一集只有 HTTP 地址，浏览器不允许在 HTTPS 页面里播放。' : '这一集在你的源里都没能播放。' }),
-      h('button', { class: 'btn btn-glass', type: 'button', text: '重新查询', onclick: () => { state.failed.clear(); state.started = false; message.hidden = true; findSources(true); } }));
+    finishExhausted();
     return;
   }
   showHint(`${option.name}${reason}，正在切换…`, 2000);
@@ -911,7 +1010,7 @@ function offerLine(option, ratio, why) {
   line.offered = option.url;
   const times = ratio / Math.max(line.meter.value, 0.1);
   adBox.replaceChildren(h('span', { text: `${why}，「${option.name} · ${option.line}」${times >= 1.5 ? `快 ${times.toFixed(1)} 倍` : '更快'}` }),
-    // 按源和线路名找：后台刷新源以后线路对象会重建，不能按对象找
+    // 后台刷新会重建线路对象，只切到测速时看到的地址。
     h('button', { type: 'button', text: '切换线路', onclick: () => {
       hideAdBox();
       const index = state.options.findIndex((o) => optionKey(o) === optionKey(option));

@@ -49,10 +49,14 @@ async function render() {
   input.value = subscription.url;
   status.textContent = `共 ${subscription.sources.length} 个源，${timeAgo(subscription.fetchedAt)}读取。`;
   const health = (await idb.get('kv', userKey('health'))) ?? {};
+  const now = Date.now();
   subscription.sources.forEach((source, index) => {
-    const stats = health[source.key];
+    const stats = health[sources.healthKey(source)];
     let state = '还没用过';
-    if (stats && stats.ok + stats.fail > 0) state = stats.ok ? `成功 ${stats.ok} 次，失败 ${stats.fail} 次，平均 ${stats.ms}ms` : `最近 ${stats.fail} 次都失败了`;
+    if (stats && stats.ok + stats.fail > 0) {
+      state = stats.ok ? `成功 ${stats.ok} 次，失败 ${stats.fail} 次，平均 ${stats.ms}ms` : `最近 ${stats.fail} 次都失败了`;
+      if (stats.until > now) state += '（已暂停）';
+    }
     const row = h('li', {}, h('b', { text: source.name }), h('span', { class: 'dim', text: new URL(source.api).hostname }),
       h('span', { class: 'state', dataset: { key: source.key }, text: state }));
     row.hidden = !expanded && index >= LIMIT;
@@ -68,12 +72,12 @@ async function render() {
 
 // 保存后顺便测一下每个源能不能连上。
 async function probe() {
-  const list = await sources.getSources();
+  const list = await sources.getSources({ bypassCooldown: true });
   await Promise.all(list.map(async (source) => {
     const cell = table.querySelector(`.state[data-key="${CSS.escape(source.key)}"]`);
     if (cell) cell.textContent = '正在测试…';
     try {
-      const { ms } = await sources.querySource(source, '的');
+      const { ms } = await sources.querySource(source, '的', { fresh: true });
       if (cell) { cell.textContent = `可用 · ${ms}ms`; cell.classList.add('ok'); }
     } catch (error) {
       const text = { timeout: '超时', network: '连不上', http: '接口返回了错误' }[error.code] ?? '出错';

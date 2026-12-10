@@ -62,6 +62,7 @@ async function searchSources(keyword) {
   const current = ++generation;
   grid.replaceChildren();
   const subscription = await sources.getSubscription();
+  if (current !== generation) return;
   if (!keyword) { section.hidden = true; return; }
   section.hidden = false;
   if (!subscription) {
@@ -69,15 +70,14 @@ async function searchSources(keyword) {
     grid.replaceChildren(h('p', { class: 'hint' }, '还没有设置播放源。', h('a', { href: '/settings#sources', text: '去设置' })));
     return;
   }
+  if (!subscription.sources?.length) { status.textContent = '订阅里没有可用的源'; return; }
   controller = new AbortController();
   status.textContent = '正在查询…';
   const seen = new Set();
-  let total = 0, answered = 0;
-  const count = (await sources.getSources()).length;
-  if (!count) { status.textContent = '订阅里没有可用的源'; return; }
-  await sources.searchAll(keyword, async ({ source, items }) => {
+  let total = 0, answered = 0, succeeded = 0;
+  const queried = await sources.searchAll(keyword, async ({ source, items, error, total: count }) => {
     if (current !== generation) return;
-    answered++;
+    if (!error) succeeded++;
     const fresh = items.filter((item) => {
       // 同一部作品在多个源里都有时只显示一次
       const key = normalizeTitle(item.name) + '|' + (item.year || '');
@@ -99,6 +99,7 @@ async function searchSources(keyword) {
           grid.append(sourceCard(item, source.name, { href: '/m/' + result.media.id }));
         } else {
           const local = await localLink(item, source);
+          if (current !== generation) return;
           if (result.status === 'ambiguous') {
             grid.append(sourceCard(item, source.name, { href: local.href, onclick: (ev) => { ev.preventDefault(); choose(item, result.options, local); } }, '需要确认'));
           } else {
@@ -108,8 +109,12 @@ async function searchSources(keyword) {
         total++;
       }
     }
-    status.textContent = answered < count ? `正在查询… ${answered}/${count}` : (total ? `${total} 个结果` : '没有结果');
+    answered++;
+    status.textContent = answered < count
+      ? `正在查询… ${answered}/${count}`
+      : total ? `${total} 个结果` : succeeded ? '没有结果' : '播放源暂时不可用，请稍后再试';
   }, { signal: controller.signal });
+  if (current === generation && queried === 0) status.textContent = '播放源暂时不可用，请稍后再试';
 }
 
 // 不边打字边查：按回车（或点最近搜索）才查。作品库由 htmx 的自定义事件 run 触发。
