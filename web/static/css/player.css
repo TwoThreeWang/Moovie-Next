@@ -48,7 +48,14 @@
 .vp-mid { display: flex; align-items: center; justify-content: center; gap: clamp(28px, 6vw, 80px); }
 .vp-big { width: clamp(56px, 6vw + 30px, 84px); height: clamp(56px, 6vw + 30px, 84px); background: rgba(255, 255, 255, .16); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
 .vp-big svg.i { width: 46%; height: 46%; fill: #fff; stroke: none; }
-.vp-jump svg.i { width: 30px; height: 30px; }
+.vp-jump { width: 46px; height: 46px; filter: drop-shadow(0 1px 3px rgba(0,0,0,.65)); }
+.vp-jump svg.i { width: 34px; height: 34px; }
+.vp-guide span { color: #fff; font-size: 13px; }
+.vp .key-help { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .vp .touch-help { display: none; }
+  .vp .key-help { display: grid; }
+}
 .vp[data-state="playing"] .i-play-on, .vp[data-state="paused"] .i-pause-on { display: none; }
 
 .vp-bottom { padding: 0 calc(var(--vp-safe-right) + 12px) var(--vp-bottom-pad) calc(var(--vp-safe-left) + 12px); }
@@ -201,8 +208,23 @@
 .vp:fullscreen { touch-action: none; }
 @media (orientation: landscape) and (max-height: 520px) { .vp { touch-action: none; } }
 .vp[data-state="paused"] .vp-dm span { animation-play-state: paused; }
-.vp[data-state="paused"] .vp-jump { opacity: 0; pointer-events: none; }
-@media (pointer: coarse) { .vp-jump { display: none; } } /* 触屏用双击两侧代替 */
+
+/* 放在播放器内部，进入全屏后也能查看和重试。 */
+.modal.vp-dialog {
+  width: min(360px, calc(100vw - 28px)); max-height: calc(100dvh - 28px);
+  padding: 14px 20px 20px; font-size: 14px; overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain;
+}
+.vp-dialog header, .vp-dialog footer { display: flex; align-items: center; justify-content: space-between; }
+.vp-dialog header { margin: 0 -8px 10px 0; }
+.vp-dialog h2 { font-size: 18px; }
+.vp-dialog h3 { margin: 16px 0 10px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 14px; }
+.vp-dialog dl { margin: 0; display: grid; grid-template-columns: auto auto; gap: 12px 8px; }
+.vp-dialog dd { margin: 0; color: var(--text-2); text-align: right; }
+.vp-dialog p { margin-top: 12px; font-size: 13px; line-height: 1.65; color: var(--text-2); }
+.vp-dialog details { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.vp-dialog summary { cursor: pointer; font-weight: 600; }
+.vp-dialog footer { gap: 10px; margin-top: 18px; }
+.vp-dialog footer button { flex: 1; padding-inline: 8px; }
 
 /* ---------- 新版新增：提示层、广告跳过、失败的线路 ---------- */
 .vp-msg { position: absolute; inset: 0; z-index: 6; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; background: rgba(10, 10, 12, .82); }
@@ -235,7 +257,7 @@
 .vp-menu .seg-mini button[aria-checked="true"]::after { content: none; }
 svg.i.flip { transform: scaleX(-1); }
 
-.vp-warn { position: absolute; z-index: 5; left: 50%; top: calc(var(--vp-safe-top) + 52px); transform: translateX(-50%); max-width: calc(100% - 24px);
+.vp-warn { position: absolute; z-index: 5; left: 50%; top: calc(var(--vp-safe-top) + 52px); transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px);
   padding: 6px 14px; border-radius: 999px; background: rgba(160, 40, 40, .82); color: #fff; font-size: 12.5px; text-align: center; pointer-events: none; }
 
 /* 锁屏（只在触屏上）：锁住后隐藏所有控件，手势失效，只留锁图标 */
@@ -263,6 +285,13 @@ svg.i.flip { transform: scaleX(-1); }
     --vp-safe-bottom: 0px;
     --vp-menu-bottom: calc(var(--vp-bottom-pad) + 38px);
   }
+  .vp-top { gap: 2px; padding-inline: 6px; }
+  .vp-mid { gap: clamp(8px, 10vw - 22px, 28px); }
+  /* 小屏只在控件收起时显示防骗提醒，避免挡住暂停和快进。 */
+  .vp:not(.is-idle) .vp-warn { visibility: hidden; }
+  .vp-warn, .vp-hint { top: calc(var(--vp-safe-top) + 10px); }
+  .vp-warn { border-radius: 12px; }
+  .vp-hint { padding: 5px 10px; font-size: 13px; }
   .vp-bottom { padding-inline: calc(var(--vp-safe-left) + 8px) calc(var(--vp-safe-right) + 8px); }
   .vp-row { gap: 1px; }
   .vp-row .vbtn { flex: 0 1 clamp(28px, 10vw, 40px); width: auto; min-width: 24px; height: 36px; }

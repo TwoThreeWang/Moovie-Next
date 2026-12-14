@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { castMode, castErrorText } from '../static/js/lib/cast.js';
+import { castMode, castErrorText, watchCastDevices } from '../static/js/lib/cast.js';
 
 const UA = {
   androidChrome: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
@@ -34,8 +34,35 @@ test('浏览器没有 Remote Playback API 时不显示', () => {
 test('投屏失败的提示', () => {
   const err = (name) => Object.assign(new Error(name), { name });
   assert.equal(castErrorText(err('NotAllowedError')), '', '用户自己关掉设备列表，不用提示');
-  assert.match(castErrorText(err('NotSupportedError')), /Chrome/);
-  assert.match(castErrorText(err('NotFoundError')), /Chrome/);
-  assert.equal(castErrorText(err('OperationError')), '');
+  assert.match(castErrorText(err('NotSupportedError')), /线路/);
+  assert.match(castErrorText(err('NotFoundError')), /未找到.*设备/);
+  assert.match(castErrorText(err('InvalidAccessError')), /选择设备/);
+  assert.match(castErrorText(err('InvalidStateError')), /浏览器/);
+  assert.match(castErrorText(err('OperationError')), /重试/);
   assert.ok(castErrorText(err('AbortError')));
+});
+
+test('等待设备时接收可用性变化，关闭面板后不再响应，即使监听 ID 晚到也释放', async () => {
+  const updates = [], cancelled = [];
+  let notify, register;
+  const stop = watchCastDevices({
+    watchAvailability(callback) {
+      notify = callback;
+      return new Promise((resolve) => { register = resolve; });
+    },
+    cancelWatchAvailability(id) { cancelled.push(id); },
+  }, (available) => updates.push(available));
+  notify(false);
+  notify(true);
+  stop();
+  notify(false);
+  register(0);
+  await Promise.resolve();
+  assert.deepEqual(updates, [false, true]);
+  assert.deepEqual(cancelled, [0]);
+});
+
+test('没有设备监听接口或浏览器拒绝监听时仍可手动选设备', () => {
+  watchCastDevices(remote, assert.fail)();
+  watchCastDevices({ watchAvailability: async () => { throw new Error('disabled'); } }, assert.fail)();
 });

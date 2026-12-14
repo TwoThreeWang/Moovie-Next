@@ -19,9 +19,23 @@ export function castMode(video, userAgent) {
 export function castErrorText(error) {
   const name = error?.name ?? '';
   if (name === 'NotAllowedError') return '';
-  if (name === 'NotSupportedError' || name === 'NotFoundError') {
-    return '这个浏览器或这条线路没法从网页投屏。可以换一条线路，或者用 Chrome 投到 Chromecast、内置 Google Cast 的电视；只支持 DLNA / 乐播的电视盒子，网页投不过去。';
-  }
-  if (name === 'InvalidStateError' || name === 'OperationError') return '';
-  return '投屏没成功，请稍后再试';
+  if (name === 'NotFoundError') return '暂未找到可投屏的设备';
+  if (name === 'InvalidAccessError') return '视频已准备好，请点「选择设备」继续';
+  if (name === 'NotSupportedError') return '浏览器或当前线路不支持投屏，请换一条线路再试';
+  if (name === 'InvalidStateError') return '当前视频无法投屏，请检查浏览器的投屏设置';
+  if (name === 'OperationError') return '设备列表正在打开，请稍后重试';
+  return '未能连接电视，请检查网络后重试';
+}
+
+// 只在等待用户选设备时监听。不支持监听或初次返回 false，也允许直接打开系统列表。
+export function watchCastDevices(remote, onChange) {
+  let stopped = false;
+  const watch = remote.watchAvailability?.((available) => {
+    if (!stopped) onChange(available);
+  });
+  watch?.catch(() => {});
+  return () => {
+    stopped = true;
+    watch?.then((id) => remote.cancelWatchAvailability(id)).catch(() => {});
+  };
 }

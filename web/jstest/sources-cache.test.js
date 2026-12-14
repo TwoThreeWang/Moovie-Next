@@ -943,10 +943,11 @@ function setupPlayEnv(t, { deferHls = false } = {}) {
   vp.querySelector = (sel) => vpSub[sel] ?? null;
 
   const pl = new FakeEl('div');
+  const documentEvents = {};
   pl.dataset = { media: JSON.stringify(MEDIA), episode: '1', positions: '[]', local: '0', manual: '0' };
   const byId = {
     pl, vp, src: new FakeEl(), 'src-status': new FakeEl(), 'ep-grid': new FakeEl(), 'ep-sec': new FakeEl(),
-    'ep-status': new FakeEl(), 'vp-speed': new FakeEl(), 'vp-sub': new FakeEl(),
+    'ep-status': new FakeEl(), 'vp-speed': new FakeEl(), 'vp-sub': new FakeEl(), 'vp-dur': new FakeEl(),
     'vp-next-btn': new FakeEl(), 'vp-prev-btn': new FakeEl(), 'dl-link': new FakeEl(),
   };
   globalThis.document = {
@@ -958,10 +959,12 @@ function setupPlayEnv(t, { deferHls = false } = {}) {
     querySelector: () => null,
     createElement: (tag) => new FakeEl(tag),
     createElementNS: (_, tag) => new FakeEl(tag),
-    addEventListener() {},
+    addEventListener(type, fn) { documentEvents[type] = fn; },
   };
   globalThis.location = { href: 'https://moovie.test/play/42?s=1&e=1', origin: 'https://moovie.test', search: '?s=1&e=1', hash: '' };
-  return { FakeHls, hlsInstances, loadedUrls, msg, src: byId.src, status: byId['src-status'], video,
+  const press = (act) => vp.events.click[0]({ target: { closest: () => ({ dataset: { act } }) }, stopPropagation() {} });
+  const key = (key) => documentEvents.keydown({ key, preventDefault() {} });
+  return { FakeHls, hlsInstances, loadedUrls, msg, src: byId.src, status: byId['src-status'], video, vp, vpSub, press, key,
     finishHls: () => { globalThis.Hls = FakeHls; script.onload(); } };
 }
 
@@ -1130,6 +1133,204 @@ for (const [title, firstHost, latest, click] of [
   await waitFor(() => status.textContent !== '正在查询…');
   assert.equal(msg.hidden, Boolean(latest));
   assert.equal(loadedUrls.length, latest ? 2 : 1);
+});
+
+function setupCastEnv(t) {
+  const env = setupPlayEnv(t);
+  const { video, vpSub } = env;
+  const remote = video.remote = new FakeEl('remote', { state: 'disconnected' });
+  const connect = () => {
+    remote.state = 'connected';
+    remote.events.connect[0]();
+  };
+  remote.prompt = async () => connect();
+  const disconnect = () => {
+    remote.state = 'disconnected';
+    remote.events.disconnect[0]();
+  };
+  const panel = vpSub['#vp-cast'] = new FakeEl();
+  const status = vpSub['#vp-cast-status'] = new FakeEl();
+  vpSub['#vp-cast-help'] = new FakeEl();
+  panel.querySelector = () => new FakeEl('button');
+  panel.showModal = () => { panel.open = true; };
+  panel.close = () => { panel.open = false; panel.events.close[0](); };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Android Chrome', onLine: true } });
+  globalThis.location.search += '&src=s1';
+  return { ...env, remote, connect, disconnect, panel, castStatus: status };
+}
+
+test('play.js 暂停时点按 ±5 秒，安卓投屏无设备、重试、断开和原生播放失败都不回退或误换源', async (t) => {
+  const { video, press, loadedUrls, msg, remote, connect, disconnect, panel, castStatus } = setupCastEnv(t);
+  let attempts = 0;
+  remote.prompt = async () => {
+    if (++attempts === 1) throw new DOMException('No devices', 'NotFoundError');
+    connect();
+  };
+  globalThis.fetch = async (url) => {
+    if (!String(url).startsWith('/api/relay')) return new Response('', { status: 404 });
+    return relayTarget(url).hostname === 's1.example' ? vodResponse([1], 'a') : Response.json({ code: 1, list: [] });
+  };
+  await import('../static/js/pages/play.js?case=' + Math.random());
+  await waitFor(() => loadedUrls.length === 1);
+  Object.assign(video, { duration: 120, currentTime: 112, readyState: 4, play: () => assert.fail('暂停时不应自动开播') });
+  press('back');
+  assert.equal(video.currentTime, 107);
+  press('fwd');
+  assert.equal(video.currentTime, 112);
+  const metadata = () => {
+    video.currentTime = 0;
+    for (const fn of video.events.loadedmetadata) fn();
+  };
+  press('cast');
+  press('cast');
+  metadata();
+  assert.equal(video.currentTime, 112);
+  await waitFor(() => panel.open);
+  assert.match(castStatus.textContent, /未找到/);
+  press('cast');
+  assert.equal(attempts, 2);
+  assert.equal(panel.open, false);
+  video.currentTime = 3;
+  disconnect();
+  await waitFor(() => loadedUrls.length === 2);
+  metadata();
+  assert.equal(video.currentTime, 3);
+  press('cast');
+  video.currentTime = 0;
+  video.error = { code: 4 };
+  video.events.error[0]();
+  video.error = null;
+  await waitFor(() => loadedUrls.length === 3);
+  metadata();
+  assert.equal(video.currentTime, 3);
+  assert.equal(msg.hidden, true);
+  assert.equal(new Set(loadedUrls).size, 1);
+});
+
+async function setupCastLines(t, resume = 0) {
+  const env = setupCastEnv(t);
+  const { video, src } = env;
+  document.getElementById('pl').dataset.positions = JSON.stringify([{ season: 1, episode: 1, position: resume }]);
+  globalThis.fetch = async (url) => {
+    if (!String(url).startsWith('/api/relay')) return new Response('', { status: 404 });
+    const host = relayTarget(url).hostname;
+    if (host === 's1.example') return vodResponse([1], 'a', 'mp4');
+    if (host === 's2.example') return vodResponse([1], 'b');
+    return Response.json({ code: 1, list: [] });
+  };
+  await import('../static/js/pages/play.js?cast-switch=' + Math.random());
+  await waitFor(() => video.src?.endsWith('.mp4') && src.children.length === 2);
+  const changeLine = () => {
+    const target = src.children.find((button) => button.getAttribute('aria-checked') === 'false');
+    src.events.click[0]({ target: { closest: () => target } });
+  };
+  return { ...env, changeLine };
+}
+
+for (const [scenario, ready, casting, expected] of [
+  ['投屏回到片头切线，加载前断开', true, true, 0],
+  ['普通播放回到片头切线', true, false, 0],
+  ['首条线路尚未加载就切线', false, false, 42],
+]) test(`play.js ${scenario}，从 ${expected} 秒播放`, async (t) => {
+  const { video, loadedUrls, press, changeLine, disconnect } = await setupCastLines(t, 42);
+  video.duration = 120;
+  video.readyState = ready ? 4 : 0;
+  if (ready) {
+    video.events.loadedmetadata[0]();
+    assert.equal(video.currentTime, 42);
+    if (casting) press('cast');
+    video.currentTime = 0;
+  }
+  changeLine();
+  video.readyState = 0;
+  if (casting) disconnect();
+  await waitFor(() => loadedUrls.length === 1);
+  video.readyState = 4;
+  video.events.loadedmetadata[0]();
+  assert.equal(video.currentTime, expected);
+});
+
+test('play.js 投屏中 MP4 和 HLS 互切，断开时按当前线路恢复，后续自动换线保留投屏错误', async (t) => {
+  const { video, changeLine, loadedUrls, press, disconnect, panel, castStatus, FakeHls, hlsInstances } = await setupCastLines(t);
+  Object.assign(video, { duration: 120, currentTime: 30, readyState: 4 });
+  press('cast');
+  changeLine();
+  assert.match(video.src, /b1\.m3u8$/);
+  assert.equal(loadedUrls.length, 0);
+  video.currentTime = 87;
+  disconnect();
+  await waitFor(() => loadedUrls.length === 1);
+  assert.match(loadedUrls[0], /b1\.m3u8$/);
+  const metadata = () => video.events.loadedmetadata[0]();
+  video.currentTime = 0;
+  metadata();
+  assert.equal(video.currentTime, 87);
+  press('cast');
+  metadata();
+  changeLine();
+  let reloads = 0;
+  const mp4 = video.src;
+  Object.defineProperty(video, 'src', { configurable: true, get: () => mp4, set: () => { reloads++; } });
+  disconnect();
+  assert.equal(reloads, 0);
+  assert.match(mp4, /a1\.mp4$/);
+  delete video.src;
+  changeLine();
+  await waitFor(() => loadedUrls.length === 2);
+  press('cast');
+  video.error = { code: 4 };
+  video.events.error[0]();
+  video.error = null;
+  await waitFor(() => loadedUrls.length === 3);
+  assert.equal(panel.open, true);
+  const failure = castStatus.textContent;
+  hlsInstances[2].emitError({ fatal: true, details: FakeHls.ErrorDetails.MANIFEST_LOAD_ERROR });
+  assert.match(video.src, /a1\.mp4$/);
+  assert.equal(panel.open, true);
+  assert.equal(castStatus.textContent, failure);
+});
+
+test('play.js 静音后键盘调低或下滑不覆盖音量，取消静音能恢复', async (t) => {
+  const { video, key, press, loadedUrls, vp } = setupPlayEnv(t);
+  globalThis.fetch = async () => vodResponse([1]);
+  await import('../static/js/pages/play.js?muted-volume');
+  await waitFor(() => loadedUrls.length > 0);
+  video.volume = 0.8;
+  key('m');
+  key('ArrowDown');
+  assert.equal(video.muted, true);
+  press('mute');
+  assert.equal(video.muted, false);
+  assert.equal(video.volume, 0.8);
+  document.fullscreenElement = vp;
+  vp.setPointerCapture = () => {};
+  const style = globalThis.getComputedStyle;
+  globalThis.getComputedStyle = (el) => el.style;
+  t.after(() => { if (style) globalThis.getComputedStyle = style; else delete globalThis.getComputedStyle; });
+  press('mute');
+  const ev = { pointerType: 'touch', pointerId: 1, target: vp, clientX: 80, clientY: 20 };
+  vp.events.pointerdown[0](ev);
+  vp.events.pointermove[0]({ ...ev, clientY: 60 });
+  vp.events.pointerup[0](ev);
+  key('m');
+  assert.equal(video.muted, false);
+  assert.equal(video.volume, 0.8);
+  key('ArrowUp');
+  assert.equal(video.volume, 0.9);
+});
+
+test('play.js 只读音量设备首次上调和下调都提示使用设备音量键', async (t) => {
+  const { video, key, vpSub, loadedUrls } = setupPlayEnv(t);
+  globalThis.fetch = async () => vodResponse([1]);
+  Object.defineProperty(video, 'volume', { get: () => 1, set() {} });
+  const create = document.createElement;
+  document.createElement = (tag) => tag === 'video' ? video : create(tag);
+  await import('../static/js/pages/play.js?readonly-volume');
+  await waitFor(() => loadedUrls.length > 0);
+  for (const direction of ['ArrowUp', 'ArrowDown', 'ArrowUp']) {
+    key(direction);
+    assert.match(vpSub['#vp-hint'].textContent, /设备音量键/);
+  }
 });
 
 test('play.js 切到等待 hls.js 的线路前取消原生 MP4，支持后续来回切换', async (t) => {

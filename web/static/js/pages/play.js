@@ -17,13 +17,13 @@ import { BusyMeter, fasterLine, formatSpeed } from '../lib/speed.js';
 import { compareLines, lineLabel, hostOf, FAST, SLOW } from '../lib/linespeed.js';
 import * as lines from '../core/linecheck.js';
 import { createPrefetcher } from '../core/prefetch.js';
-import { castMode, castErrorText } from '../lib/cast.js';
+import { castMode, castErrorText, watchCastDevices } from '../lib/cast.js';
 
 const d = document;
 const pl = d.getElementById('pl'), vp = d.getElementById('vp'), v = vp.querySelector('video');
 const q = (s) => vp.querySelector(s);
 const bar = q('#vp-bar'), hint = q('#vp-hint'), nextCard = q('#vp-next'), menu = q('#vp-menu'), message = q('#vp-msg'), adBox = q('#vp-tip');
-const settings = q('#vp-settings');
+const settings = q('#vp-settings'), guide = q('#vp-guide'), castDialog = q('#vp-cast');
 const srcBox = d.getElementById('src'), srcStatus = d.getElementById('src-status'), epGrid = d.getElementById('ep-grid');
 const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const local = pl.dataset.local === '1';
@@ -82,8 +82,8 @@ const state = {
   fallback: false,  // 没有元数据的作品：已经去其他源找过同一部了
   started: false,
   switched: false,  // 是否换过源（换源后往回倒几秒）
-  cast: false,      // 安卓投屏中（或正在准备）：不用 hls.js，让浏览器直接播放地址，见"投屏"一节
-  castSwitched: false, // 为了投屏从 hls.js 换成了直接播放，结束后要换回去
+  cast: null,       // 本次安卓投屏，换线路时丢弃旧的准备和选设备结果
+  castTime: null,   // 同一条线路切换播放方式时精确恢复一次进度
   autoRequeried: false,
   queryDone: false,
   queryController: null,
@@ -637,12 +637,19 @@ function detachPlayer() {
   }
 }
 
-async function playOption(index, { keepTime = false } = {}) {
+async function playOption(index, { keepTime = false, handoff = null } = {}) {
   const option = state.options[index];
   if (!option) return;
   clearTimeout(state.startWait);
-  if (keepTime && v.currentTime > 0) { state.resume = Math.max(0, v.currentTime - 5); state.switched = true; }
-  const autoplay = !v.paused || state.switched || state.autoplay !== false;
+  if (!handoff && state.cast && v.remote?.state === 'disconnected') clearCast();
+  state.castTime = handoff?.time ?? null;
+  if (keepTime) {
+    const time = v.currentTime;
+    // 已加载时 0 秒就是片头。尚未读到媒体信息时的 0 不能覆盖待恢复的进度。
+    if (time > 0 || v.readyState > 0) state.resume = Math.max(0, time - 5);
+    if (time > 0) state.switched = true;
+  }
+  const autoplay = handoff ? !handoff.paused : !v.paused || state.switched || state.autoplay !== false;
   detachPlayer();
   resetLine(option.url); // 先记下上一条线路量到的速度，下面的列表就能显示出来
   state.started = true;
@@ -653,9 +660,17 @@ async function playOption(index, { keepTime = false } = {}) {
   const token = ads.token;
   // HTTP 地址浏览器不让播：有些 CDN 两种协议都支持，换成 HTTPS 试一次。
   const url = option.insecure ? option.url.replace(/^http:/, 'https:') : option.url;
-  startTimer = setTimeout(() => failover('超时'), 15000);
+  startTimer = state.cast?.phase === 'preparing'
+    ? setTimeout(() => castFailed('准备投屏超时，请重试或换一条线路'), 8000)
+    : setTimeout(() => failover('超时'), 15000);
   v.preload = 'metadata';
-  if (/\.mp4(\?|#|$)/i.test(url) || useNative(option, url) || state.cast) {
+  const native = /\.mp4(\?|#|$)/i.test(url) || useNative(option, url);
+  if (state.cast && !handoff) {
+    // 投屏中换线，断开时按新线路的播放方式恢复。新视频还没读到进度时用换线目标。
+    state.cast.restoreHls = !native && window.Hls?.isSupported() !== false;
+    state.cast.before = { time: state.resume, paused: !autoplay };
+  }
+  if (native || state.cast) {
     v.src = url;
   } else {
     try {
@@ -688,8 +703,10 @@ function updateDownload(url) {
 
 v.addEventListener('error', () => {
   if (!state.started || !v.error) return;
-  // 为了投屏换成直接播放后出错：只是这个浏览器直接播不了，线路本身没坏，由 castPrompt 换回 hls.js
-  if (state.castSwitched && v.remote?.state === 'disconnected') return;
+  // 原生播放失败不代表 hls.js 播不了，不能把这条线路记为失效。
+  if (state.cast?.restoreHls && v.remote?.state === 'disconnected') {
+    return castFailed('浏览器无法直接播放这条线路，请换一条线路投屏');
+  }
   failover('线路出错');
 });
 
@@ -710,6 +727,7 @@ function retryNative(reason) {
 
 function stopPlayback() {
   state.started = false;
+  clearCast();
   detachPlayer();
   resetLine();
   selectOption(null);
@@ -772,7 +790,11 @@ function failover(reason) {
 v.addEventListener('loadedmetadata', () => {
   clearTimeout(startTimer);
   d.getElementById('vp-dur').textContent = fmt(v.duration);
-  if (state.resume > 5 && state.resume < v.duration - 15) {
+  if (state.castTime != null) {
+    if (state.castTime > 0 && state.castTime < v.duration) v.currentTime = state.castTime;
+    state.castTime = null;
+    if (state.cast?.phase === 'preparing') pickCastDevice();
+  } else if (state.resume > 5 && state.resume < v.duration - 15) {
     v.currentTime = state.resume;
     showHint(state.switched ? '已切换来源，进度可能有几秒偏差' : `从 ${fmt(state.resume)} 继续播放`, 2400);
   }
@@ -1080,69 +1102,125 @@ v.addEventListener('playing', () => {
   if (!warn || warn.dataset.shown) return;
   warn.dataset.shown = '1';
   warn.hidden = false;
-  setTimeout(() => { warn.hidden = true; }, 6000);
+  setTimeout(() => {
+    warn.hidden = true;
+    if (fine || prefs.gestureHint || v.paused || d.hidden || locked() || !vp.classList.contains('is-idle') ||
+        hint.classList.contains('show') || !adBox.hidden || guide?.open || castDialog?.open) return;
+    showHint('双击左侧快退 10 秒，右侧快进 10 秒', 3600);
+    prefs.gestureHint = true;
+    savePrefs();
+  }, 6000);
 }, { once: true });
 
 // 投屏入口：苹果设备的 Safari 用系统 AirPlay 选择器，安卓用 Remote Playback API（见下面"投屏"一节）。
 // 都由系统在打开选择器后列出可用设备。
 const cast = castMode(v, navigator.userAgent);
 q('[data-act="airplay"]').hidden = cast !== 'airplay';
-q('[data-act="cast"]').hidden = cast !== 'remote';
+q('[data-act="cast"]').hidden = cast !== 'remote' || !castDialog;
+const castHelp = q('#vp-cast-help');
+if (castHelp && /Android/i.test(navigator.userAgent)) castHelp.hidden = false;
 v.addEventListener('seeking', () => { danmakuIndex = -1; });
 
 // ---------- 投屏（安卓） ----------
-// 安卓 Chrome 投屏是把视频地址交给电视（Chromecast / 内置 Google Cast 的电视），由电视自己去拉。
-// hls.js 播放的是页面用 MediaSource 拼出来的流，没有地址可交，Chrome 会拒绝投屏。
-// 所以点投屏时先把这一集换成浏览器直接播放原地址，等读到视频信息（Chrome 这时才判断能不能投）
-// 再弹出设备列表；取消或投屏结束后换回 hls.js，接着原来的进度。
-// 电视和这里一样直接连资源站，同样需要对方允许跨域，所以在这里能播的线路一般都能投。
+// hls.js 的 MediaSource 地址不能交给电视。只有这类线路才临时切到原生播放，
+// 等 loadedmetadata 再调选择器。切换前后都保留进度和暂停状态，不走换源回退。
+const castPosition = () => ({ time: v.currentTime, paused: v.paused });
 
-const castReady = (ms) => new Promise((resolve) => {
-  const done = (ok) => { clearTimeout(timer); v.removeEventListener('loadedmetadata', onMeta); v.removeEventListener('error', onError); resolve(ok); };
-  const onMeta = () => done(true), onError = () => done(false);
-  const timer = setTimeout(() => done(false), ms);
-  v.addEventListener('loadedmetadata', onMeta);
-  v.addEventListener('error', onError);
-});
-
-function stopCast() {
-  if (!state.cast) return;
-  state.cast = false;
-  if (state.castSwitched) { state.castSwitched = false; playOption(state.current, { keepTime: true }); }
+function clearCast() {
+  const session = state.cast;
+  if (!session) return; // 投屏已结束后的错误说明由用户关闭，后台自动换线时保留。
+  state.cast = null;
+  if (session.phase === 'preparing') hint.classList.remove('show');
+  session.unwatch?.();
+  if (castDialog?.open) castDialog.close();
 }
 
-let castPreparing = false;
-async function castPrompt() {
-  const remote = v.remote;
-  if (castPreparing) return; // 正在换成直接播放，等它好了再弹设备列表
-  // 已经连上电视：再点一次，Chrome 弹出的是"停止投放"
-  if (remote.state !== 'disconnected') return remote.prompt().catch(() => {});
-  if (!state.started || state.current < 0) return showHint('等视频开始播放后再投屏', 1800);
-  if (!state.cast) {
-    state.cast = true;
-    if (hls) {
-      state.castSwitched = true;
-      showHint('正在准备投屏…', 8000);
-      playOption(state.current, { keepTime: true });
-      castPreparing = true;
-      const ready = await castReady(8000);
-      castPreparing = false;
-      if (!ready) { showHint('这条线路没法投屏，换一条线路再试', 2400); return stopCast(); }
-      showHint('请选择要投到的设备', 1600);
-    }
-  }
-  // 等视频信息的时间太长时，已经不算在点击的那一下里，Chrome 不让弹设备列表
-  if (navigator.userActivation && !navigator.userActivation.isActive) return showHint('准备好了，请再点一次投屏按钮', 2400);
-  remote.prompt().catch((error) => {
-    if (remote.state === 'disconnected') stopCast();
-    const text = castErrorText(error);
-    if (text) toast(text);
+function stopCast() {
+  const session = state.cast;
+  clearCast();
+  if (!session?.restoreHls) return;
+  const handoff = session.phase === 'preparing' || !v.readyState || v.error ? session.before : castPosition();
+  playOption(state.current, { handoff });
+}
+
+function castPanel(text, action) {
+  q('#vp-cast-status').textContent = text;
+  castDialog.querySelector('[data-act="cast"]').textContent = action;
+  if (!castDialog.open) castDialog.showModal();
+}
+
+function castFailed(text) {
+  stopCast();
+  if (text) castPanel(text, '重试');
+}
+
+function waitForDevice(error) {
+  const session = state.cast;
+  session.phase = 'waiting';
+  const action = error.name === 'NotFoundError' ? '重新搜索' : '选择设备';
+  castPanel(castErrorText(error), action);
+  session.unwatch = watchCastDevices(v.remote, (available) => {
+    if (castDialog.open) castPanel(available ? '已发现可投屏的设备' : castErrorText(error), available ? '选择设备' : action);
   });
 }
 
-if (cast === 'remote') {
-  v.remote.addEventListener('connect', () => showHint('正在电视上播放', 2400));
-  v.remote.addEventListener('disconnect', () => { showHint('已停止投屏', 1600); stopCast(); });
+async function pickCastDevice() {
+  const session = state.cast;
+  session.unwatch?.();
+  session.unwatch = null;
+  hint.classList.remove('show');
+  if (navigator.userActivation && !navigator.userActivation.isActive) {
+    return waitForDevice({ name: 'InvalidAccessError' });
+  }
+  session.phase = 'prompt';
+  if (castDialog.open) castDialog.close();
+  try {
+    await v.remote.prompt();
+  } catch (error) {
+    if (state.cast !== session || v.remote?.state !== 'disconnected') return;
+    if (error.name === 'InvalidAccessError' || error.name === 'NotFoundError') return waitForDevice(error);
+    castFailed(castErrorText(error));
+    if (error.name === 'NotAllowedError' && !fine) showHint('未选择设备，可在「手势」里查看投屏说明', 4200);
+  }
+}
+
+function castPrompt() {
+  const remote = v.remote;
+  if (!remote?.prompt || !castDialog) return showHint('当前浏览器不支持网页投屏');
+  if (remote.state !== 'disconnected') return remote.prompt().catch(() => {});
+  if (state.cast?.phase === 'waiting') return pickCastDevice();
+  if (state.cast) return;
+  if (!state.started || state.current < 0 || !v.readyState) {
+    if (castDialog.open) return castPanel('正在恢复播放，请等视频加载好后再试', '重试');
+    return showHint('等视频加载好后再投屏', 2400);
+  }
+  const before = castPosition();
+  state.cast = { before, restoreHls: !!hls, phase: 'preparing' };
+  if (!hls) return pickCastDevice();
+  if (castDialog.open) castDialog.close();
+  showHint('正在准备投屏…', 8000);
+  playOption(state.current, { handoff: before });
+}
+
+if (cast === 'remote' && castDialog) {
+  castDialog.addEventListener('close', () => {
+    if (!castDialog.open && state.cast?.phase === 'waiting') stopCast();
+  });
+  v.remote.addEventListener('connect', () => {
+    if (state.cast) {
+      state.cast.phase = 'connected';
+      state.cast.unwatch?.();
+      state.cast.unwatch = null;
+    }
+    if (castDialog.open) castDialog.close();
+    showHint('正在电视上播放', 2400);
+  });
+  v.remote.addEventListener('disconnect', () => {
+    if (!state.cast) return;
+    if (state.cast.phase !== 'connected') return castFailed('未能连接电视，请检查网络后重试');
+    stopCast();
+    showHint('已停止投屏', 1600);
+  });
 }
 // AirPlay 结束：为了投屏换成系统播放器的线路，换回 hls.js
 if (cast === 'airplay') {
@@ -1426,8 +1504,8 @@ function showHint(text, ms = 900) {
   hintTimer = setTimeout(() => hint.classList.remove('show'), ms);
 }
 function seekBy(seconds) {
-  if (!v.duration) return;
-  v.currentTime = Math.min(v.duration - 0.5, Math.max(0, v.currentTime + seconds));
+  if (!Number.isFinite(v.duration) || v.duration <= 0) return;
+  v.currentTime = Math.max(0, Math.min(v.duration - 0.5, v.currentTime + seconds));
   showHint(`${seconds > 0 ? '+' : '−'}${Math.abs(seconds)} 秒 · ${fmt(v.currentTime)}`);
 }
 function ripple(side) {
@@ -1469,10 +1547,10 @@ bar.addEventListener('keydown', (ev) => {
 });
 
 // ---------- 画面上的手势 ----------
-// 触屏：单击显隐控件，双击两侧快退快进，横滑拖进度，全屏时右侧竖滑调亮度。
+// 触屏：单击显隐控件，双击两侧快退快进，横滑拖进度，全屏或手机横屏时左侧调亮度、右侧调音量。
 // 鼠标：单击播放或暂停，双击全屏。
 
-const isControl = (el) => el.closest('button, a, .vp-bar, .vp-menu, .vp-msg, .vp-tip, input');
+const isControl = (el) => el.closest('button, a, dialog, .vp-bar, .vp-menu, .vp-msg, .vp-tip, input');
 let gesture = null, tapTimer = 0, lastTap = 0, lastTapSide = 0;
 const sideOf = (x) => {
   const rect = vp.getBoundingClientRect(), p = (x - rect.left) / rect.width;
@@ -1481,6 +1559,27 @@ const sideOf = (x) => {
 const immersive = () => d.fullscreenElement === vp || matchMedia('(orientation: landscape) and (max-height: 520px)').matches;
 
 const locked = () => vp.dataset.locked === '1';
+
+let volumeWritable;
+function setVolume(value) {
+  if (v.muted && value <= 0) return showHint('已静音');
+  const volume = Math.max(0, Math.min(1, value));
+  // 首次在上限继续调高时，写回 1 无法辨别只读设备。用未播放的元素探测，避免改变正在播放的音量。
+  try {
+    if (volumeWritable == null && volume === v.volume) {
+      const probe = d.createElement('video');
+      probe.volume = 0.5;
+      volumeWritable = probe.volume === 0.5;
+    }
+    if (volumeWritable !== false) {
+      v.volume = volume;
+      volumeWritable = Math.abs(v.volume - volume) < 0.0001;
+    }
+  } catch { volumeWritable = false; }
+  if (!volumeWritable) return showHint('请用设备音量键调节');
+  if (volume > 0) v.muted = false;
+  showHint(`音量 ${Math.round(v.volume * 100)}%`, 1000);
+}
 
 // 长按画面：3 倍速快进，松手恢复。
 function endFast(g) {
@@ -1492,15 +1591,17 @@ function endFast(g) {
 }
 
 vp.addEventListener('pointerdown', (ev) => {
-  if (isControl(ev.target)) return;
+  if (isControl(ev.target) || ev.isPrimary === false) return;
   if (locked()) { vp.classList.add('show-lock'); clearTimeout(vp._lockTimer); vp._lockTimer = setTimeout(() => vp.classList.remove('show-lock'), 2500); return; }
-  gesture = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, t0: v.currentTime, dim: +getComputedStyle(vp).getPropertyValue('--dim') || 0, mode: '', type: ev.pointerType };
+  gesture = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, t0: v.currentTime, volume: v.muted ? 0 : v.volume,
+    dim: +getComputedStyle(vp).getPropertyValue('--dim') || 0, mode: '', type: ev.pointerType };
   const current = gesture;
   if (!v.paused && state.started) {
     current.pressTimer = setTimeout(() => {
       if (gesture !== current || current.mode) return;
       current.mode = 'fast';
       v.playbackRate = 3;
+      clearTimeout(hintTimer);
       hint.textContent = '3× 快进中';
       hint.classList.add('show');
       navigator.vibrate?.(10);
@@ -1514,7 +1615,7 @@ vp.addEventListener('pointermove', (ev) => {
   const dx = ev.clientX - gesture.x, dy = ev.clientY - gesture.y, rect = vp.getBoundingClientRect();
   if (!gesture.mode && Math.hypot(dx, dy) > 12) {
     if (Math.abs(dx) > Math.abs(dy)) gesture.mode = 'seek';
-    else if (immersive() && gesture.x > rect.left + rect.width / 2) gesture.mode = 'bright';
+    else if (immersive()) gesture.mode = gesture.x > rect.left + rect.width / 2 ? 'volume' : 'bright';
     else gesture.mode = 'none';
     if (gesture.mode !== 'none') vp.setPointerCapture(ev.pointerId);
   }
@@ -1525,13 +1626,18 @@ vp.addEventListener('pointermove', (ev) => {
     setPos(gesture.target / v.duration);
     showHint(`${fmt(gesture.target)} / ${fmt(v.duration)}  (${delta >= 0 ? '+' : '−'}${fmt(Math.abs(delta))})`, 1200);
     dragging = true;
+  } else if (gesture.mode === 'volume') {
+    setVolume(gesture.volume - dy / rect.height);
   } else if (gesture.mode === 'bright') {
     const dim = Math.min(0.75, Math.max(0, gesture.dim + dy / rect.height));
     vp.style.setProperty('--dim', dim.toFixed(2));
     showHint(`亮度 ${Math.round((1 - dim / 0.75) * 100)}%`, 1000);
   }
 }, { passive: true });
-vp.addEventListener('pointercancel', () => { endFast(gesture); gesture = null; dragging = false; });
+vp.addEventListener('pointercancel', (ev) => {
+  if (gesture?.id !== ev.pointerId) return;
+  endFast(gesture); gesture = null; dragging = false;
+});
 vp.addEventListener('contextmenu', (ev) => { if (gesture?.mode === 'fast') ev.preventDefault(); });
 vp.addEventListener('pointerup', (ev) => {
   if (!gesture || ev.pointerId !== gesture.id) return;
@@ -1572,8 +1678,15 @@ function fullscreen() {
 }
 const actions = {
   toggle,
-  back: () => { seekBy(-10); ripple(-1); },
-  fwd: () => { seekBy(10); ripple(1); },
+  back: () => seekBy(-5),
+  fwd: () => seekBy(5),
+  guide: () => {
+    settings.classList.remove('show');
+    menu.classList.remove('show');
+    guide?.showModal();
+    if (!fine && !prefs.gestureHint) { prefs.gestureHint = true; savePrefs(); }
+  },
+  close: (button) => button.closest('dialog').close(),
   next: () => { if (state.next) goEpisode(state.next); },
   mute: () => { v.muted = !v.muted; showHint(v.muted ? '已静音' : '取消静音'); },
   dm: () => {
@@ -1611,6 +1724,11 @@ const actions = {
   theater: () => pl.classList.toggle('is-theater'),
 };
 vp.addEventListener('click', (ev) => {
+  if (ev.target === guide || ev.target === castDialog) {
+    const r = ev.target.getBoundingClientRect();
+    if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) ev.target.close();
+    return;
+  }
   const button = ev.target.closest('[data-act]');
   if (button) { ev.stopPropagation(); actions[button.dataset.act]?.(button); wake(); return; }
   const pref = ev.target.closest('[data-pref]');
@@ -1632,14 +1750,14 @@ vp.addEventListener('click', (ev) => {
   } else if (!ev.target.closest('.vp-menu')) { menu.classList.remove('show'); settings.classList.remove('show'); }
 });
 d.addEventListener('keydown', (ev) => {
-  if (/INPUT|TEXTAREA|SELECT/.test(d.activeElement.tagName) || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (d.querySelector('dialog[open]') || /INPUT|TEXTAREA|SELECT/.test(d.activeElement.tagName) || ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const key = ev.key.toLowerCase();
   const map = {
     ' ': toggle, k: toggle, f: fullscreen, m: actions.mute, n: actions.next, t: actions.theater,
     arrowleft: () => seekBy(-10), arrowright: () => seekBy(10), j: () => seekBy(-10), l: () => seekBy(10),
     d: () => actions.dm(q('[data-act="dm"]')),
-    arrowup: () => { v.volume = Math.min(1, v.volume + 0.1); showHint(`音量 ${Math.round(v.volume * 100)}%`); },
-    arrowdown: () => { v.volume = Math.max(0, v.volume - 0.1); showHint(`音量 ${Math.round(v.volume * 100)}%`); },
+    arrowup: () => setVolume((v.muted ? 0 : v.volume) + 0.1),
+    arrowdown: () => setVolume((v.muted ? 0 : v.volume) - 0.1),
   };
   if (!map[key]) return;
   if (key === ' ' && d.activeElement.closest('button, a')) return;

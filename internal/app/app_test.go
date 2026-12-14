@@ -1549,6 +1549,7 @@ func TestCopyrightContact(t *testing.T) {
 		t.Error("没有设置联系方式的页面不应该显示联系方式")
 	}
 	changelog := s.get("/changelog")
+	mustContain(t, changelog, "v5.6.4", "2026-12-14", "点按跳 5 秒，双击跳 10 秒", "左侧调亮度，右侧调音量", "随时查看播放操作", "安卓投屏提示可以留着看", "投屏结束后接着看", "取消静音后恢复原音量")
 	mustContain(t, changelog, "v5.6.3", "2026-12-10", "边查边显示，已查到的结果接着用", "线路失效时自动换线", "连不上的源暂停一阵，恢复后继续用")
 	mustContain(t, changelog, "v5.5.0", "2026-11-29", "扫码连接电视", "设置里管理电视")
 	mustContain(t, changelog, "v5.4.1", "个别作品被豆瓣拒绝时继续补资料", "片尾广告不再反复跳过")

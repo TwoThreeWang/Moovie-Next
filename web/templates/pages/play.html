@@ -13,14 +13,15 @@
  <div class="vp-top">
   <a class="vbtn" href="{{if .Local}}/search{{else if .Manual}}/{{else}}/m/{{.M.ID}}{{end}}" data-back aria-label="返回"><svg class="i"><use href="#i-chev-l"/></svg></a>
   <div class="t"><b id="vp-title">{{if not $noMedia}}{{.M.Title}}{{end}}</b><span id="vp-sub"></span></div>
+  <button class="vbtn txt vp-guide" data-act="guide" aria-haspopup="dialog"><span class="touch-help">手势</span><span class="key-help">快捷键</span></button>
   <button class="vbtn" data-act="airplay" aria-label="隔空播放" hidden><svg class="i"><use href="#i-airplay"/></svg></button>
   <button class="vbtn" data-act="cast" aria-label="投屏" hidden><svg class="i"><use href="#i-cast"/></svg></button>
   <button class="vbtn" data-act="pip" aria-label="画中画"><svg class="i"><use href="#i-pip"/></svg></button>
  </div>
  <div class="vp-mid">
-  <button class="vbtn vp-jump" data-act="back" aria-label="后退 10 秒"><svg class="i"><use href="#i-back10"/></svg></button>
+  <button class="vbtn vp-jump" data-act="back" aria-label="后退 5 秒"><svg class="i"><use href="#i-back5"/></svg></button>
   <button class="vbtn vp-big" data-act="toggle" aria-label="播放/暂停"><svg class="i i-play-on"><use href="#i-play"/></svg><svg class="i i-pause-on"><use href="#i-pause"/></svg></button>
-  <button class="vbtn vp-jump" data-act="fwd" aria-label="前进 10 秒"><svg class="i"><use href="#i-fwd10"/></svg></button>
+  <button class="vbtn vp-jump" data-act="fwd" aria-label="前进 5 秒"><svg class="i"><use href="#i-fwd5"/></svg></button>
  </div>
  <div class="vp-bottom">
   <div class="vp-bar" id="vp-bar" role="slider" aria-label="进度" tabindex="0"><div class="track"><div class="buf"></div><div class="done"></div><div class="knob"></div></div><span class="tip">0:00</span></div>
@@ -48,6 +49,38 @@
  <div class="set-row"><span>弹幕区域</span><div class="seg-mini"><button data-pref="dmArea" data-value="0.25">1/4</button><button data-pref="dmArea" data-value="0.5">半屏</button><button data-pref="dmArea" data-value="0.75">3/4</button></div></div>
 </div>
 <div class="vp-hint" id="vp-hint"></div>
+<dialog class="modal vp-dialog" id="vp-guide" aria-labelledby="vp-guide-title">
+ <header><h2 id="vp-guide-title"><span class="touch-help">播放手势</span><span class="key-help">播放快捷键</span></h2>
+ <button class="vbtn" data-act="close" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button></header>
+ <dl class="touch-help">
+  <dt>双击左侧 / 右侧</dt><dd>后退 / 前进 10 秒</dd>
+  <dt>左右滑动</dt><dd>拖动进度</dd>
+  <dt>长按画面</dt><dd>3 倍速，松手恢复</dd>
+  <dt>轻点画面</dt><dd>显示或隐藏控件</dd>
+ </dl>
+ <div class="touch-help"><h3>全屏或手机横屏时</h3>
+  <dl><dt>左侧上下滑动</dt><dd>调节画面亮度</dd>
+  <dt>右侧上下滑动</dt><dd>调节播放音量</dd></dl>
+  <p>若浏览器限制音量调节，请用手机音量键。</p>
+  <details id="vp-cast-help" hidden><summary>找不到投屏设备？</summary><p>{{template "cast_help"}}</p></details>
+ </div>
+ <dl class="key-help">
+  <dt>空格 / K</dt><dd>播放或暂停</dd>
+  <dt>← / → 或 J / L</dt><dd>后退 / 前进 10 秒</dd>
+  <dt>↑ / ↓</dt><dd>调节播放音量</dd>
+  <dt>M</dt><dd>静音或取消静音</dd>
+  <dt>F 或双击画面</dt><dd>进入或退出全屏</dd>
+  <dt>D</dt><dd>开关弹幕</dd>
+  <dt>N</dt><dd>播放下一集</dd>
+ </dl>
+</dialog>
+<dialog class="modal vp-dialog" id="vp-cast" aria-labelledby="vp-cast-title">
+ <header><h2 id="vp-cast-title">投屏到电视</h2>
+ <button class="vbtn" data-act="close" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button></header>
+ <strong id="vp-cast-status" role="status"></strong>
+ <p>{{template "cast_help"}}</p>
+ <footer><button class="btn btn-glass" data-act="close">返回播放</button><button class="btn btn-primary" data-act="cast">选择设备</button></footer>
+</dialog>
 <div class="vp-tip" id="vp-tip" hidden></div>
 <div class="vp-next-wrap"><button class="vp-next" id="vp-next" data-act="next"><span><small>即将播放</small>下一集</span><span class="ring"><svg class="i"><use href="#i-play"/></svg></span></button><button class="vp-next-x" data-act="next-cancel" aria-label="不播放下一集">×</button></div>
 </div>
@@ -87,3 +120,4 @@
 <a id="dl-link" href="#" target="_blank" rel="noopener noreferrer nofollow" referrerpolicy="no-referrer" hidden><svg class="i"><use href="#i-download"/></svg>下载当前视频（第三方）</a></p></section>
 {{end}}</section>
 </main>{{end}}
+{{define "cast_help"}}请用安卓 Chrome，将手机和电视连到同一 Wi-Fi，并开启电视的 Google Cast。仅支持 DLNA 或乐播的设备无法通过此入口连接。{{end}}
