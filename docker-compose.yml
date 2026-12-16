@@ -35,6 +35,10 @@ services:
     <<: *app
     build: .
     container_name: moovie-web
+    networks:
+      postgres_default:
+        ipv4_address: 172.18.0.12
+      mihomo_default: {}
     environment:
       <<: *app-env
       PORT: "${PORT:-5007}"
