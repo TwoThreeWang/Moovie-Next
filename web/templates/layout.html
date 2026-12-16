@@ -41,16 +41,7 @@
 {{end}}<script src="/static/vendor/htmx-1.9.10.min.js" defer></script>
 <script type="module" src="/static/js/app.js?v={{.AssetV}}"></script>
 {{range .Scripts}}<script type="module" src="/static/js/{{.}}?v={{$.AssetV}}"></script>
-{{end}}</head>
-<body class="{{.BodyClass}}{{if .Bare}} bare{{end}}{{if and .Back (not .Bare)}} has-back{{end}}" data-v="{{.AssetV}}"{{if .User}} data-user="{{.User.ID}}" data-adskip="{{.User.AdSkipEnabled}}"{{end}}>
-{{template "sprite"}}
-{{if not .Bare}}{{template "nav" .}}{{end}}
-{{if and .Back (not .Bare)}}<a class="app-back" href="{{.Back}}" data-back aria-label="返回"><svg class="i"><use href="#i-chev-l"/></svg></a>{{end}}
-{{template "content" .}}
-{{if not .Bare}}{{template "sheet"}}{{end}}
-<dialog class="modal" id="modal"><div id="modal-body"></div></dialog>
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
-<div class="loading-bar" id="loading-bar" aria-hidden="true"></div>
+{{end}}
 <script>
   (function () {
     var gaId = 'G-BQVD2L78NJ';
@@ -68,5 +59,15 @@
     }
   })();
 </script>
+</head>
+<body class="{{.BodyClass}}{{if .Bare}} bare{{end}}{{if and .Back (not .Bare)}} has-back{{end}}" data-v="{{.AssetV}}"{{if .User}} data-user="{{.User.ID}}" data-adskip="{{.User.AdSkipEnabled}}"{{end}}>
+{{template "sprite"}}
+{{if not .Bare}}{{template "nav" .}}{{end}}
+{{if and .Back (not .Bare)}}<a class="app-back" href="{{.Back}}" data-back aria-label="返回"><svg class="i"><use href="#i-chev-l"/></svg></a>{{end}}
+{{template "content" .}}
+{{if not .Bare}}{{template "sheet"}}{{end}}
+<dialog class="modal" id="modal"><div id="modal-body"></div></dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="loading-bar" id="loading-bar" aria-hidden="true"></div>
 </body>
 </html>{{end}}
