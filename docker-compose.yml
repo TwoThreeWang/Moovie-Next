@@ -36,9 +36,10 @@ services:
     build: .
     container_name: moovie-web
     networks:
-      postgres_default:
-        ipv4_address: 172.18.0.12
+      postgres_default: {}
       mihomo_default: {}
+      edge_net:
+        ipv4_address: 172.28.0.12
     environment:
       <<: *app-env
       PORT: "${PORT:-5007}"
@@ -92,4 +93,6 @@ networks:
   postgres_default:
     external: true
   mihomo_default:
+    external: true
+  edge_net:
     external: true
