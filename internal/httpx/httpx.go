@@ -245,9 +245,16 @@ func Page(c *gin.Context, size int) (page, offset int) {
 // HeadAsGet 让 HEAD 请求按 GET 处理。路由只注册了 GET，不这样的话 HEAD 全都落到 404，
 // 在线监控、链接检查和部分爬虫会以为页面不存在。响应体由 net/http 丢弃：
 // 它按连接上原始请求的方法判断，这里只改交给路由的那份副本。
-func HeadAsGet(next http.Handler) http.Handler {
+// skipPrefixes 下的路由自己处理 HEAD，避免仅查询文件大小也要下载整份文件。
+func HeadAsGet(next http.Handler, skipPrefixes ...string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodHead {
+			for _, prefix := range skipPrefixes {
+				if strings.HasPrefix(r.URL.Path, prefix) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
 			r = r.Clone(r.Context())
 			r.Method = http.MethodGet
 		}

@@ -26,6 +26,8 @@ const tvMaxBody = 64 << 10
 
 // tvRoutes 注册电视相关的路由。site 是带登录状态和 CSRF 的页面组（介绍页），member 要求登录（手机确认页）。
 func (a *App) tvRoutes(router *gin.Engine, site, member gin.IRouter) {
+	router.GET(tvDownloadPrefix+":version", a.tvDownload)
+	router.HEAD(tvDownloadPrefix+":version", a.tvDownload)
 	site.GET("/tv/app", a.tvAppPage)
 	member.GET("/tv", a.tvPairPage)
 	member.POST("/settings/tv/revoke", a.tvRevokeAll)

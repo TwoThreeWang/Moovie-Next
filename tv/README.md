@@ -181,7 +181,9 @@ git push origin tv-v0.2.0
 
 `version_code` 是 Actions 的运行编号，每次都比上次大。`min_version_code` 填了以后，比它旧的电视打开就会要求升级（接口改了、旧版有严重问题时才用）。
 
-国内的盒子直接访问 GitHub 的下载地址可能很慢或者连不上（电视会核对 SHA-256，下坏了不会装，只是升级不了）。如果自动更新经常失败，再在自己的站点上加一个镜像地址。
+如果电视直连 GitHub 较慢，可以只把上面 JSON 的 `apk_url` 换成本站的 HTTPS 地址，例如 `https://你的域名/tv/download/0.2.0`。版本号和 Release 标签 `tv-v0.2.0` 对应，不带 `tv-v` 或 `.apk`。保留该版本原有的 SHA-256。保存后网页和电视自动更新都会走本站，改回原地址即可恢复直连。
+
+这个公开接口只从 `TwoThreeWang/Moovie-Next` 的 GitHub Release 流式转发对应版本的 APK，支持 HEAD 和单段 Range 续传。服务器不落盘，每次未命中 CDN 都会回源并消耗本站带宽。成功响应允许缓存 24 小时，使用 CDN 时可为 `/tv/download/*` 配置缓存规则。发新版请使用新的版本号，避免缓存里仍是旧包。
 
 ### 开发版
 

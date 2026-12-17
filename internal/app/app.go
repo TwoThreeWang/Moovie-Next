@@ -411,7 +411,7 @@ func (a *App) Router() http.Handler {
 		a.Log.Warn("TRUSTED_PROXIES 格式不对，不信任任何代理", "error", err)
 		router.SetTrustedProxies(nil)
 	}
-	router.Use(a.accessLog(), httpx.Compress("/img/", "/media-img/", "/collection-cover/"))
+	router.Use(a.accessLog(), httpx.Compress("/img/", "/media-img/", "/collection-cover/", tvDownloadPrefix))
 	router.Use(func(c *gin.Context) {
 		httpx.Timing(c)
 		c.Next()
@@ -472,7 +472,7 @@ func (a *App) Router() http.Handler {
 
 	admin := member.Group("/admin", auth.RequireAdmin())
 	a.adminRoutes(admin)
-	return httpx.HeadAsGet(router)
+	return httpx.HeadAsGet(router, tvDownloadPrefix)
 }
 
 // accessLog 记录访问日志。只记方法、路径、状态码和耗时；不记查询参数和请求体，
