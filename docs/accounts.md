@@ -47,7 +47,7 @@
 
 ### 上线前的发信检查
 
-1. 在 `.env` 配好 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASS`、`SMTP_FROM`，发件域名配好 SPF、DKIM、DMARC（在邮件服务商的后台能拿到要加的 DNS 记录）。版权投诉页公布的联系邮箱是 `CONTACT_EMAIL`，不配时用发件人地址。先只连接、登录，不发信：
+1. 在 `.env` 配好 `SMTP_HOST`、`SMTP_PORT`、`SMTP_USER`、`SMTP_PASS`、`SMTP_FROM`。可用 `SMTP_FROM_NAME="影牛 Moovie"` 指定发件人姓名，留空时依次使用 `SMTP_FROM` 中的姓名和 `SITE_NAME`。发件域名配好 SPF、DKIM、DMARC（在邮件服务商的后台能拿到要加的 DNS 记录）。版权投诉页公布的联系邮箱是 `CONTACT_EMAIL`，不配时用发件人地址。先只连接、登录，不发信：
 
 ```bash
 go run ./cmd/mailcheck -dial

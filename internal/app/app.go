@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	netmail "net/mail"
 	"net/url"
 	"os"
 	"sort"
@@ -609,17 +608,9 @@ func newMailer(cfg config.Config, pool *db.Pool, log *slog.Logger, options Optio
 			transport = mail.LogTransport{Log: log}
 		}
 	}
-	from := cfg.MailFrom
-	if from == "" {
-		host := "localhost"
-		if parsed, err := url.Parse(cfg.SiteURL); err == nil && parsed.Hostname() != "" {
-			host = parsed.Hostname()
-		}
-		from = (&netmail.Address{Name: cfg.SiteName, Address: "noreply@" + host}).String()
-	}
 	limits := mail.DefaultLimits
 	if cfg.MailHourlyLimit > 0 {
 		limits.PerHour = cfg.MailHourlyLimit
 	}
-	return mail.New(transport, mail.NewChecker(options.MXResolver), pool, from, mail.Site{Name: cfg.SiteName, URL: cfg.SiteURL}, limits, log)
+	return mail.New(transport, mail.NewChecker(options.MXResolver), pool, cfg.Sender(), mail.Site{Name: cfg.SiteName, URL: cfg.SiteURL}, limits, log)
 }

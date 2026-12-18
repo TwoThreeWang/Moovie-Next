@@ -35,7 +35,8 @@ type Config struct {
 	SMTPUsername string
 	SMTPPassword string
 	// MailFrom 是发件人，如 "影牛 <noreply@example.com>"。
-	MailFrom string
+	MailFrom     string
+	MailFromName string // SMTP_FROM_NAME 优先于 SMTP_FROM 中的显示名。
 	// MailHourlyLimit 是全站每小时最多发几封，防止被刷。
 	MailHourlyLimit int
 	// ContactEmail 是对外公布的联系邮箱（版权投诉等）。不配置时用发件人地址。
@@ -81,6 +82,28 @@ type Config struct {
 // Dev 表示是否是开发环境。
 func (c Config) Dev() bool { return c.Env != "production" }
 
+// Sender 统一网站、后台任务和 mailcheck 使用的发件人。
+func (cfg Config) Sender() string {
+	from := cfg.MailFrom
+	if from == "" {
+		host := "localhost"
+		if parsed, err := url.Parse(cfg.SiteURL); err == nil && parsed.Hostname() != "" {
+			host = parsed.Hostname()
+		}
+		from = "noreply@" + host
+	}
+	addr, err := mail.ParseAddress(from)
+	if err != nil {
+		return from
+	}
+	if cfg.MailFromName != "" {
+		addr.Name = cfg.MailFromName
+	} else if addr.Name == "" {
+		addr.Name = cfg.SiteName
+	}
+	return addr.String()
+}
+
 // Load 读取配置。已经存在的环境变量优先于 .env 文件。
 func Load() (Config, error) {
 	LoadDotEnv()
@@ -100,6 +123,7 @@ func Load() (Config, error) {
 		SMTPUsername:      get("SMTP_USER", ""),
 		SMTPPassword:      get("SMTP_PASS", ""),
 		MailFrom:          get("SMTP_FROM", ""),
+		MailFromName:      get("SMTP_FROM_NAME", ""),
 		ContactEmail:      get("CONTACT_EMAIL", ""),
 		TelegramToken:     get("TELEGRAM_BOT_TOKEN", ""),
 		TelegramChatID:    get("TELEGRAM_CHAT_ID", ""),

@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	netmail "net/mail"
 	"os"
 	"time"
 
@@ -31,6 +32,11 @@ func main() {
 		fail(err)
 	}
 	ctx := context.Background()
+	from := cfg.Sender()
+	sender, err := netmail.ParseAddress(from)
+	if err != nil {
+		fail(errors.New("SMTP_FROM 发件人地址格式不正确"))
+	}
 	if *dial {
 		if cfg.SMTPHost == "" {
 			fail(errors.New("没有配置 SMTP_HOST"))
@@ -40,7 +46,7 @@ func main() {
 		if err := transport.Check(ctx); err != nil {
 			fail(fmt.Errorf("连接 %s:%d 失败: %w", cfg.SMTPHost, cfg.SMTPPort, err))
 		}
-		fmt.Printf("SMTP 连接、加密、登录都成功（%s:%d，%s）。发件人：%s\n", cfg.SMTPHost, cfg.SMTPPort, time.Since(start).Round(time.Millisecond), cfg.MailFrom)
+		fmt.Printf("SMTP 连接、加密、登录都成功（%s:%d，%s）。发件人：%s <%s>\n", cfg.SMTPHost, cfg.SMTPPort, time.Since(start).Round(time.Millisecond), sender.Name, sender.Address)
 		if *to == "" {
 			return
 		}
@@ -60,10 +66,6 @@ func main() {
 			fail(err)
 		}
 		transport := &mail.SMTP{Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword}
-		from := cfg.MailFrom
-		if from == "" {
-			fail(errors.New("请设置 SMTP_FROM，例如 \"影牛 <hello@你的域名>\""))
-		}
 		logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 		mailer := mail.New(transport, checker, pool, from, mail.Site{Name: cfg.SiteName, URL: cfg.SiteURL}, mail.DefaultLimits, logger)
 		start := time.Now()
