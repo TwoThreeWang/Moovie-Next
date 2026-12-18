@@ -293,10 +293,10 @@ type docContact struct {
 
 // docs 是几个静态说明页的内容。
 var docs = map[string]doc{
-	"about": {Title: "关于", Description: "关于 {site}：一个观影管理工具，记录想看和看过、打分写短评、整理片单、追剧集更新、看月度观影报告；作品资料来自豆瓣、TMDB、IMDb 和 Wikidata。", Sections: []docSection{
+	"about": {Title: "关于", Description: "关于 {site}：一个观影管理工具，记录想看和看过、打分写短评、整理片单、追剧集更新、看月度观影报告。", Sections: []docSection{
 		{Heading: "这是什么", Body: []string{
 			"这是一个观影管理工具：记录想看和看过、给作品打分写短评、整理片单、追剧集更新、看月度观影报告。",
-			"作品资料来自豆瓣、TMDB、IMDb 和 Wikidata 等公开的影视资料库。装上浏览器插件，还能把你在豆瓣的标记同步过来。",
+			"装上浏览器插件，还能把你在豆瓣的标记同步过来。",
 			"手机、平板和电脑都能用，也可以添加到桌面，用起来像一个 App。",
 		}},
 		{Heading: "名称的由来", Body: []string{

@@ -1553,11 +1553,18 @@ func TestCopyrightContact(t *testing.T) {
 		t.Error("没有设置联系方式的页面不应该显示联系方式")
 	}
 	changelog := s.get("/changelog")
+	for path, body := range map[string]string{"/about": about.body, "/changelog": changelog.body} {
+		for _, phrase := range []string{"资料来自", "作品资料以豆瓣为主", "Wikidata"} {
+			if strings.Contains(body, phrase) {
+				t.Errorf("%s 仍显示作品资料来源 %q", path, phrase)
+			}
+		}
+	}
 	mustContain(t, changelog, "v5.6.5", "2026-12-18", "两步完成注册", "重新获取验证码", "注册后自动同步", "已有账号继续用原来的邮箱和密码登录")
 	mustContain(t, changelog, "v5.6.4", "2026-12-14", "点按跳 5 秒，双击跳 10 秒", "左侧调亮度，右侧调音量", "随时查看播放操作", "安卓投屏提示可以留着看", "投屏结束后接着看", "取消静音后恢复原音量")
 	mustContain(t, changelog, "v5.6.3", "2026-12-10", "边查边显示，已查到的结果接着用", "线路失效时自动换线", "连不上的源暂停一阵，恢复后继续用")
 	mustContain(t, changelog, "v5.5.0", "2026-11-29", "扫码连接电视", "设置里管理电视")
-	mustContain(t, changelog, "v5.4.1", "个别作品被豆瓣拒绝时继续补资料", "片尾广告不再反复跳过")
+	mustContain(t, changelog, "v5.4.1", "个别作品请求被拒绝时继续补资料", "片尾广告不再反复跳过")
 	mustContain(t, changelog, "v5.4.0", "新作品马上有资料", "v5.3.3", "换了代理还是一直被限制", "v5.3.2", "关于页更完整", "示例订阅换了地址", "v5.3.1", "电影和剧集互不影响", "安卓上片单预览打不开", "v5.3.0", "浏览器插件", "v5.2.4", "每天的豆瓣同步更省", "v5.2.3", "反馈改成对话", "安卓投屏", "v5.2.2", "综艺按期选集", "v5.2.1", "弹幕加载不出来", "v5.2.0", "2026-11-22", "发现页的新排序", "v5.1.1", "兼容 TVBox 配置", "v5.1.0", "2026-11-20", "v5.0.0", "2026-11-16", "💥 破坏性变更 (Breaking Changes)", "✨ 新增 (Added)", "登录即同步")
 }
 

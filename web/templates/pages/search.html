@@ -9,7 +9,7 @@
 <div class="chips pad"><a class="chip-l" href="/trends">热搜榜</a><a class="chip-l" href="/discover">发现</a><a class="chip-l" href="/list">片单</a></div>
 <section class="search-sec" id="recent-wrap" hidden><div class="row-head"><h2 class="row-title">最近搜索</h2><button class="row-more" id="recent-clear">清除</button></div><div class="chips wrap" id="recent"></div></section>
 {{if .Trending}}<section class="search-sec"><div class="row-head"><h2 class="row-title">大家都在搜</h2><a class="row-more" href="/trends">热搜榜<svg class="i"><use href="#i-chev-r"/></svg></a></div>
-<ol class="hot">{{range $i, $k := .Trending}}<li><a href="/search?q={{$k.Keyword}}"><b>{{add $i 1}}</b>{{$k.Keyword}}{{if $k.New}}<span class="trend-tag new">新</span>{{else if $k.Rising}}<span class="trend-tag up">升</span>{{end}}</a></li>{{end}}</ol></section>
+<ol class="hot">{{range $i, $k := .Trending}}<li><a class="trend-row" href="/search?q={{$k.Keyword}}"><b>{{add $i 1}}</b>{{$k.Keyword}}{{if $k.New}}<span class="trend-tag new">新</span>{{else if $k.Rising}}<span class="trend-tag up">升</span>{{end}}</a></li>{{end}}</ol></section>
 {{else if .Hot}}<section class="search-sec"><div class="row-head"><h2 class="row-title">大家都在看</h2><a class="row-more" href="/trends">热搜榜<svg class="i"><use href="#i-chev-r"/></svg></a></div>
 <ol class="hot">{{range $i, $m := .Hot}}<li><a href="/m/{{$m.ID}}"><b>{{add $i 1}}</b>{{$m.Title}}</a></li>{{end}}</ol></section>{{end}}
 </div>

@@ -34,8 +34,8 @@
 <div class="spark-grid">{{range .Trends}}<div class="spark-card"><div class="spark-head"><b>{{.Label}}</b><span class="dim">今天 {{.Today}} · 30 天共 {{.Total}}</span></div>
 <div class="spark" role="img" aria-label="{{.Label}}：最近 30 天每天的数量">{{range .Bars}}<i style="--h:{{.}}%"></i>{{end}}</div></div>{{end}}</div></section>{{end}}
 <div class="admin-panels">
-<section class="card-panel"><h2>外部来源</h2>
-<ul class="plain"><li>豆瓣：已启用（主要来源）· {{template "admin_lane" .DoubanLane}}{{if .DoubanProxy}} · 通过 DOUBAN_PROXY 出站{{end}}</li><li>TMDB：{{if .TMDB}}已启用{{else}}未配置 TMDB_API_TOKEN，没有剧照和分集信息{{end}}</li><li>AI 语义描述：{{if .AI}}已启用{{else}}未配置 AI_BASE_URL / AI_MODEL，新作品不写描述，也就没有向量{{end}}</li>
+<section class="card-panel"><h2>外部服务</h2>
+<ul class="plain"><li>豆瓣：已启用· {{template "admin_lane" .DoubanLane}}{{if .DoubanProxy}} · 通过 DOUBAN_PROXY 出站{{end}}</li><li>TMDB：{{if .TMDB}}已启用{{else}}未配置 TMDB_API_TOKEN，没有剧照和分集信息{{end}}</li><li>AI 语义描述：{{if .AI}}已启用{{else}}未配置 AI_BASE_URL / AI_MODEL，新作品不写描述，也就没有向量{{end}}</li>
 <li>红果短剧：{{template "admin_lane" .HongguoLane}} · {{if .ShortSync}}每天抓榜单、重点剧目和新上架的短剧，每周抓分类{{else}}定期抓取已关闭（HONGGUO_SYNC=false），只在有人打开时抓单部{{end}}</li>
 <li>向量：{{if .Embedder}}已启用{{else}}未配置 EMBEDDING_BASE_URL，推荐按类型和热门榜生成{{end}}</li>
 <li>发信：{{if .Mail}}已启用{{else}}未配置 SMTP，不能注册和找回密码{{end}}</li>
@@ -51,7 +51,7 @@
 <form method="post" action="/admin/tasks">{{template "csrf" .CSRF}}<input type="hidden" name="task" value="short-sitemaps"><button class="btn btn-glass">收录新上架的短剧</button></form>{{end}}
 </div></section>
 </div>
-<section class="card-panel"><h2>资料采集（插件、电视帮忙补豆瓣资料）</h2>
+<section class="card-panel"><h2>资料采集（插件和电视）</h2>
 <p class="muted">次数都是「今天 / 最近 7 天」，来领任务的设备是「最近 1 小时 / 24 小时」。设备数是 0：这类客户端都没在干活（版本太旧、没满足空闲条件、被豆瓣暂停了）；领到空的多：服务器那边没有可借的任务；「豆瓣那边」是客户端在豆瓣碰到、没交上来的（插件 1.0.1、2026-12 以后的电视才报）；「没采用」是交上来了但没写进作品库的。</p>
 <div class="table-wrap"><table class="table"><thead><tr><th>途径</th><th>来领任务的设备</th><th>领任务次数</th><th>给出作品</th><th>采用</th><th>豆瓣那边</th><th>没采用</th><th>版本（7 天内用过）</th></tr></thead><tbody>
 {{range .Collector}}<tr><td>{{.Label}}</td><td>{{.Fetching}}</td><td>{{.Tasks}}</td><td>{{.Given}}</td><td>{{.Applied}}</td><td>{{.Douban}}</td><td>{{.Rejected}}</td><td>{{.Versions}}</td></tr>

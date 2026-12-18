@@ -15,6 +15,6 @@
 {{if .Rows}}<div class="rows">{{range .Rows}}{{template "row" dict "Row" .}}{{end}}</div>{{end}}
 {{with .Prev}}<nav class="pager" aria-label="作品分页"><a class="btn btn-glass" href="{{.}}" rel="prev">上一页</a></nav>{{end}}
 {{if .Cards}}<div class="grid" id="grid">{{template "grid_cards" .}}</div>{{else}}<p class="empty">这个筛选条件下还没有作品。</p>{{end}}
-{{if .Short}}<p class="hint">短剧资料来自<a href="https://hongguoduanju.com/" rel="noopener noreferrer" target="_blank">红果短剧</a>。剧种只有上过红果分类和榜单的短剧才知道，按剧种筛选时看到的是其中较热门的部分。</p>{{end}}
+{{if .Short}}<p class="hint">只有部分短剧标注了剧种，按剧种筛选时主要会看到热门作品。</p>{{end}}
 {{template "footer" .}}
 </main>{{end}}
