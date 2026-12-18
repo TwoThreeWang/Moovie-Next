@@ -24,7 +24,13 @@ object Account {
 
     fun load(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val previous = token
         token = prefs.getString("token", "") ?: ""
+        if (previous != token || !signedIn) {
+            com.moovie.tv.net.PageCache.reset(context, token)
+            Repo.clear()
+            Finder.clear()
+        }
         userName = prefs.getString("user_name", "") ?: ""
         subscription = prefs.getString("subscription", "") ?: ""
         sources = parseSources(prefs.getString("sources", "") ?: "")
@@ -50,6 +56,7 @@ object Account {
      */
     suspend fun refreshSubscription(context: Context, force: Boolean = false): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val owner = token
         val url = subscription
         if (!signedIn || url.isEmpty()) return false
         if (!force && System.currentTimeMillis() - prefs.getLong("refreshed_at", 0) < 6 * 3600 * 1000L) return false
@@ -60,11 +67,14 @@ object Account {
                 com.moovie.tv.net.Net.client.newCall(request).execute().use { if (it.isSuccessful) it.body?.string() else null }
             }.getOrNull()
         } ?: return false
-        val list = Config.parseSources(text)
+        if (owner != token) return false
+        val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Config.parseSources(text) }
+        if (owner != token) return false
         if (list.isEmpty()) return false
         val json = JSONArray()
         list.forEach { json.put(JSONObject().put("key", it.key).put("name", it.name).put("api", it.api)) }
         prefs.edit().putString("sources", json.toString()).apply()
+        if (sources != list) { Repo.clear(); Finder.clear() }
         sources = list
         return true
     }

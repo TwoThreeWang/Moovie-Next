@@ -2,14 +2,28 @@ package com.moovie.tv.ui
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.animation.PathInterpolator
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.core.view.doOnPreDraw
+import androidx.lifecycle.lifecycleScope
+import com.bumptech.glide.Glide
+import com.bumptech.glide.request.target.Target
+import com.moovie.tv.BuildConfig
 import com.moovie.tv.metrics.Metrics
+import com.moovie.tv.net.Card
+import com.moovie.tv.net.SignedOutException
+import com.moovie.tv.net.TvApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** 所有页面的基类：记录遥控器响应时间。 */
 abstract class BaseActivity : ComponentActivity() {
@@ -17,15 +31,60 @@ abstract class BaseActivity : ComponentActivity() {
         super.attachBaseContext(Screen.wrap(newBase))
     }
 
+    private var warmJob: Job? = null
+    private var preloads = emptyList<Target<Drawable>>()
+
+    /** 焦点连续变化时不发预取请求。只取资料与小海报，不触发搜源、测速或写进度。 */
+    internal fun warm(card: Card?, nextPosters: () -> List<String>) {
+        cancelWarm()
+        val focus = currentFocus ?: return
+        warmJob = lifecycleScope.launch {
+            delay(400)
+            if (!focus.hasFocus() || !hasWindowFocus()) return@launch
+            preloads = PageImages.preload(this@BaseActivity, nextPosters())
+            if (card != null && card.id > 0 && TvApi.cachedMedia(card.id) == null) {
+                try {
+                    TvApi.media(card.id)
+                } catch (_: SignedOutException) {
+                    signedOut()
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                }
+            }
+        }
+    }
+
+    private fun cancelWarm() {
+        warmJob?.cancel()
+        if (preloads.isNotEmpty()) {
+            val glide = Glide.with(window.decorView)
+            preloads.forEach { glide.clear(it) }
+            preloads = emptyList()
+        }
+    }
+
+    override fun onStop() {
+        cancelWarm()
+        super.onStop()
+    }
+
+    protected fun firstContent(name: String, start: Long) {
+        if (BuildConfig.DEV_TOOLS) window.decorView.doOnPreDraw {
+            Metrics.event("${name}_ms", (SystemClock.uptimeMillis() - start).toString())
+        }
+    }
+
     private val drawListener = ViewTreeObserver.OnDrawListener { Metrics.onDraw() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.decorView.viewTreeObserver.addOnDrawListener(drawListener)
+        if (BuildConfig.DEV_TOOLS) window.decorView.viewTreeObserver.addOnDrawListener(drawListener)
     }
 
+    // 这是 Activity 的公开遥控器入口。保留 AndroidX 的事件分发链，让子控件和返回键照常工作。
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode in DPAD_KEYS) Metrics.onKey(event.eventTime)
+        if (BuildConfig.DEV_TOOLS && event.action == KeyEvent.ACTION_DOWN && event.keyCode in DPAD_KEYS) Metrics.onKey(event.eventTime)
         if (event.action == KeyEvent.ACTION_DOWN) com.moovie.tv.data.Collector.touch() // 有人在用：补全资料先停
         return super.dispatchKeyEvent(event)
     }

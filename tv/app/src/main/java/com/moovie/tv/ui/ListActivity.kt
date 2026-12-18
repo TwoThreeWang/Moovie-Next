@@ -67,7 +67,7 @@ class ListActivity : BaseActivity() {
             val total = detail.items.size
             val gridView = findViewById<VerticalGridView>(R.id.grid)
             val grid = PosterGrid(gridView, { card, index -> show(card, index, total, detail.items[index].note) }) { card ->
-                startActivity(MediaActivity.intent(this@ListActivity, card.id))
+                startActivity(MediaActivity.intent(this@ListActivity, card))
             }
             grid.items = detail.items.map { it.card }
             gridView.requestFocus()

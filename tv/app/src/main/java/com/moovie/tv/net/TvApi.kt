@@ -3,6 +3,7 @@ package com.moovie.tv.net
 import com.moovie.tv.BuildConfig
 import com.moovie.tv.data.Account
 import com.moovie.tv.data.Wanted
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -36,7 +37,8 @@ data class RemoteResume(val card: Card, val season: Int, val episode: Int, val p
 
 data class RemoteRow(val key: String, val title: String, val items: List<Card>)
 data class ListSummary(val slug: String, val title: String, val author: String, val count: Int, val covers: List<String>)
-data class HomeData(val resume: List<RemoteResume>, val rows: List<RemoteRow>, val lists: List<ListSummary>)
+data class HomeData(val resume: List<RemoteResume>, val rows: List<RemoteRow>, val lists: List<ListSummary>, val part: String = "")
+data class SearchPage(val items: List<Card>, val fast: Boolean)
 
 data class UnitInfo(val episode: Int, val title: String, val upcoming: Boolean)
 data class SeasonInfo(val id: Long, val season: Int, val title: String, val year: Int)
@@ -71,34 +73,66 @@ object TvApi {
     }
 
     private suspend fun call(method: String, path: String, body: String? = null): String = withContext(Dispatchers.IO) {
+        val owner = Account.token
         val builder = Request.Builder().url(BuildConfig.SITE_URL + path)
-            .header("Authorization", "Bearer ${Account.token}")
+            .header("Authorization", "Bearer $owner")
             .header("Accept", "application/json")
         when (method) {
             "GET" -> builder.get()
             "DELETE" -> builder.delete()
             else -> builder.method(method, (body ?: "").toRequestBody(JSON))
         }
-        Net.client.newCall(builder.build()).execute().use { response ->
-            if (response.code == 401) throw SignedOutException()
-            if (!response.isSuccessful) throw HttpStatusException(response.code)
-            response.body?.string().orEmpty()
+        try {
+            Net.client.newCall(builder.build()).readText(authenticated = true)
+        } finally {
+            if (owner != Account.token) throw CancellationException("账号已变更")
         }
     }
 
-    suspend fun home(): HomeData {
-        val o = JSONObject(call("GET", "/api/tv/home"))
+    private suspend fun <T> cached(key: String, ttl: Long, parse: (JSONObject) -> T): T? =
+        withContext(Dispatchers.Default) {
+            val raw = PageCache.read(key, ttl) ?: return@withContext null
+            runCatching { parse(JSONObject(raw)) }.getOrNull()
+        }
+
+    private suspend fun <T> fetch(key: String, path: String, parse: (JSONObject) -> T): T =
+        withContext(Dispatchers.Default) {
+            val owner = Account.token
+            val version = PageCache.progressVersion
+            val raw = call("GET", path)
+            val value = parse(JSONObject(raw))
+            if (owner != Account.token) throw CancellationException("账号已变更")
+            PageCache.save(owner, key, raw, version)
+            value
+        }
+
+    val homeParts = listOf("resume", "charts", "today", "foryou", "lists")
+    suspend fun cachedHome(part: String): HomeData? {
+        require(part in homeParts)
+        return cached("home-$part", 86_400_000, ::parseHome)
+    }
+    suspend fun home(part: String): HomeData {
+        require(part in homeParts)
+        return fetch("home-$part", "/api/tv/home?part=$part", ::parseHome)
+    }
+
+    private fun parseHome(o: JSONObject): HomeData {
         return HomeData(
             resume = o.optJSONArray("continue").objects().map { r ->
                 RemoteResume(card(r), r.optInt("season"), r.optInt("episode"), r.optDouble("position", 0.0), r.optDouble("duration", 0.0), image(r.optString("still")))
             },
             rows = o.optJSONArray("rows").objects().map { r -> RemoteRow(r.optString("key"), r.optString("title"), r.optJSONArray("items").objects().map(::card)) },
-            lists = o.optJSONArray("lists").objects().map(::listSummary),
+            lists = o.optJSONArray("lists").objects().map(::listSummary), part = o.optString("part"),
         )
     }
 
-    suspend fun media(id: Long): MediaDetail {
-        val o = JSONObject(call("GET", "/api/tv/media/$id"))
+    suspend fun cachedMedia(id: Long) = cached("media-$id", 60_000, ::parseMedia)
+    suspend fun media(id: Long) = fetch("media-$id", "/api/tv/media/$id", ::parseMedia)
+    suspend fun positions(id: Long) = withContext(Dispatchers.Default) {
+        parsePositions(JSONObject(call("GET", "/api/tv/media/$id?part=positions")))
+    }
+
+    private fun parseMedia(o: JSONObject): MediaDetail {
         return MediaDetail(
             id = o.optLong("id"), type = o.optString("type"), title = o.optString("title"), originalTitle = o.optString("original_title"),
             aliases = o.optJSONArray("aliases").strings(), year = o.optInt("year"), season = o.optInt("season"),
@@ -108,37 +142,47 @@ object TvApi {
             directors = o.optJSONArray("directors").strings(), actors = o.optJSONArray("actors").strings(),
             duration = o.optInt("duration"), rating = o.optDouble("rating", 0.0), ratingSource = o.optString("rating_source"),
             units = o.optJSONArray("units").objects().map { UnitInfo(it.optInt("episode"), it.optString("title"), it.optBoolean("upcoming")) },
-            positions = o.optJSONArray("positions").objects().map {
-                PositionInfo(it.optInt("season"), it.optInt("episode"), it.optDouble("position", 0.0), it.optDouble("duration", 0.0), it.optBoolean("completed"), it.optLong("at"))
-            },
+            positions = parsePositions(o),
             seasons = o.optJSONArray("seasons").objects().map { SeasonInfo(it.optLong("id"), it.optInt("season"), it.optString("title"), it.optInt("year")) },
         )
     }
 
-    suspend fun search(query: String): List<Card> {
-        val url = (BuildConfig.SITE_URL + "/api/tv/search").toHttpUrl().newBuilder().addQueryParameter("q", query).build()
-        val path = url.encodedPath + "?" + url.encodedQuery
-        return JSONObject(call("GET", path)).optJSONArray("items").objects().map(::card)
+    private fun parsePositions(o: JSONObject) = o.optJSONArray("positions").objects().map {
+        PositionInfo(it.optInt("season"), it.optInt("episode"), it.optDouble("position", 0.0), it.optDouble("duration", 0.0), it.optBoolean("completed"), it.optLong("at"))
+    }
+
+    private fun parseSearch(o: JSONObject) = SearchPage(o.optJSONArray("items").objects().map(::card), o.optBoolean("fast"))
+    // 快速结果不能覆盖完整补搜。旧服务端没有 fast 标记，按完整结果处理。
+    suspend fun cachedSearch(query: String) =
+        cached("search-full-$query", 300_000, ::parseSearch)
+            ?: cached("search-fast-$query", 300_000, ::parseSearch)
+
+    suspend fun search(query: String, fast: Boolean = true): SearchPage {
+        val builder = (BuildConfig.SITE_URL + "/api/tv/search").toHttpUrl().newBuilder().addQueryParameter("q", query)
+        if (fast) builder.addQueryParameter("fast", "1")
+        val url = builder.build()
+        val key = if (fast) "search-fast-$query" else "search-full-$query"
+        return fetch(key, url.encodedPath + "?" + url.encodedQuery, ::parseSearch)
     }
 
     /** 发现页一页：type 为空是全部；decade 为 0 是不限年代；sort 是 hot、rating、new。genres 是这个类型可选的类别。 */
-    suspend fun discover(type: String, genre: String, decade: Int, sort: String, offset: Int): DiscoverPage {
+    suspend fun discover(type: String, genre: String, decade: Int, sort: String, offset: Int): DiscoverPage = withContext(Dispatchers.Default) {
         val url = (BuildConfig.SITE_URL + "/api/tv/discover").toHttpUrl().newBuilder()
             .addQueryParameter("type", type).addQueryParameter("genre", genre)
             .addQueryParameter("decade", decade.toString()).addQueryParameter("sort", sort)
             .addQueryParameter("offset", offset.toString()).build()
         val o = JSONObject(call("GET", url.encodedPath + "?" + url.encodedQuery))
         val genres = o.optJSONArray("genres")
-        return DiscoverPage(
+        DiscoverPage(
             items = o.optJSONArray("items").objects().map(::card),
             more = o.optBoolean("more"),
             genres = if (genres == null) emptyList() else (0 until genres.length()).map { genres.optString(it) }.filter { it.isNotEmpty() },
         )
     }
 
-    suspend fun list(slug: String): ListDetail {
+    suspend fun list(slug: String): ListDetail = withContext(Dispatchers.Default) {
         val o = JSONObject(call("GET", "/api/tv/lists/" + java.net.URLEncoder.encode(slug, "UTF-8")))
-        return ListDetail(
+        ListDetail(
             list = listSummary(o.optJSONObject("list") ?: JSONObject()),
             description = o.optString("description"),
             items = o.optJSONArray("items").objects().map { ListEntry(card(it), it.optString("note")) },
@@ -149,11 +193,17 @@ object TvApi {
     suspend fun savePosition(mediaId: Long, season: Int, episode: Int, position: Double, duration: Double, completed: Boolean, at: Long) {
         val item = JSONObject().put("media_id", mediaId).put("season", season).put("episode", episode)
             .put("position", position).put("duration", duration).put("completed", completed).put("at", at)
+        val owner = Account.token
         call("POST", "/api/tv/positions", JSONObject().put("items", JSONArray().put(item)).toString())
+        PageCache.invalidateProgress(owner, mediaId)
     }
 
     /** 从继续观看里移除。 */
-    suspend fun removePosition(mediaId: Long) { call("DELETE", "/api/tv/positions/$mediaId") }
+    suspend fun removePosition(mediaId: Long) {
+        val owner = Account.token
+        call("DELETE", "/api/tv/positions/$mediaId")
+        PageCache.invalidateProgress(owner, mediaId)
+    }
 
     suspend fun logout() { runCatching { call("POST", "/api/tv/logout") } }
 

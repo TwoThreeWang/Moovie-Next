@@ -24,7 +24,7 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.io.InterruptedIOException
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
@@ -56,8 +56,10 @@ object LineCheck {
     private const val TIMEOUT_S = 8L
     private const val WARM_TIMEOUT_MS = 15_000L  // 试下：热身那段的时限
     private const val TIMED_TIMEOUT_MS = 15_000L // 试下：计时那段的时限
-    private val results = ConcurrentHashMap<String, Result>()
-    private val heads = HashMap<String, Pair<Long, Deferred<Long>>>() // 视频服务器 → (开始时间, 回应时间)：10 分钟内只碰一次。用 synchronized(heads) 保护
+    private val results = Collections.synchronizedMap(object : LinkedHashMap<String, Result>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Result>?) = size > 64
+    })
+    private val heads = LinkedHashMap<String, Pair<Long, Deferred<Long>>>() // 视频服务器 → (开始时间, 回应时间)：10 分钟内只碰一次。用 synchronized(heads) 保护
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gate = Semaphore(4) // 同时最多检查 4 条
 
@@ -184,6 +186,7 @@ object LineCheck {
                     ((System.nanoTime() - started) / 1_000_000).coerceAtLeast(1)
                 }
             }
+            if (heads.size >= 128) heads.remove(heads.keys.first())
             heads[host] = now to created
             created.invokeOnCompletion { e -> // 失败的下次重新碰
                 if (e != null) synchronized(heads) { if (heads[host]?.second === created) heads.remove(host) }

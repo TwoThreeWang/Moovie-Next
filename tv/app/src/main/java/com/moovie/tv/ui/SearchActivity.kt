@@ -3,6 +3,7 @@ package com.moovie.tv.ui
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.speech.RecognizerIntent
 import android.text.Editable
 import android.text.TextWatcher
@@ -17,16 +18,26 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.leanback.widget.VerticalGridView
 import androidx.lifecycle.lifecycleScope
 import com.moovie.tv.R
+import com.moovie.tv.data.Config
+import com.moovie.tv.data.Match
+import com.moovie.tv.data.Repo
+import com.moovie.tv.data.Vod
+import com.moovie.tv.net.Card
 import com.moovie.tv.net.InputServer
 import com.moovie.tv.net.NetError
 import com.moovie.tv.net.SignedOutException
 import com.moovie.tv.net.TvApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
 /**
@@ -35,7 +46,7 @@ import org.json.JSONArray
  *   - 盒子自带的输入法（一般有拼音）：按 OK 打开；
  *   - 语音：盒子装了语音识别才显示按钮；
  *   - 手机：右上角二维码，手机连同一个 Wi-Fi 扫码后在手机上打字（InputServer，局域网直连）。
- * 停止输入半秒后自动搜；打开过的结果记进搜索记录，下次直接选。
+ * 停止输入片刻后自动搜；打开过的结果记进搜索记录，下次直接选。
  */
 class SearchActivity : BaseActivity() {
     companion object {
@@ -51,9 +62,9 @@ class SearchActivity : BaseActivity() {
     private lateinit var grid: PosterGrid
     private var job: Job? = null
     private var last = ""
-    private var server: InputServer? = null
+    private var phoneJob: Job? = null
     /** 影牛作品库里没有、在资源站里直接搜到的（卡片编号是负数）。 */
-    private val loose = HashMap<Long, com.moovie.tv.data.Vod>()
+    private val loose = LinkedHashMap<Long, Vod>()
 
     private val voice = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
@@ -70,16 +81,18 @@ class SearchActivity : BaseActivity() {
         status.text = HINT
         grid = PosterGrid(findViewById<VerticalGridView>(R.id.grid), { card, _ ->
             tip.text = if (card.id < 0) "${cardLine(card)} · 资源站「${loose[card.id]?.source?.name ?: ""}」，影牛没有这部的资料，进度只记在这台电视上" else cardLine(card)
-        }) { card ->
+        }, showTitles = true) { card ->
             remember(last)
             val vod = loose[card.id]
-            if (vod != null) startActivity(Intent(this, DetailActivity::class.java).putExtra(DetailActivity.EXTRA_SOURCE, vod.source.key).putExtra(DetailActivity.EXTRA_VOD, vod.id))
-            else startActivity(MediaActivity.intent(this, card.id))
+            if (vod != null) {
+                Repo.remember(vod)
+                startActivity(Intent(this, DetailActivity::class.java).putExtra(DetailActivity.EXTRA_SOURCE, vod.source.key).putExtra(DetailActivity.EXTRA_VOD, vod.id))
+            } else startActivity(MediaActivity.intent(this, card))
         }
         query.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) { search(s?.toString().orEmpty(), 500) }
+            override fun afterTextChanged(s: Editable?) { search(s?.toString().orEmpty(), 280) }
         })
         query.setOnEditorActionListener { _, action, event ->
             if (action == EditorInfo.IME_ACTION_SEARCH || event?.keyCode == KeyEvent.KEYCODE_ENTER) {
@@ -95,19 +108,36 @@ class SearchActivity : BaseActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (interrupted) {
+            interrupted = false
+            search(query.text.toString(), 0)
+        }
         // 用手机输入：搜索页在前台时才开着
-        val s = InputServer { text -> setQuery(text) }
-        val url = s.start()
-        server = s
         val phone = findViewById<View>(R.id.phone)
-        if (url == null) { phone.visibility = View.GONE; return }
-        findViewById<ImageView>(R.id.qr).setImageBitmap(Qr.bitmap(url, 256))
-        phone.visibility = View.VISIBLE
+        phone.visibility = View.GONE
+        phoneJob = lifecycleScope.launch {
+            val server = InputServer { text -> if (isActive) setQuery(text) }
+            try {
+                val bitmap = withContext(Dispatchers.IO) {
+                    server.start()?.let { Qr.bitmap(it, 256) }
+                } ?: return@launch
+                findViewById<ImageView>(R.id.qr).setImageBitmap(bitmap)
+                phone.visibility = View.VISIBLE
+                awaitCancellation()
+            } finally {
+                server.stop()
+            }
+        }
     }
 
+    private var interrupted = false
     override fun onStop() {
-        server?.stop()
-        server = null
+        if (job?.isActive == true) {
+            job?.cancel()
+            interrupted = true
+            requested = ""
+        }
+        phoneJob?.cancel()
         super.onStop()
     }
 
@@ -130,68 +160,121 @@ class SearchActivity : BaseActivity() {
         }
     }
 
+    private var requested = ""
     private fun search(text: String, wait: Long) {
         val q = text.trim()
-        if (q == last) return
+        if (q == requested && (last == q || wait > 0)) return
         job?.cancel()
+        requested = q
+        if (q != last) {
+            last = ""
+            grid.items = emptyList()
+            loose.clear()
+            tip.text = ""
+        }
+        if (q.isEmpty()) { status.text = HINT; return }
         job = lifecycleScope.launch {
-            delay(wait)
+            val started = SystemClock.uptimeMillis()
+            val cached = TvApi.cachedSearch(q)
+            val library = cached?.items.orEmpty()
+            val direct = if (loose.isEmpty() && library.size < 3) {
+                Repo.cachedSearch(q).map(::sourceCard)
+            } else grid.items.filter { it.id < 0 }
+            if (library.isNotEmpty() || direct.isNotEmpty()) {
+                grid.items = library + direct
+                last = q
+                updateCount(q)
+                firstContent("search_cache", started)
+            } else {
+                status.text = "正在搜「$q」…"
+                delay(wait)
+            }
             last = q
-            if (q.isEmpty()) { grid.items = emptyList(); status.text = HINT; return@launch }
-            status.text = "正在搜「$q」…"
+            val submitted = SystemClock.uptimeMillis()
             try {
-                val items = TvApi.search(q)
-                grid.items = items
-                status.text = if (items.isEmpty()) "作品库里没有「$q」，正在资源站里直接找…" else "「$q」找到 ${items.size} 部，按 ↓ 选择"
-                // 作品库里很少：再去资源站直接搜（影牛没有资料的片子也能看，进度只记在本机）
-                if (items.size < 3) {
-                    val extra = searchSources(q)
-                    if (last != q) return@launch
-                    grid.items = items + extra
-                    status.text = when {
-                        items.isEmpty() && extra.isEmpty() -> "没找到「$q」，换个写法试试（原名、别名也能搜）"
-                        extra.isEmpty() -> "「$q」找到 ${items.size} 部，按 ↓ 选择"
-                        else -> "「$q」：作品库 ${items.size} 部，资源站里直接搜到 ${extra.size} 部，按 ↓ 选择"
-                    }
+                val page = cached ?: TvApi.search(q)
+                if (cached == null && (page.items.isNotEmpty() || direct.isEmpty())) {
+                    grid.items = page.items + direct
+                    if (page.items.isNotEmpty() && direct.isEmpty()) firstContent("search_network", submitted)
+                    updateCount(q)
                 }
+                if (page.items.size < 3) coroutineScope {
+                    // 补搜被取消或失败时只留下快速结果，下次仍可重试。
+                    if (page.fast && q.codePointCount(0, q.length) in 2..60) launch {
+                        try {
+                            val more = TvApi.search(q, fast = false).items
+                            val first = grid.itemCount == 0 && more.isNotEmpty()
+                            grid.items = more + grid.items.filter { it.id < 0 }
+                            if (first) firstContent("search_network", submitted)
+                            updateCount(q)
+                        } catch (e: Exception) {
+                            if (e is CancellationException || e is SignedOutException) throw e
+                            // 保留已显示的快速结果和资源站结果。
+                        }
+                    }
+                    searchSources(q, submitted)
+                }
+                updateCount(q, finished = true)
             } catch (e: SignedOutException) {
                 signedOut()
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                last = ""
-                status.text = "搜索失败：${NetError.describe(e).text}"
+                if (e is CancellationException) throw e
+                requested = ""
+                status.text = if (grid.itemCount > 0) "已显示最近的搜索结果，按 ↓ 选择" else "搜索失败：${NetError.describe(e).text}"
             }
         }
     }
 
-    /** 在各个资源站里直接搜片名，每个源最多等 6 秒；同名同年的只留一条。 */
-    private suspend fun searchSources(q: String): List<com.moovie.tv.net.Card> = kotlinx.coroutines.coroutineScope {
-        val sources = com.moovie.tv.data.Config.current?.sources.orEmpty()
-        val gate = Semaphore(24)
-        val found = sources.map { source ->
-            async {
-                gate.withPermit {
-                    runCatching {
-                        kotlinx.coroutines.withTimeout(6_000) {
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                val url = com.moovie.tv.data.Cms.searchUrl(source.api, q) ?: return@withContext emptyList()
-                                com.moovie.tv.data.Cms.parse(source, com.moovie.tv.data.Repo.get(url)).onEach { com.moovie.tv.data.Repo.remember(it) }
-                            }
-                        }
-                    }.getOrDefault(emptyList())
+    private fun updateCount(q: String, finished: Boolean = false) {
+        val count = grid.itemCount - loose.size
+        status.text = when {
+            grid.itemCount == 0 && !finished -> "正在搜「$q」…"
+            grid.itemCount == 0 -> "没找到「$q」，换个写法试试（原名、别名也能搜）"
+            loose.isEmpty() -> "「$q」找到 $count 部，按 ↓ 选择"
+            else -> "「$q」：作品库 $count 部，资源站里直接搜到 ${loose.size} 部，按 ↓ 选择"
+        }
+    }
+
+    private fun sourceCard(vod: Vod): Card {
+        val id = -1L - loose.size
+        loose[id] = vod
+        val type = if (vod.kind == "movie") "movie" else if (vod.isSeries) "tv" else ""
+        return Card(id, type, vod.name, vod.year, vod.pic, "", 0.0,
+            vod.lines.maxOfOrNull { it.episodes.size } ?: 0, vod.summary, emptyList(), "", vod.source.name)
+    }
+
+    /** 各源独立返回。解析、标题归一化在后台做，主线程只负责合并和追加。 */
+    private suspend fun searchSources(q: String, started: Long) = coroutineScope {
+        val seen = loose.values.mapTo(HashSet()) { Match.normalizeTitle(it.name) + "|" + it.year }
+        if (loose.size >= 21) return@coroutineScope
+        val sources = Repo.ordered(Config.current?.sources.orEmpty())
+        sources.forEach { source ->
+            launch {
+                val results = try {
+                    withContext(Dispatchers.Default) {
+                        Repo.search(source, q, 6_000).filter { Match.incompleteKind(it).isEmpty() }
+                            .map { (Match.normalizeTitle(it.name) + "|" + it.year) to it }
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                    return@launch
+                }
+                val extra = ArrayList<Card>()
+                for ((key, vod) in results) {
+                    if (loose.size >= 21) break
+                    if (!seen.add(key)) continue
+                    Repo.remember(vod)
+                    extra += sourceCard(vod)
+                }
+                if (extra.isNotEmpty()) {
+                    if (grid.itemCount == 0) firstContent("search_source", started)
+                    Repo.rememberSearch(q, loose.values.toList())
+                    grid.append(extra)
+                    updateCount(q)
+                    if (loose.size >= 21) this@coroutineScope.coroutineContext.cancelChildren()
                 }
             }
-        }.flatMap { it.await() }
-        val seen = HashSet<String>()
-        loose.clear()
-        found.filter { com.moovie.tv.data.Match.incompleteKind(it).isEmpty() && seen.add(com.moovie.tv.data.Match.normalizeTitle(it.name) + "|" + it.year) }
-            .take(21)
-            .mapIndexed { i, vod ->
-                val id = -1L - i
-                loose[id] = vod
-                com.moovie.tv.net.Card(id, if (vod.kind == "movie") "movie" else if (vod.isSeries) "tv" else "", vod.name, vod.year, vod.pic, "", 0.0,
-                    vod.lines.maxOfOrNull { it.episodes.size } ?: 0, vod.summary, emptyList(), "", vod.source.name)
-            }
+        }
     }
 
     // ---------------- 搜索记录 ----------------

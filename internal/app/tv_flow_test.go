@@ -102,6 +102,37 @@ func TestTVPairingAndData(t *testing.T) {
 	if r := call(http.MethodGet, "/api/tv/search?q="+url.QueryEscape("雾港"), nil); r.status != http.StatusOK || !strings.Contains(r.body, "雾港") {
 		t.Fatalf("搜索: %d %.300s", r.status, r.body)
 	}
+	for _, part := range []string{"resume", "today", "charts", "foryou", "lists"} {
+		r := call(http.MethodGet, "/api/tv/home?part="+part, nil)
+		var data struct {
+			Part   string
+			Resume []json.RawMessage `json:"continue"`
+			Rows   []struct{ Key string }
+			Lists  []json.RawMessage
+		}
+		if r.status != 200 || json.Unmarshal([]byte(r.body), &data) != nil || data.Part != part ||
+			(len(data.Resume) > 0) != (part == "resume") || (part != "lists" && len(data.Lists) > 0) {
+			t.Fatalf("首页分区 %s: %d %.400s", part, r.status, r.body)
+		}
+		for _, row := range data.Rows {
+			want := "charts"
+			if row.Key == "today" || row.Key == "foryou" {
+				want = row.Key
+			}
+			if part != want {
+				t.Errorf("%s 返回了 %s", part, row.Key)
+			}
+		}
+	}
+	if r := call(http.MethodGet, "/api/tv/home?part=unknown", nil); r.status != 400 {
+		t.Fatal("未知首页分区")
+	}
+	if r := call(http.MethodGet, fmt.Sprintf("/api/tv/media/%d?part=positions", id), nil); r.status != 200 || !strings.Contains(r.body, `"position":600`) || strings.Contains(r.body, `"units"`) {
+		t.Fatalf("增量进度: %s", r.body)
+	}
+	if r := call(http.MethodGet, "/api/tv/search?fast=1&q="+url.QueryEscape("雾港"), nil); r.status != 200 || !strings.Contains(r.body, `"fast":true`) || !strings.Contains(r.body, "雾港") {
+		t.Fatalf("快速搜索: %s", r.body)
+	}
 	// 发现页：按类型、类别筛选，返回可选的类别；筛不到时是空列表
 	if r := call(http.MethodGet, "/api/tv/discover?type=tv&genre="+url.QueryEscape("悬疑")+"&sort=rating", nil); r.status != http.StatusOK ||
 		!strings.Contains(r.body, "雾港") || !strings.Contains(r.body, `"genres":[`) || !strings.Contains(r.body, `"more":false`) {
@@ -162,7 +193,9 @@ func TestTVVersion(t *testing.T) {
 	if r.status != http.StatusOK || !strings.Contains(r.body, `"version_code":12`) || !strings.Contains(r.body, strings.Repeat("a", 64)) || !strings.Contains(r.body, `"min_version_code":3`) {
 		t.Fatalf("版本说明: %d %s", r.status, r.body)
 	}
-	if r := s.get("/tv/app"); !strings.Contains(r.body, `href="https://example.com/tv.apk"`) || !strings.Contains(r.body, "0.2.0") || strings.Contains(r.body, "即将推出") {
-		t.Fatalf("介绍页应该有下载按钮: %.300s", r.body)
+	page := s.get("/tv/app")
+	mustContain(t, page, `href="https://example.com/tv.apk"`, "0.2.0", "电视版更新记录", "v0.4.2", "搜索结果显示片名", "卡顿时才提醒换线", "v0.4.1", "v0.4.0", "修了一些问题")
+	if strings.Contains(page.body, "即将推出") {
+		t.Fatalf("已有安装包时不应显示即将推出: %.300s", page.body)
 	}
 }

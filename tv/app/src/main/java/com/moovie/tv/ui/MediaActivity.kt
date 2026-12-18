@@ -3,6 +3,7 @@ package com.moovie.tv.ui
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -14,28 +15,28 @@ import androidx.leanback.widget.BaseGridView
 import androidx.leanback.widget.HorizontalGridView
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
-import com.bumptech.glide.Glide
 import com.moovie.tv.R
 import com.moovie.tv.data.Config
+import com.moovie.tv.data.Episode
 import com.moovie.tv.data.Finder
 import com.moovie.tv.data.Found
-import com.moovie.tv.data.Episode
 import com.moovie.tv.data.Issue
 import com.moovie.tv.data.LineCheck
 import com.moovie.tv.data.LineSpeed
 import com.moovie.tv.data.Match
 import com.moovie.tv.data.SpeedStore
+import com.moovie.tv.net.Card
 import com.moovie.tv.net.MediaDetail
 import com.moovie.tv.net.NetError
 import com.moovie.tv.net.PositionInfo
 import com.moovie.tv.net.SignedOutException
 import com.moovie.tv.net.TvApi
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * 作品详情（登录后，设计稿 tv/design-demos/detail.html）：资料来自影牛，片源在各个资源站里现找（Finder）。
@@ -52,6 +53,13 @@ class MediaActivity : BaseActivity() {
     companion object {
         private const val EXTRA_ID = "id"
         private const val PAGE = 30
+
+        fun intent(context: Context, card: Card): Intent = intent(context, card.id)
+            .putExtra("previewTitle", card.title)
+            .putExtra("previewSummary", card.summary.take(800))
+            .putExtra("previewPicture", card.backdrop.ifEmpty { card.poster })
+            .putExtra("previewMeta", cardLine(card, includeTitle = false))
+            .putExtra("openedAt", SystemClock.uptimeMillis())
 
         fun intent(context: Context, id: Long): Intent =
             Intent(context, MediaActivity::class.java).putExtra(EXTRA_ID, id)
@@ -99,12 +107,21 @@ class MediaActivity : BaseActivity() {
         if (Config.current == null) Config.load(this)
         SpeedStore.init(this)
         status.text = ""
-        showLoading(true)
+        val preview = intent.getStringExtra("previewTitle")
+        if (!preview.isNullOrEmpty()) {
+            findViewById<TextView>(R.id.title).text = preview
+            findViewById<TextView>(R.id.meta).text = intent.getStringExtra("previewMeta")
+            findViewById<TextView>(R.id.summary).text = intent.getStringExtra("previewSummary")
+            PageImages.backdrop(findViewById(R.id.backdrop), intent.getStringExtra("previewPicture").orEmpty())
+            firstContent("detail_preview", intent.getLongExtra("openedAt", SystemClock.uptimeMillis()))
+        }
+        showLoading(preview.isNullOrEmpty())
         load(first = true)
     }
 
     override fun onStop() {
         super.onStop()
+        metadata?.cancel()
         prober?.cancel() // 进播放器或离开就停止试下
     }
 
@@ -113,21 +130,58 @@ class MediaActivity : BaseActivity() {
         load(first = false) // 从播放器回来：进度变了，按钮和选集上的「看到哪」要更新
     }
 
+    private var metadata: Job? = null
+    private val episodeNumbers = java.util.IdentityHashMap<com.moovie.tv.data.Line, List<Int>>()
+
+    private fun numbersFor(line: com.moovie.tv.data.Line) = episodeNumbers.getOrPut(line) {
+        Match.numberEpisodes(line.episodes.map { it.label })
+    }
+
+
     private fun load(first: Boolean) {
         val id = intent.getLongExtra(EXTRA_ID, 0L)
-        lifecycleScope.launch {
-            val m = try {
-                TvApi.media(id)
+        val started = SystemClock.uptimeMillis()
+        metadata?.cancel()
+        metadata = lifecycleScope.launch {
+            try {
+                if (first || media == null) {
+                    val cached = TvApi.cachedMedia(id)
+                    val m = cached ?: TvApi.media(id)
+                    media = m
+                    showLoading(false)
+                    bindInfo(m)
+                    firstContent(if (cached == null) "detail_network" else "detail_cache", started)
+                    startFinding(m)
+                    if (cached == null) return@launch
+                }
+                // 只在最近观看的集数发生变化、用户还没操作选集时重新定位。
+                val positions = TvApi.positions(id)
+                val old = media ?: return@launch
+                val updated = old.copy(positions = positions)
+                media = updated
+                if (!touched && !updated.isMovie && found.isNotEmpty() &&
+                    old.lastPosition?.episode != updated.lastPosition?.episode) {
+                    val previousSource = sourceKey
+                    chooseSource()
+                    if (sourceKey == previousSource) showEpisodes()
+                    checkRound++
+                    checking.clear()
+                    pendingChecks = 0
+                    ranked = false
+                    prober?.cancel()
+                    checkFound()
+                    afterChecks()
+                } else if (old.positions != positions) {
+                    episodes.adapter?.notifyDataSetChanged()
+                }
+                bindButtons()
+                updateStatus()
             } catch (e: SignedOutException) {
-                signedOut(); return@launch
+                signedOut()
             } catch (e: Exception) {
-                if (first) { showLoading(false); status.text = "读取失败：${NetError.describe(e).text}" }
-                return@launch
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (media == null) { showLoading(false); status.text = "读取失败：${NetError.describe(e).text}" }
             }
-            if (first) showLoading(false)
-            media = m
-            // 从播放器回来：刚播过的线路有了新的实测速度，状态行跟着更新（片源不在这时自动换，免得刚看的源被换掉）
-            if (first) { bindInfo(m); startFinding(m) } else { bindButtons(); updateStatus(); episodes.adapter?.notifyDataSetChanged() }
         }
     }
 
@@ -145,7 +199,7 @@ class MediaActivity : BaseActivity() {
         ).joinToString("　")
         findViewById<TextView>(R.id.summary).text = listOf(m.summary, credits).filter { it.isNotEmpty() }.joinToString("\n")
         val picture = m.backdrop.ifEmpty { m.poster }
-        if (picture.isNotEmpty()) Glide.with(this).load(picture).centerCrop().into(findViewById<ImageView>(R.id.backdrop))
+        PageImages.backdrop(findViewById(R.id.backdrop), picture)
         bindButtons()
         bindSeasons(m)
         findViewById<View>(R.id.btnPlay).requestFocus()
@@ -191,6 +245,7 @@ class MediaActivity : BaseActivity() {
         findDone = false
         lastList = emptyList()
         sourceCount = sources.size
+        episodeNumbers.clear()
         checking.clear()
         pendingChecks = 0
         ranked = false
@@ -239,7 +294,7 @@ class MediaActivity : BaseActivity() {
         val line = f.vod?.lines?.firstOrNull() ?: return null
         if (m.isMovie || isShow || line.episodes.size <= 1) return line.episodes.firstOrNull() // 综艺的期号对齐复杂，只用来测服务器
         val want = lastWatched()?.episode ?: 1
-        val at = Match.numberEpisodes(line.episodes.map { it.label }).indexOf(want)
+        val at = numbersFor(line).indexOf(want)
         return line.episodes.getOrNull(at)
     }
 
@@ -331,7 +386,7 @@ class MediaActivity : BaseActivity() {
      */
     private fun numbers(): List<Int?> {
         val line = currentLine() ?: return emptyList()
-        if (!isShow) return Match.numberEpisodes(line.episodes.map { it.label })
+        if (!isShow) return numbersFor(line)
         val lines = found.mapNotNull { it.vod?.lines?.firstOrNull() }
         return Issue.assign(lines.map { l -> l.episodes.map { it.label } }).getOrNull(selected).orEmpty()
     }
@@ -435,6 +490,9 @@ class MediaActivity : BaseActivity() {
         // 当前片源排第一，其他找到的片源按速度跟在后面，都能在播放器里当线路换
         prober?.cancel()
         val ordered = listOf(f) + rankedFound().filter { it.source.key != f.source.key }
+        // 长剧可能把早先的片源挤出 Repo。起播前把详情页仍持有的完整列表交给播放器。
+        Finder.publish(m.id, ordered, findDone)
+        com.moovie.tv.data.Repo.remember(vod)
         startActivity(PlayerActivity.forMedia(this, vod.source.key, vod.id, 0, target, m.id, m.season, m.type, startMs, ordered))
     }
 

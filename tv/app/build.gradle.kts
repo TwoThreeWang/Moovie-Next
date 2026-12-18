@@ -100,3 +100,14 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
 }
+
+// 按需启用 Android 6 模拟测试；普通构建和正式 APK 不引入 Robolectric。
+if (providers.gradleProperty("tvPerfTests").orNull == "true") {
+    android.sourceSets.getByName("test").java.srcDir("src/perfTest/java")
+    android.testOptions.unitTests.isIncludeAndroidResources = true
+    dependencies { testImplementation("org.robolectric:robolectric:4.13") }
+    tasks.withType<Test>().configureEach {
+        systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        systemProperty("user.home", gradle.gradleUserHomeDir.absolutePath)
+    }
+}

@@ -21,6 +21,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         // 顺序要紧：先装好 TLS（Conscrypt + 内置根证书），再让 Glide 用同一个 OkHttp
+        DeviceProfile.init(this)
         Net.init(this)
         initGlide()
         // 实机验证用的指标（内存、按键响应写 CSV）：只在开发版里记
@@ -40,9 +41,9 @@ class App : Application() {
     }
 
     private fun initGlide() {
-        // 老盒子内存小：内存缓存 16 MB、磁盘缓存 100 MB，默认解码成 RGB_565（每像素 2 字节）
+        // 老盒子内存小：内存缓存按设备分档、磁盘缓存 100 MB，默认解码成 RGB_565（每像素 2 字节）
         val builder = GlideBuilder()
-            .setMemoryCache(LruResourceCache(16L * 1024 * 1024))
+            .setMemoryCache(LruResourceCache(DeviceProfile.current.cacheMb * 1024L * 1024))
             .setDiskCache(InternalCacheDiskCacheFactory(this, 100L * 1024 * 1024))
             .setDefaultRequestOptions(RequestOptions().format(DecodeFormat.PREFER_RGB_565).disallowHardwareConfig())
         @Suppress("VisibleForTests")
@@ -54,5 +55,9 @@ class App : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         Glide.get(this).trimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND || level == TRIM_MEMORY_RUNNING_CRITICAL) {
+            com.moovie.tv.net.PageCache.clearMemory()
+            com.moovie.tv.data.Repo.trim()
+        }
     }
 }

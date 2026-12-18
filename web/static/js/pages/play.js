@@ -885,9 +885,15 @@ d.addEventListener('visibilitychange', () => { if (d.hidden) { saveProgress({ ke
 // ---------- 状态同步 ----------
 
 v.addEventListener('play', () => { vp.dataset.state = 'playing'; wake(); });
-v.addEventListener('pause', () => { vp.dataset.state = 'paused'; wake(); });
+v.addEventListener('pause', () => { stopBufferingTimers(); line.phase = 'idle'; vp.dataset.state = 'paused'; wake(); });
 // 卡住超过 1.2 秒：先看是不是卡在刚跳过的广告结尾，是的话跳到已经缓冲好的位置；否则让 hls.js 重新拉流。
-let stallTimer = 0;
+let stallTimer = 0, bufferingTimer = 0;
+
+function stopBufferingTimers() {
+  clearTimeout(stallTimer);
+  clearTimeout(bufferingTimer);
+  bufferingTimer = 0;
+}
 v.addEventListener('waiting', () => {
   vp.classList.add('is-loading');
   clearTimeout(stallTimer);
@@ -897,14 +903,26 @@ v.addEventListener('waiting', () => {
     if (!jumpPastAd(skippedAdAt(v.currentTime))) hls?.startLoad();
     v.play().catch(() => {});
   }, nearAd ? 400 : 1200);
-  if (state.started) line.stalledAt ||= Date.now();
+  // 首次起播和跳转后都要等到 playing，才把下一次 waiting 当作卡顿。
+  if (line.phase === 'playing' && !dragging && !v.seeking && !v.paused && v.readyState < 3) {
+    line.phase = 'stalled';
+  }
   line.lastStall = Date.now();
   if (probeJob && !probeJob.urgent) probeJob.controller.abort(); // 播放一卡，主动试下马上停
-  showBuffering();
+  if (!bufferingTimer) showBuffering();
 });
-v.addEventListener('seeking', () => { if (probeJob && !probeJob.urgent) probeJob.controller.abort(); });
+v.addEventListener('seeking', () => {
+  line.phase = 'idle';
+  if (probeJob && !probeJob.urgent) probeJob.controller.abort();
+});
 for (const type of ['playing', 'canplay', 'seeked']) {
-  v.addEventListener(type, () => { vp.classList.remove('is-loading'); clearTimeout(stallTimer); line.stalledAt = 0; spinText.textContent = ''; });
+  v.addEventListener(type, () => {
+    vp.classList.remove('is-loading');
+    stopBufferingTimers();
+    if (spinText) spinText.textContent = '';
+    if (type === 'playing' || (type === 'seeked' && !v.paused && v.readyState >= 3)) line.phase = 'playing';
+    else if (line.phase === 'stalled') line.phase = 'idle';
+  });
 }
 
 // ---------- 线路速度 ----------
@@ -912,20 +930,21 @@ for (const type of ['playing', 'canplay', 'seeked']) {
 // - 正在播的线路边播边量"倍速"（每秒能下载几秒视频），记在本机，下次排序用；
 // - 其他线路：开播时只读清单（几 KB），出画面后再打开一段视频，看能不能播、视频服务器回应快不快；
 // - 没有速度记录的、排在前面的线路，缓冲充足时一条一条试下（最多 1.5 MB），播放一卡就停；
-// - 当前线路偏慢或卡住时，有已知明显更快的就提示切换（点了才换）；不知道的，试下一条。
+// - 只有播放中卡顿才提示换线；流畅时即使测速偏慢也只在后台测速。
 
 const spinText = vp.querySelector('.vp-spin-text');
 // url：meter 量的是哪条线路（播放地址）。换线路时 state.current 已经指向新线路，记录要用这里的，不能记到新线路头上
-const line = { meter: new BusyMeter(), host: '', url: '', offered: '', stalledAt: 0, lastStall: 0 };
+const line = { meter: new BusyMeter(), host: '', url: '', phase: 'idle', lastStall: 0 };
 const PROBE_BUFFER = 30, PROBE_KEEP = 15; // 缓冲 30 秒以上才主动试下；掉到 15 秒以下就停
 const probedHosts = new Set(); // 这一页试下过的视频服务器
 let probeJob = null, probedAt = 0, checksRunning = false, checkTimer = 0, recordedAt = 0;
 
 /** 换线路、换地址前调用：先把上一条线路量到的速度记下来，再从头量 url 这一条。 */
 function resetLine(url = '') {
+  stopBufferingTimers();
   recordLine(true);
   line.meter = new BusyMeter();
-  line.host = ''; line.url = url; line.offered = ''; line.stalledAt = 0;
+  line.host = ''; line.url = url; line.phase = 'idle';
   if (spinText) spinText.textContent = '';
 }
 
@@ -1005,7 +1024,7 @@ function maybeProbe({ urgent = false } = {}) {
     if (!ratio) probedHosts.delete(host); // 被打断或测不出来：之后还可以再试
     rankOptions();
     renderOptions();
-    if (line.meter.isSlow(prefs.playbackRate) || line.stalledAt) offerFaster(!!line.stalledAt);
+    if (line.phase === 'stalled') offerFaster();
   });
 }
 // 边播边看：缓冲够了就试下；缓冲掉下去就停
@@ -1017,21 +1036,26 @@ v.addEventListener('timeupdate', () => {
   else maybeProbe();
 });
 
-/** 缓冲时在转圈下面显示下载速度；卡了 8 秒以上时提示换线路（知道有更快的才提示）。 */
+/** 缓冲时在转圈下面显示下载速度。 */
 function showBuffering() {
-  if (!spinText || !vp.classList.contains('is-loading')) return;
-  const speed = formatSpeed(line.meter.bytesPerSecond);
-  spinText.textContent = speed ? `正在缓冲 · ${speed}${line.meter.isSlow(prefs.playbackRate) ? '（这条线路偏慢）' : ''}` : '正在缓冲…';
-  if (line.stalledAt && Date.now() - line.stalledAt > 8000 && state.options.length > 1) checkLineSpeed(true);
-  setTimeout(showBuffering, 1000);
+  bufferingTimer = 0;
+  if (!vp.classList.contains('is-loading')) return;
+  if (line.phase === 'stalled') checkLineSpeed();
+  if (spinText) {
+    const speed = formatSpeed(line.meter.bytesPerSecond);
+    spinText.textContent = speed ? `正在缓冲 · ${speed}` : '正在缓冲…';
+  }
+  bufferingTimer = setTimeout(showBuffering, 1000);
 }
 
-/** 提示换到更快的线路：一个按钮，点了才换。同一段时间里只提示一次。 */
-function offerLine(option, ratio, why) {
-  if (line.offered === option.url || !state.started) return;
-  line.offered = option.url;
+/** 提示换到更快的线路：一个按钮，点了才换。同一次卡顿只提示一次。 */
+function offerLine(option, ratio) {
+  if (line.phase !== 'stalled' || !state.started || dragging || v.seeking || v.paused || v.readyState >= 3) return;
+  if (!adBox.hidden) return; // 广告提示结束时仍在缓冲，下一轮再试
+  line.phase = 'offered';
+
   const times = ratio / Math.max(line.meter.value, 0.1);
-  adBox.replaceChildren(h('span', { text: `${why}，「${option.name} · ${option.line}」${times >= 1.5 ? `快 ${times.toFixed(1)} 倍` : '更快'}` }),
+  adBox.replaceChildren(h('span', { text: `当前线路偏慢，「${option.name} · ${option.line}」${times >= 1.5 ? `快 ${times.toFixed(1)} 倍` : '更快'}` }),
     // 后台刷新会重建线路对象，只切到测速时看到的地址。
     h('button', { type: 'button', text: '切换线路', onclick: () => {
       hideAdBox();
@@ -1041,22 +1065,27 @@ function offerLine(option, ratio, why) {
     h('button', { type: 'button', 'aria-label': '关闭', text: '×', onclick: hideAdBox }));
   adBox.hidden = false;
   ads.prompt = 'line';
+  // 提示框也用于广告和后续换线提醒，只关闭本次提示。
+  const prompt = adBox.firstChild;
+  setTimeout(() => {
+    if (adBox.firstChild === prompt) hideAdBox();
+  }, 15_000);
 }
 
-/** 已知有明显更快的线路（快 1.5 倍以上）就提示，返回有没有提示。 */
-function offerFaster(stalled = false) {
+/** 返回是否有明显更快的线路。只有播放中卡顿才提示。 */
+function offerFaster() {
   const current = state.options[state.current];
   const known = state.options.map((option, index) => ({ index, ratio: option === current || option.unsure || option.insecure || state.failed.has(option.url) || isDead(option) ? 0 : lines.ratioFor(option.url) }))
     .filter((p) => p.ratio > 0);
   const faster = fasterLine(line.meter.value, known, prefs.playbackRate);
-  if (faster) offerLine(state.options[faster.index], faster.ratio, stalled ? '卡住好一会儿了' : '当前线路偏慢');
+  if (faster) offerLine(state.options[faster.index], faster.ratio);
   return !!faster;
 }
 
-/** 当前线路偏慢（或者卡住了）：有已知更快的就提示；没有就试下一条（一分钟最多一次）。 */
-function checkLineSpeed(stalled = false) {
-  if (!line.meter.isSlow(prefs.playbackRate) && !stalled) return;
-  if (!offerFaster(stalled)) maybeProbe({ urgent: true });
+/** 测速偏慢或卡顿，且没有已知更快的线路时，试下一条（一分钟最多一次）。 */
+function checkLineSpeed() {
+  if (state.options.length < 2 || (line.phase !== 'stalled' && !line.meter.isSlow(prefs.playbackRate))) return;
+  if (!offerFaster()) maybeProbe({ urgent: true });
 }
 
 /** 快看完时，先把下一集的播放清单取一次：DNS、TLS 连接和 CDN 缓存都热了，换集更快。 */

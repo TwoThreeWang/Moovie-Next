@@ -11,7 +11,6 @@ import androidx.leanback.widget.BaseGridView
 import androidx.leanback.widget.HorizontalGridView
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
-import com.bumptech.glide.Glide
 import com.moovie.tv.R
 import com.moovie.tv.data.Cms
 import com.moovie.tv.data.Config
@@ -92,7 +91,7 @@ class DetailActivity : BaseActivity() {
         ).joinToString(" · ")
         findViewById<TextView>(R.id.summary).text = vod.summary
         findViewById<TextView>(R.id.source).text = "${vod.source.name} · ${vod.lines.size} 条线路"
-        if (vod.pic.isNotEmpty()) Glide.with(this).load(vod.pic).centerCrop().into(findViewById<ImageView>(R.id.backdrop))
+        PageImages.backdrop(findViewById(R.id.backdrop), vod.pic)
         bindButtons()
         bindLines()
         val eps1 = findViewById<View>(R.id.eps)

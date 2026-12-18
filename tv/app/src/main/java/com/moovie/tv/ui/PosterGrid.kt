@@ -17,12 +17,25 @@ import com.moovie.tv.net.Card
 class PosterGrid(
     private val grid: VerticalGridView,
     private val onFocus: (Card, Int) -> Unit,
+    private val showTitles: Boolean = false,
     private val onClick: (Card) -> Unit,
 ) : RecyclerView.Adapter<PosterGrid.VH>() {
     private var data: List<Card> = emptyList()
     var items: List<Card>
         get() = data
-        set(value) { data = value; notifyDataSetChanged() }
+        set(value) {
+            if (data == value) return
+            val old = data
+            data = value
+            // 补搜结果可能插入已有资源站卡片之前，按编号保留遥控器焦点。
+            val diff = androidx.recyclerview.widget.DiffUtil.calculateDiff(object : androidx.recyclerview.widget.DiffUtil.Callback() {
+                override fun getOldListSize() = old.size
+                override fun getNewListSize() = value.size
+                override fun areItemsTheSame(i: Int, j: Int) = old[i].id == value[j].id
+                override fun areContentsTheSame(i: Int, j: Int) = old[i] == value[j]
+            })
+            diff.dispatchUpdatesTo(this)
+        }
 
     /** 往下翻到底时接上下一页，焦点不动。 */
     fun append(more: List<Card>) {
@@ -45,15 +58,23 @@ class PosterGrid(
         grid.adapter = this
     }
 
-    class VH(view: View) : RecyclerView.ViewHolder(view) {
+    class VH(view: View, showTitles: Boolean) : RecyclerView.ViewHolder(view) {
         val image: ImageView = view.findViewById(R.id.image)
         val initial: TextView = view.findViewById(R.id.initial)
+        val title: TextView? = if (showTitles) view.findViewById(R.id.name) else null
 
         init {
             view.outlineProvider = ViewOutlineProvider.BACKGROUND
             view.clipToOutline = true
-            view.findViewById<View>(R.id.over).visibility = View.GONE
-            view.findViewById<View>(R.id.scrim).visibility = View.GONE
+            if (title != null) {
+                view.findViewById<View>(R.id.sub).visibility = View.GONE
+                view.findViewById<View>(R.id.scrim).setBackgroundResource(R.drawable.scrim_search_title)
+                title.maxLines = 2
+                title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, view.resources.getDimension(R.dimen.fs_label))
+            } else {
+                view.findViewById<View>(R.id.over).visibility = View.GONE
+                view.findViewById<View>(R.id.scrim).visibility = View.GONE
+            }
             view.findViewById<View>(R.id.progress).visibility = View.GONE
         }
     }
@@ -66,15 +87,27 @@ class PosterGrid(
             width = parent.resources.getDimensionPixelSize(R.dimen.poster_w)
             height = parent.resources.getDimensionPixelSize(R.dimen.poster_h)
         }
-        return VH(view)
+        return VH(view, showTitles)
     }
 
     override fun onBindViewHolder(holder: VH, position: Int) {
         val card = items[position]
+        holder.title?.text = card.title
         holder.initial.text = card.title.take(1)
-        holder.image.setImageDrawable(null)
-        if (card.poster.isNotEmpty()) Glide.with(holder.image).load(card.poster).centerCrop().into(holder.image)
-        Focus.card(holder.itemView) { onFocus(card, position) }
+        PageImages.poster(holder.image, holder.itemView.layoutParams, card.poster)
+        Focus.card(holder.itemView) {
+            val index = holder.bindingAdapterPosition
+            if (index != RecyclerView.NO_POSITION) {
+                onFocus(card, index)
+                (grid.context as? BaseActivity)?.warm(card) {
+                    var last = index
+                    for (i in 0 until grid.childCount) last = maxOf(last, grid.getChildAdapterPosition(grid.getChildAt(i)))
+                    val start = (last / 7 + 1) * 7
+                    val end = minOf(data.size, start + com.moovie.tv.DeviceProfile.current.rows * 7)
+                    (start until end).map { data[it].poster }
+                }
+            }
+        }
         holder.itemView.setOnClickListener { onClick(card) }
     }
 
@@ -84,7 +117,7 @@ class PosterGrid(
 }
 
 /** 网格下面那一行说明：片名 · 年份 · 类型 · 评分。 */
-fun cardLine(card: Card): String = listOfNotNull(
-    card.title, card.year.takeIf { it > 0 }?.toString(), card.typeLabel.ifEmpty { null },
+fun cardLine(card: Card, includeTitle: Boolean = true): String = listOfNotNull(
+    card.title.takeIf { includeTitle }, card.year.takeIf { it > 0 }?.toString(), card.typeLabel.ifEmpty { null },
     card.genres.take(2).joinToString(" / ").ifEmpty { null }, if (card.rating > 0) "%.1f 分".format(card.rating) else null,
 ).joinToString(" · ")

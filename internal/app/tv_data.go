@@ -118,27 +118,45 @@ func (a *App) tvHome(c *gin.Context) {
 		lists                      []collections.Collection
 	)
 	group, groupCtx := errgroup.WithContext(ctx)
-	group.Go(func() (err error) { recent, err = a.Positions.Recent(groupCtx, user.ID, 20, 0); return })
-	group.Go(func() (err error) { airing, err = a.Media.AiringOn(groupCtx, user.ID, time.Now(), 20); return })
-	group.Go(func() (err error) { movies, err = a.chart(groupCtx, media.TypeMovie, chartCacheSize); return })
-	group.Go(func() (err error) { shows, err = a.chart(groupCtx, media.TypeTV, chartCacheSize); return })
-	group.Go(func() (err error) { anime, err = a.chart(groupCtx, media.TypeAnime, chartCacheSize); return })
-	group.Go(func() (err error) { show, err = a.chart(groupCtx, media.TypeShow, chartCacheSize); return })
-	group.Go(func() error {
-		// 推荐算得慢就先不放，下次打开首页再有
-		var err error
-		if forYou, _, err = a.Recommend.ForUserWithin(groupCtx, user.ID, 20, time.Second); err != nil {
-			a.Log.Warn("电视首页的为你推荐没有算出来", "error", err)
-		}
-		return nil
-	})
-	group.Go(func() error {
-		var err error
-		if lists, err = a.Collections.Browse(groupCtx, "new", 10, 0); err != nil {
-			a.Log.Warn("电视首页的片单没有读出来", "error", err)
-		}
-		return nil
-	})
+	// 保留旧客户端的完整响应。新客户端分块取数据，慢推荐不会阻塞首屏。
+	part := c.Query("part")
+	switch part {
+	case "", "resume", "today", "charts", "foryou", "lists":
+	default:
+		httpx.Error(c, http.StatusBadRequest, "首页分区不对")
+		return
+	}
+	if part == "" || part == "resume" {
+		group.Go(func() (err error) { recent, err = a.Positions.Recent(groupCtx, user.ID, 20, 0); return })
+	}
+	if part == "" || part == "today" {
+		group.Go(func() (err error) { airing, err = a.Media.AiringOn(groupCtx, user.ID, time.Now(), 20); return })
+	}
+	if part == "" || part == "charts" {
+		group.Go(func() (err error) { movies, err = a.chart(groupCtx, media.TypeMovie, chartCacheSize); return })
+		group.Go(func() (err error) { shows, err = a.chart(groupCtx, media.TypeTV, chartCacheSize); return })
+		group.Go(func() (err error) { anime, err = a.chart(groupCtx, media.TypeAnime, chartCacheSize); return })
+		group.Go(func() (err error) { show, err = a.chart(groupCtx, media.TypeShow, chartCacheSize); return })
+	}
+	if part == "" || part == "foryou" {
+		group.Go(func() error {
+			// 推荐算得慢就先不放，下次打开首页再有
+			var err error
+			if forYou, _, err = a.Recommend.ForUserWithin(groupCtx, user.ID, 20, time.Second); err != nil {
+				a.Log.Warn("电视首页的为你推荐没有算出来", "error", err)
+			}
+			return nil
+		})
+	}
+	if part == "" || part == "lists" {
+		group.Go(func() error {
+			var err error
+			if lists, err = a.Collections.Browse(groupCtx, "new", 10, 0); err != nil {
+				a.Log.Warn("电视首页的片单没有读出来", "error", err)
+			}
+			return nil
+		})
+	}
 	if err := group.Wait(); err != nil {
 		a.fail(c, err)
 		return
@@ -175,7 +193,7 @@ func (a *App) tvHome(c *gin.Context) {
 	for _, list := range lists {
 		listViews = append(listViews, a.tvList(list))
 	}
-	c.JSON(http.StatusOK, gin.H{"continue": resume, "rows": rows, "lists": listViews})
+	c.JSON(http.StatusOK, gin.H{"part": part, "continue": resume, "rows": rows, "lists": listViews})
 }
 
 // tvMedia 是作品详情：资料、分集、这个用户各集的进度，以及在资源站里找片用的片名和别名。
@@ -186,6 +204,15 @@ func (a *App) tvMedia(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	user := auth.Current(c)
+	if c.Query("part") == "positions" {
+		positions, err := a.Positions.ForMedia(ctx, user.ID, m.ID)
+		if err != nil {
+			a.fail(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"id": m.ID, "positions": positions})
+		return
+	}
 	var (
 		aliases   []string
 		units     []media.Unit
@@ -263,6 +290,11 @@ func (a *App) tvSearch(c *gin.Context) {
 	cards, err := a.Media.Search(ctx, query, 36)
 	if err != nil {
 		a.fail(c, err)
+		return
+	}
+	// 快速查询不消耗外部补搜额度。客户端可先展示已有结果，再发起普通搜索。
+	if c.Query("fast") == "1" {
+		c.JSON(http.StatusOK, gin.H{"items": a.tvCards(cards), "fast": true})
 		return
 	}
 	if len(cards) < 3 && len([]rune(query)) >= 2 && a.discover.Allow(visitorKey(c)) {

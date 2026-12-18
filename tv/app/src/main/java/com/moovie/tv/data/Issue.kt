@@ -39,7 +39,7 @@ object Issue {
         RegexOption.IGNORE_CASE,
     )
     private val SEPARATORS = Regex("[\\s·・:：\\-_|/,，、]+")
-    private val INVISIBLE = Regex("[​-‍﻿]")
+    private val INVISIBLE = Regex("[\u200B-\u200D\uFEFF]")
     private val BRACKETS = Regex("[()（）【】\\[\\]《》]")
     private val DATE = Regex("^(?:第\\s*)?((?:20)?\\d{2})[-./]?(\\d{2})[-./]?(\\d{2})(?!\\d)")
     private val NUMBERED = Regex("第\\s*([0-9]{1,4}|[一二三四五六七八九十百零两]{1,5})\\s*期")

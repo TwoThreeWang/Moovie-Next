@@ -64,7 +64,7 @@ class DiscoverActivity : BaseActivity() {
         sheet = findViewById(R.id.sheet)
         gridView = findViewById(R.id.grid)
         findViewById<TextView>(R.id.clock).text = SimpleDateFormat("HH:mm", Locale.US).format(Date())
-        grid = PosterGrid(gridView, ::onCardFocused) { card -> startActivity(MediaActivity.intent(this, card.id)) }
+        grid = PosterGrid(gridView, ::onCardFocused) { card -> startActivity(MediaActivity.intent(this, card)) }
 
         getSharedPreferences("discover", Context.MODE_PRIVATE).run {
             type = getString("type", "") ?: ""
@@ -94,6 +94,7 @@ class DiscoverActivity : BaseActivity() {
     }
 
     /** reset 为 true 时从头读（换了条件）；否则接着往下翻一页。 */
+    private var pageJob: kotlinx.coroutines.Job? = null
     private fun load(reset: Boolean) {
         if (loading && !reset) return
         val mine = ++token
@@ -104,7 +105,8 @@ class DiscoverActivity : BaseActivity() {
             status.visibility = View.GONE
             showLoading(true)
         }
-        lifecycleScope.launch {
+        pageJob?.cancel()
+        pageJob = lifecycleScope.launch {
             val page = try {
                 TvApi.discover(type, genre, decade, sort, offset)
             } catch (e: SignedOutException) {
