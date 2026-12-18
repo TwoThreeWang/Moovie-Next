@@ -1,0 +1,188 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
+	"golang.org/x/crypto/bcrypt"
+
+	"moovie/internal/mail"
+)
+
+func registrationRedirect(target string) string {
+	if target == "" {
+		return "/settings?welcome=1#sources"
+	}
+	return SafeRedirect(target)
+}
+
+func (h *Handler) registerSubmit(c *gin.Context) {
+	ctx := c.Request.Context()
+	email := normalizeEmail(c.PostForm("email"))
+	redirect := registrationRedirect(c.PostForm("redirect"))
+	fail := func(status int, message string) {
+		if wantsJSON(c) {
+			c.JSON(status, gin.H{"error": message, "pow": h.challenge("register")})
+			return
+		}
+		h.page(c, status, "register.html", gin.H{"Title": "注册", "Email": email, "Redirect": redirect, "Error": message, "Exists": status == http.StatusConflict,
+			"PoW": h.challenge("register"), "Scripts": []string{"pages/auth.js"}})
+	}
+	if c.PostForm("hp_trap") != "" || !h.human(c, "register") {
+		fail(http.StatusBadRequest, "安全校验没有通过，请再试一次")
+		return
+	}
+	if err := mail.Validate(ctx, h.Mail.Checker(), email); err != nil {
+		fail(http.StatusBadRequest, err.Error())
+		return
+	}
+	if !h.Mail.Enabled() {
+		fail(http.StatusServiceUnavailable, mail.ErrDisabled.Error())
+		return
+	}
+	if _, err := h.users.ByEmail(ctx, email); err == nil {
+		fail(http.StatusConflict, "这个邮箱已经注册过了")
+		return
+	} else if !errors.Is(err, ErrNotFound) {
+		c.Error(err)
+		fail(http.StatusInternalServerError, "暂时无法注册，请稍后再试")
+		return
+	}
+	if !h.mailQuota(c) {
+		fail(http.StatusTooManyRequests, errMailQuota)
+		return
+	}
+	code := randomDigits(6)
+	err := h.Mail.Send(ctx, mail.Message{To: email, Kind: "register", Subject: h.SiteName + "注册验证码", Title: "欢迎加入" + h.SiteName,
+		Text: "注册验证码：" + code + "\n\n验证码 10 分钟内有效，请勿告诉他人。", Note: "如果不是你本人注册，请忽略这封邮件。"})
+	if err != nil {
+		if errors.Is(err, mail.ErrTooSoon) && !wantsJSON(c) {
+			var active bool
+			if h.users.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM registration_codes WHERE recipient=$1 AND expires_at>now() AND attempts_left>0)`, mail.Fingerprint(email)).Scan(&active) == nil && active {
+				h.codePage(c, http.StatusOK, email, redirect, "请使用刚才收到的验证码。")
+				return
+			}
+		}
+		switch {
+		case errors.Is(err, mail.ErrTooSoon), errors.Is(err, mail.ErrTooMany), errors.Is(err, mail.ErrBusy):
+			fail(http.StatusTooManyRequests, err.Error())
+		default:
+			c.Error(err)
+			fail(http.StatusServiceUnavailable, mail.ErrSend.Error())
+		}
+		return
+	}
+	// 发信失败时保留上一个验证码，成功重发才替换。
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_, err = h.users.db.Exec(saveCtx, `INSERT INTO registration_codes(recipient,digest,expires_at)
+ VALUES($1,$2,now()+interval '10 minutes') ON CONFLICT(recipient) DO UPDATE
+ SET digest=excluded.digest,expires_at=excluded.expires_at,attempts_left=DEFAULT`, mail.Fingerprint(email), h.sign("register", email, code))
+	if err != nil {
+		c.Error(err)
+		fail(http.StatusInternalServerError, "验证码保存失败，请稍后重新获取")
+		return
+	}
+	if wantsJSON(c) {
+		c.JSON(http.StatusOK, gin.H{"pow": h.challenge("register")})
+		return
+	}
+	h.codePage(c, http.StatusOK, email, redirect, "")
+}
+
+func (h *Handler) codePage(c *gin.Context, status int, email, redirect, message string) {
+	h.page(c, status, "register.html", gin.H{"Title": "完成注册", "Verify": true, "Email": email, "Redirect": redirect, "Error": message,
+		"PoW": h.challenge("register"), "Scripts": []string{"pages/auth.js"}})
+}
+
+var errCode = errors.New("验证码已过期或失效，请重新获取")
+var errWrongCode = errors.New("验证码不正确，请检查最新邮件")
+
+// 锁住同一邮箱的验证记录。错误扣次数，正确时建号和消费验证码一起提交。
+func (h *Handler) verifyRegistration(ctx context.Context, email, code, password string) (*User, error) {
+	var user *User
+	var remaining int
+	recipient := mail.Fingerprint(email)
+	beginner, ok := h.users.db.(interface {
+		Begin(context.Context) (pgx.Tx, error)
+	})
+	if !ok {
+		return nil, errors.New("数据库不支持事务")
+	}
+	err := pgx.BeginFunc(ctx, beginner, func(tx pgx.Tx) error {
+		var matches bool
+		err := tx.QueryRow(ctx, `SELECT digest=$2 FROM registration_codes WHERE recipient=$1 AND expires_at>now() AND attempts_left>0 FOR UPDATE`, recipient, h.sign("register", email, code)).Scan(&matches)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errCode
+		}
+		if err != nil {
+			return err
+		}
+		if !matches {
+			err = tx.QueryRow(ctx, `UPDATE registration_codes SET attempts_left=attempts_left-1 WHERE recipient=$1 RETURNING attempts_left`, recipient).Scan(&remaining)
+			return err
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+		if err != nil {
+			return err
+		}
+		user, err = NewStore(tx).createAccount(ctx, email, string(hash))
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM registration_codes WHERE recipient=$1`, recipient)
+		return err
+	})
+	if err == nil && user == nil {
+		if remaining > 0 {
+			return nil, errWrongCode
+		}
+		return nil, errCode
+	}
+	return user, err
+}
+
+func (h *Handler) registerVerify(c *gin.Context) {
+	email, password := normalizeEmail(c.PostForm("email")), c.PostForm("password")
+	code := strings.TrimSpace(c.PostForm("code"))
+	redirect := registrationRedirect(c.PostForm("redirect"))
+	fail := func(status int, message string) {
+		if wantsJSON(c) {
+			c.JSON(status, gin.H{"error": message})
+			return
+		}
+		h.codePage(c, status, email, redirect, message)
+	}
+	if msg := validatePassword(password); msg != "" {
+		fail(http.StatusBadRequest, msg)
+		return
+	}
+	if len(code) != 6 || strings.Trim(code, "0123456789") != "" {
+		fail(http.StatusBadRequest, "请输入 6 位数字验证码")
+		return
+	}
+	user, err := h.verifyRegistration(c.Request.Context(), email, code, password)
+	switch {
+	case errors.Is(err, errCode), errors.Is(err, errWrongCode):
+		fail(http.StatusBadRequest, err.Error())
+		return
+	case errors.Is(err, ErrTaken):
+		fail(http.StatusConflict, "邮箱或用户名已被占用，请尝试登录")
+		return
+	case err != nil:
+		c.Error(err)
+		fail(http.StatusInternalServerError, "注册失败，请重试")
+		return
+	}
+	h.sessions.SignIn(c, user)
+	if wantsJSON(c) {
+		c.JSON(http.StatusOK, gin.H{"redirect": redirect, "user_id": user.ID})
+		return
+	}
+	c.Redirect(http.StatusSeeOther, redirect)
+}

@@ -1,6 +1,6 @@
 // Package mail 负责发邮件：SMTP 发信、收件域名检查、发信频率限制。
 //
-// 只发和账号有关的邮件（注册密码、重置密码、确认新邮箱），不发通知和营销邮件。
+// 只发和账号有关的邮件（注册验证码、重置密码、确认新邮箱），不发通知和营销邮件。
 package mail
 
 import (
@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"moovie/internal/db"
 )
@@ -83,7 +85,7 @@ var DefaultLimits = Limits{Gap: time.Minute, PerDay: 5, PerHour: 200}
 type Mailer struct {
 	transport Transport
 	checker   *Checker
-	db        db.Querier
+	db        *db.Pool
 	from      string
 	site      Site
 	limits    Limits
@@ -91,7 +93,7 @@ type Mailer struct {
 }
 
 // New 创建 Mailer。transport 为 nil 时 Send 一律返回 ErrDisabled。
-func New(transport Transport, checker *Checker, q db.Querier, from string, site Site, limits Limits, log *slog.Logger) *Mailer {
+func New(transport Transport, checker *Checker, q *db.Pool, from string, site Site, limits Limits, log *slog.Logger) *Mailer {
 	return &Mailer{transport: transport, checker: checker, db: q, from: from, site: site, limits: limits, log: log}
 }
 
@@ -142,30 +144,39 @@ func (m *Mailer) Send(ctx context.Context, message Message) error {
 
 // reserve 检查并记下一次发信。只存收件人的哈希，不存邮箱本身。
 func (m *Mailer) reserve(ctx context.Context, to, kind string, security bool) error {
-	recipient := Fingerprint(to)
-	var last *time.Time
-	var today, hour int
-	err := m.db.QueryRow(ctx, `SELECT max(created_at) FILTER (WHERE recipient = $1),
+	// 串行化很短的配额检查和记账，避免并发重发绕过冷却或全站上限。SMTP 在提交后执行。
+	return db.InTx(ctx, m.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "LOCK TABLE mail_log IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		recipient := Fingerprint(to)
+		var last *time.Time
+		var today, hour int
+		err := tx.QueryRow(ctx, `SELECT max(created_at) FILTER (WHERE recipient = $1),
 count(*) FILTER (WHERE recipient = $1), count(*) FILTER (WHERE created_at > now() - interval '1 hour')
 FROM mail_log WHERE created_at > now() - interval '1 day'`, recipient).Scan(&last, &today, &hour)
-	if err != nil {
+		if err != nil {
+			return err
+		}
+		switch {
+		case m.limits.PerHour > 0 && hour >= m.limits.PerHour:
+			return ErrBusy
+		case security: // 安全提醒不看单个收件人的限制
+		case m.limits.PerDay > 0 && today >= m.limits.PerDay:
+			return ErrTooMany
+		case last != nil && time.Since(*last) < m.limits.Gap:
+			return ErrTooSoon
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO mail_log (recipient, kind) VALUES ($1, $2)`, recipient, kind)
 		return err
-	}
-	switch {
-	case m.limits.PerHour > 0 && hour >= m.limits.PerHour:
-		return ErrBusy
-	case security: // 安全提醒不看单个收件人的限制
-	case m.limits.PerDay > 0 && today >= m.limits.PerDay:
-		return ErrTooMany
-	case last != nil && time.Since(*last) < m.limits.Gap:
-		return ErrTooSoon
-	}
-	_, err = m.db.Exec(ctx, `INSERT INTO mail_log (recipient, kind) VALUES ($1, $2)`, recipient, kind)
-	return err
+	})
 }
 
 // Prune 删除 35 天前的发信记录（后台的趋势图看最近 30 天）。
 func (m *Mailer) Prune(ctx context.Context) error {
+	if _, err := m.db.Exec(ctx, `DELETE FROM registration_codes WHERE expires_at <= now()`); err != nil {
+		return err
+	}
 	_, err := m.db.Exec(ctx, `DELETE FROM mail_log WHERE created_at < now() - interval '35 days'`)
 	return err
 }

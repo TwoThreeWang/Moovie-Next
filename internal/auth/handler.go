@@ -33,7 +33,7 @@ type Handler struct {
 	mailIP   *httpx.Limiter
 	// PoW 是登录、注册表单的人机校验；为 nil 时不校验（测试用）。
 	PoW *pow.Issuer
-	// Mail 发注册密码、重置链接和确认新邮箱的邮件；为 nil 时这些功能不可用。
+	// Mail 发注册验证码、重置链接和确认新邮箱的邮件；为 nil 时这些功能不可用。
 	Mail *mail.Mailer
 	// Secret 用来签名重置密码、确认邮箱的链接。
 	Secret   []byte
@@ -70,6 +70,7 @@ func (h *Handler) Register(router gin.IRouter) {
 	router.POST("/auth/login", httpx.RateLimit(h.login), h.loginSubmit)
 	router.GET("/auth/register", h.registerPage)
 	router.POST("/auth/register", httpx.RateLimit(h.signup), h.registerSubmit)
+	router.POST("/auth/register/verify", httpx.RateLimit(h.login), h.registerVerify)
 	router.POST("/auth/logout", h.logout)
 	router.GET("/auth/forgot", h.forgotPage)
 	router.POST("/auth/forgot", httpx.RateLimit(h.signup), h.forgotSubmit)
@@ -171,7 +172,7 @@ func (h *Handler) registerPage(c *gin.Context) {
 		c.Redirect(http.StatusFound, "/")
 		return
 	}
-	h.page(c, http.StatusOK, "register.html", gin.H{"Title": "注册", "PoW": h.challenge("register"), "Scripts": []string{"pages/auth.js"}})
+	h.page(c, http.StatusOK, "register.html", gin.H{"Title": "注册", "Redirect": registrationRedirect(c.Query("redirect")), "PoW": h.challenge("register"), "Scripts": []string{"pages/auth.js"}})
 }
 
 func (h *Handler) logout(c *gin.Context) {

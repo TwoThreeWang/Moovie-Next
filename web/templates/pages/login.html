@@ -9,5 +9,5 @@
 <label>邮箱<input type="email" name="email" value="{{.Email}}" autocomplete="email" inputmode="email" required{{if not .Email}} autofocus{{end}}></label>
 <label>密码<input type="password" name="password" autocomplete="current-password" required{{if .Email}} autofocus{{end}}></label>
 <button class="btn btn-primary">登录</button>
-<p class="hint">还没有账号？<a href="/auth/register">注册</a> · <a href="/auth/forgot">忘记密码</a></p>
+<p class="hint">还没有账号？<a href="/auth/register?redirect={{.Redirect}}">注册</a> · <a href="/auth/forgot">忘记密码</a></p>
 </form></main>{{end}}

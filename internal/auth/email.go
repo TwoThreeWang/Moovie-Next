@@ -21,7 +21,7 @@ import (
 	"moovie/internal/mail"
 )
 
-// 和邮件有关的流程：注册（发随机密码）、找回密码、修改邮箱。
+// 和邮件有关的流程：注册（发验证码）、找回密码、修改邮箱。
 //
 // 防刷分四层：人机校验（注册、找回）→ 邮箱格式和收件域名（当场提示，不占次数）
 // → 每个 IP 每小时的发信次数 → 发信层的收件人间隔、每日上限和全站每小时上限。
@@ -32,26 +32,6 @@ const (
 )
 
 var errLinkInvalid = errors.New("链接无效或已过期")
-
-// passwordAlphabet 去掉了容易看错的 0/O、1/l/I。
-const passwordAlphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-
-// RandomPassword 生成一个 xxxx-xxxx-xxxx 形式的随机密码（约 70 位熵）。
-func RandomPassword() string {
-	var b strings.Builder
-	max := big.NewInt(int64(len(passwordAlphabet)))
-	for i := 0; i < 12; i++ {
-		if i > 0 && i%4 == 0 {
-			b.WriteByte('-')
-		}
-		n, err := rand.Int(rand.Reader, max)
-		if err != nil {
-			panic(err)
-		}
-		b.WriteByte(passwordAlphabet[n.Int64()])
-	}
-	return b.String()
-}
 
 // usernameBase 从邮箱的 @ 前面一段生成用户名，不合规的字符去掉。
 func usernameBase(email string) string {
@@ -83,15 +63,15 @@ func randomDigits(n int) string {
 }
 
 // createAccount 用自动生成的用户名建账号；用户名被占用时换一个。
-func (h *Handler) createAccount(ctx context.Context, email, passwordHash string) (*User, error) {
+func (s *Store) createAccount(ctx context.Context, email, passwordHash string) (*User, error) {
 	base := usernameBase(email)
 	name := base
 	for attempt := 0; attempt < 6; attempt++ {
-		user, err := h.users.Create(ctx, email, name, passwordHash)
+		user, err := s.Create(ctx, email, name, passwordHash)
 		if !errors.Is(err, ErrTaken) {
 			return user, err
 		}
-		if _, lookup := h.users.ByEmail(ctx, email); lookup == nil {
+		if _, lookup := s.ByEmail(ctx, email); lookup == nil {
 			return nil, ErrTaken // 邮箱被占用，换用户名没用
 		}
 		name = base + "_" + randomDigits(4)
@@ -176,73 +156,6 @@ const errMailQuota = "操作太频繁，请过一会儿再试"
 
 func (h *Handler) message(c *gin.Context, status int, heading, message, link, linkText string) {
 	h.page(c, status, "message.html", gin.H{"Title": heading, "Heading": heading, "Message": message, "Link": link, "LinkText": linkText})
-}
-
-func (h *Handler) registerSubmit(c *gin.Context) {
-	ctx := c.Request.Context()
-	email := strings.ToLower(strings.TrimSpace(c.PostForm("email")))
-	fail := func(status int, message string, exists bool) {
-		h.page(c, status, "register.html", gin.H{"Title": "注册", "Email": email, "Error": message, "Exists": exists,
-			"PoW": h.challenge("register"), "Scripts": []string{"pages/auth.js"}})
-	}
-	// hp_trap 是给机器人准备的隐藏字段，正常用户不会填。字段名和标签故意不像"网址""公司"这类
-	// 常见字段，模板里还标了密码管理器的忽略属性，免得浏览器或插件自动填充后把真人拦下。
-	if c.PostForm("hp_trap") != "" {
-		fail(http.StatusBadRequest, "注册失败，请重试", false)
-		return
-	}
-	if !h.human(c, "register") {
-		fail(http.StatusBadRequest, "安全校验没有通过，请再试一次", false)
-		return
-	}
-	if err := mail.Validate(ctx, h.Mail.Checker(), email); err != nil {
-		fail(http.StatusBadRequest, err.Error(), false)
-		return
-	}
-	if !h.Mail.Enabled() {
-		fail(http.StatusServiceUnavailable, mail.ErrDisabled.Error(), false)
-		return
-	}
-	if _, err := h.users.ByEmail(ctx, email); err == nil {
-		fail(http.StatusConflict, "这个邮箱已经注册过了", true)
-		return
-	}
-	if !h.mailQuota(c) {
-		fail(http.StatusTooManyRequests, errMailQuota, false)
-		return
-	}
-	password := RandomPassword()
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		fail(http.StatusInternalServerError, "注册失败，请重试", false)
-		return
-	}
-	user, err := h.createAccount(ctx, email, string(hash))
-	if errors.Is(err, ErrTaken) {
-		fail(http.StatusConflict, "这个邮箱已经注册过了", true)
-		return
-	}
-	if err != nil {
-		c.Error(err)
-		fail(http.StatusInternalServerError, "注册失败，请重试", false)
-		return
-	}
-	err = h.Mail.Send(ctx, mail.Message{To: email, Kind: "register", Subject: "欢迎使用" + h.SiteName + "：你的登录密码",
-		Title: "欢迎来到" + h.SiteName,
-		Text: "你用这个邮箱注册了" + h.SiteName + "，登录信息如下：\n\n" +
-			"邮箱：" + email + "\n密码：" + password + "\n\n" +
-			"你现在的用户名是「" + user.Username + "」。登录后可以在「设置 → 账号」里修改用户名和密码。",
-		Button: mail.Button{Label: "登录" + h.SiteName, URL: h.SiteURL + welcomeLogin(email)},
-		Note:   "如果不是你本人注册的，忽略这封邮件即可：没有这个密码，别人无法登录。"})
-	if err != nil {
-		// 密码没送到，账号就没法用，删掉让用户重新注册。
-		_ = h.users.Delete(ctx, user.ID)
-		fail(http.StatusServiceUnavailable, err.Error(), false)
-		return
-	}
-	h.page(c, http.StatusOK, "message.html", gin.H{"Title": "查收邮件", "Heading": "密码已经发到你的邮箱",
-		"Message": "我们给 " + email + " 发了一封邮件，里面有登录密码。没收到的话，看看垃圾邮件文件夹。",
-		"Link":    welcomeLogin(email), "LinkText": "去登录"})
 }
 
 func (h *Handler) forgotPage(c *gin.Context) {
@@ -410,11 +323,6 @@ func (h *Handler) confirmEmail(c *gin.Context) {
 		Text:   "你在" + h.SiteName + "的账号「" + user.Username + "」的登录邮箱已经改为 " + maskEmail(email) + "。\n\n如果不是你本人操作，请尽快联系我们。",
 		Button: mail.Button{Label: "联系我们", URL: h.SiteURL + "/feedback"}})
 	h.message(c, http.StatusOK, "邮箱已修改", "以后请用 "+email+" 登录。", "/settings#account", "回到设置")
-}
-
-// welcomeLogin 是新用户的登录地址：登录后先去设置播放源（没有订阅就不能播放）。
-func welcomeLogin(email string) string {
-	return "/auth/login?" + url.Values{"email": {email}, "redirect": {"/settings?welcome=1#sources"}}.Encode()
 }
 
 // maskEmail 把邮箱中间部分换成星号：evan@example.com → e***@example.com。

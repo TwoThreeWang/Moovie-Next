@@ -146,29 +146,26 @@ func (s *site) json(method, path string, payload any) reply {
 	return s.do(s.client, method, path, bytes.NewReader(encoded), map[string]string{"Content-Type": "application/json", "X-CSRF-Token": s.csrf(s.client)})
 }
 
-// mailedPassword 从注册邮件里取出密码。
-func (s *site) mailedPassword(email string) string {
+// mailedCode 从注册邮件里取出验证码。
+func (s *site) mailedCode(email string) string {
 	s.t.Helper()
 	message, ok := s.mail.Last(email)
-	match := regexp.MustCompile(`密码：(\S+)`).FindStringSubmatch(message.Text)
+	match := regexp.MustCompile(`注册验证码：([0-9]{6})`).FindStringSubmatch(message.Text)
 	if !ok || match == nil {
 		s.t.Fatalf("没有收到 %s 的注册邮件: %+v", email, message)
 	}
 	return match[1]
 }
 
-// register 注册并登录一个账号，再把密码改成 password-123 方便后面的测试。第一个注册的是管理员。
+// register 用 password-123 注册并自动登录。第一个注册的是管理员。
 func (s *site) register(name string) {
 	s.t.Helper()
 	email := name + "@example.com"
-	if r := s.form("/auth/register", url.Values{"email": {email}}); r.status != http.StatusOK || !strings.Contains(r.body, "密码已经发到你的邮箱") {
+	if r := s.form("/auth/register", url.Values{"email": {email}}); r.status != http.StatusOK || !strings.Contains(r.body, "完成注册") {
 		s.t.Fatalf("注册 %s 失败: %d %.300s", name, r.status, r.body)
 	}
-	if r := s.form("/auth/login", url.Values{"email": {email}, "password": {s.mailedPassword(email)}}); r.status != http.StatusSeeOther {
-		s.t.Fatalf("用邮件里的密码登录失败: %d", r.status)
-	}
-	if r := s.form("/settings/password", url.Values{"current": {s.mailedPassword(email)}, "password": {"password-123"}}); strings.Contains(r.header.Get("Location"), "error") {
-		s.t.Fatalf("修改密码失败: %s", r.header.Get("Location"))
+	if r := s.form("/auth/register/verify", url.Values{"email": {email}, "code": {s.mailedCode(email)}, "password": {"password-123"}}); r.status != http.StatusSeeOther || r.header.Get("Location") != "/settings?welcome=1#sources" {
+		s.t.Fatalf("注册并登录失败: %d %v", r.status, r.header.Get("Location"))
 	}
 }
 
@@ -1156,7 +1153,7 @@ func TestHumanCheck(t *testing.T) {
 	}
 }
 
-// ---------- 邮件：注册发密码、找回密码、改邮箱 ----------
+// ---------- 邮件：注册发验证码、找回密码、改邮箱 ----------
 
 func TestEmailFlows(t *testing.T) {
 	s := newSite(t)
@@ -1178,23 +1175,30 @@ func TestEmailFlows(t *testing.T) {
 		t.Error("收不了信的域名不应该发信")
 	}
 
-	// 注册：只填邮箱，密码在邮件里，用户名取自邮箱
+	// 注册：验证邮箱后创建账号，用户名取自邮箱
 	if r := post("/auth/register", url.Values{"email": {"Lin.Wei@Example.org"}}); r.status != http.StatusOK {
 		t.Fatalf("注册失败: %d %.300s", r.status, r.body)
 	}
 	message, _ := s.mail.Last("lin.wei@example.org")
-	password := s.mailedPassword("lin.wei@example.org")
-	if !regexp.MustCompile(`^[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}$`).MatchString(password) || !strings.Contains(message.Text, "「linwei」") {
-		t.Errorf("注册邮件不对: %q", message.Text)
+	password := "new-password-123"
+	if strings.Contains(message.Text, "密码") {
+		t.Fatal("邮件不应包含密码")
 	}
-	if !strings.Contains(message.Text, "redirect=%2Fsettings%3Fwelcome%3D1%23sources") {
-		t.Error("新用户登录后应该先去设置播放源")
+	if _, err := s.app.Users.ByEmail(context.Background(), "lin.wei@example.org"); err == nil {
+		t.Fatal("验证前不能建号")
 	}
+	if r := post("/auth/register/verify", url.Values{"email": {"lin.wei@example.org"}, "code": {s.mailedCode("lin.wei@example.org")}, "password": {password}}); r.status != 303 {
+		t.Fatalf("验证失败: %d", r.status)
+	}
+	if u, err := s.app.Users.ByEmail(context.Background(), "lin.wei@example.org"); err != nil || u.Username != "linwei" {
+		t.Fatal("用户名不对")
+	}
+	post("/auth/logout", url.Values{})
 	if r := post("/auth/register", url.Values{"email": {"lin.wei@example.org"}}); r.status != http.StatusConflict || !strings.Contains(r.body, "/auth/forgot?email=") {
 		t.Errorf("重复注册应该提示去登录或找回: %d", r.status)
 	}
 	if r := post("/auth/login", url.Values{"email": {"lin.wei@example.org"}, "password": {password}}); r.status != http.StatusSeeOther {
-		t.Fatalf("用邮件里的密码应该能登录: %d", r.status)
+		t.Fatalf("用自设密码应该能登录: %d", r.status)
 	}
 
 	// 找回密码：没注册过的邮箱也显示同样的结果，但不发信
@@ -1549,6 +1553,7 @@ func TestCopyrightContact(t *testing.T) {
 		t.Error("没有设置联系方式的页面不应该显示联系方式")
 	}
 	changelog := s.get("/changelog")
+	mustContain(t, changelog, "v5.6.5", "2026-12-18", "两步完成注册", "重新获取验证码", "注册后自动同步", "已有账号继续用原来的邮箱和密码登录")
 	mustContain(t, changelog, "v5.6.4", "2026-12-14", "点按跳 5 秒，双击跳 10 秒", "左侧调亮度，右侧调音量", "随时查看播放操作", "安卓投屏提示可以留着看", "投屏结束后接着看", "取消静音后恢复原音量")
 	mustContain(t, changelog, "v5.6.3", "2026-12-10", "边查边显示，已查到的结果接着用", "线路失效时自动换线", "连不上的源暂停一阵，恢复后继续用")
 	mustContain(t, changelog, "v5.5.0", "2026-11-29", "扫码连接电视", "设置里管理电视")

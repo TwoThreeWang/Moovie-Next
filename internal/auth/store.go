@@ -99,8 +99,9 @@ func scanUser(row pgx.Row) (*User, error) {
 func (s *Store) Create(ctx context.Context, email, username, passwordHash string) (*User, error) {
 	user, err := scanUser(s.db.QueryRow(ctx, `INSERT INTO users (email, username, password_hash, role)
 VALUES ($1, $2, $3, CASE WHEN EXISTS (SELECT 1 FROM users) THEN 'user' ELSE 'admin' END)
+ON CONFLICT DO NOTHING
 RETURNING `+userColumns, normalizeEmail(email), strings.TrimSpace(username), passwordHash))
-	if db.IsUniqueViolation(err) {
+	if errors.Is(err, ErrNotFound) {
 		return nil, ErrTaken
 	}
 	return user, err

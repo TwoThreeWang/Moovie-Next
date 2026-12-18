@@ -132,6 +132,10 @@ body:not(:has(main.detail, main.pl, .hero)) { background-image: var(--glow); bac
 .auth-card { width: min(400px, calc(100vw - 32px)); padding: 28px; border-radius: var(--r-l); background: var(--surface); text-align: left; }
 .auth-card h1 { font-size: 26px; letter-spacing: -.02em; }
 .auth-card .flash { margin: 0; }
+.auth-card .hint { overflow-wrap: anywhere; }
+.password-label { display: flex; justify-content: space-between; align-items: center; margin-bottom: -8px; }
+.auth-card [data-resend] { display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; }
+.auth-card [data-resend] button:disabled { color: var(--text-3); text-decoration: none; }
 .message h1 { font-size: var(--fs-h1); letter-spacing: -.03em; }
 .message p { color: var(--text-2); max-width: 46ch; }
 body:not(.bare) .message { min-height: 60svh; }

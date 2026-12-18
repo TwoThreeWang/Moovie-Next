@@ -40,7 +40,7 @@ cp .env.example .env
 | `SITE_URL` | 正式域名，必须是 HTTPS，比如 `https://moovie.example.com`。站点地图、邮件里的链接、分享卡片都用它 |
 | `APP_SECRET` | `openssl rand -hex 32` 生成。改了之后所有人要重新登录 |
 | `DB_*` 或 `DATABASE_URL` | 数据库。容器里访问数据库用容器名，比如 `DB_HOST=postgres` |
-| `SMTP_*`、`CONTACT_EMAIL` | 注册（密码发到邮箱）、找回密码都靠发信，没配好就没人能注册 |
+| `SMTP_*`、`CONTACT_EMAIL` | 注册（邮箱验证码）、找回密码都靠发信，没配好就没人能注册 |
 | `AI_*`、`EMBEDDING_*` | AI 语义描述和向量。容器里访问 Ollama 用 `EMBEDDING_BASE_URL=http://ollama:11434/v1` |
 | `TMDB_API_TOKEN` | 剧照、分集 |
 | `DANMU_API_TOKEN`、`DANMU_API_BASE` | 弹幕，`DANMU_API_BASE=http://danmu-api:9321/<DANMU_API_TOKEN>` |

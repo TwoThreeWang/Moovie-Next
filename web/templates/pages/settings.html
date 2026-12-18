@@ -84,7 +84,7 @@
 <form class="form" method="post" action="/settings/email"><input type="hidden" name="_csrf" value="{{.CSRF}}">
 <label>邮箱<input type="email" name="email" value="{{.User.Email}}" inputmode="email" required></label><p class="hint">会给新邮箱发一封确认邮件，点开链接后才生效。</p><div class="form-actions"><button class="btn btn-glass">修改邮箱</button></div></form>
 <form class="form" method="post" action="/settings/password"><input type="hidden" name="_csrf" value="{{.CSRF}}">
-<label>当前密码<input type="password" name="current" autocomplete="current-password" required><small>注册时邮件里发的那个密码；忘了可以<a href="/auth/forgot?email={{.User.Email}}">重置</a>。</small></label>
+<label>当前密码<input type="password" name="current" autocomplete="current-password" required><small>忘了可以<a href="/auth/forgot?email={{.User.Email}}">重置</a>。</small></label>
 <label>新密码<input type="password" name="password" minlength="8" autocomplete="new-password" required></label>
 <p class="hint">修改密码后，其他设备需要重新登录。</p>
 <div class="form-actions"><button class="btn btn-glass">修改密码</button></div></form>
