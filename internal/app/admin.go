@@ -54,6 +54,8 @@ func (a *App) adminRoutes(r gin.IRouter) {
 	r.POST("/collections/:id", a.adminCollectionDecision)
 	r.GET("/ads", a.adminAds)
 	r.POST("/ads", a.adminAdCreate)
+	r.POST("/ads/images", a.adminAdImageUpload)
+	r.POST("/ads/images/:key/delete", a.adminAdImageDelete)
 	r.POST("/ads/:id", a.adminAdUpdate)
 	r.POST("/ads/:id/delete", a.adminAdDelete)
 }

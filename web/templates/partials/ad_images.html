@@ -1,0 +1,10 @@
+{{define "ad_image_item"}}<li class="ad-image-item" data-image-url="{{.Image.URL}}">
+<div class="ad-image-thumb"><img src="{{.Image.URL}}" alt="{{.Image.Filename}}" loading="lazy" data-fallback="off"></div>
+<div class="ad-image-info"><strong title="{{.Image.Filename}}">{{.Image.Filename}}</strong><span class="hint">{{.Image.SizeLabel}}{{if .Image.Uses}} · {{.Image.Uses}} 条广告引用{{end}}</span></div>
+<input class="copy-field ad-image-address" aria-label="图片相对地址" value="{{.Image.URL}}" readonly>
+<div class="ad-image-actions">
+<button type="button" class="btn btn-glass" data-use-image hidden disabled>使用</button>
+<button type="button" class="btn btn-glass" data-copy-image hidden>复制链接</button>
+<form method="post" action="/admin/ads/images/{{.Image.Key}}/delete" data-image-delete data-confirm="删除这张图片？">{{template "csrf" .CSRF}}<button type="submit" class="btn btn-glass danger"{{if .Image.Uses}} disabled title="请先解除广告引用"{{end}}>删除</button></form>
+</div>
+</li>{{end}}

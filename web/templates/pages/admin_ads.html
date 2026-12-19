@@ -1,32 +1,52 @@
 {{define "content"}}<main class="admin">{{template "admin_nav" .}}
-<section class="card-panel"><h2>侧栏广告</h2>
+<div class="admin-ads-layout" data-ad-layout>
+<div class="admin-ads-editor">
+<section class="card-panel"><div class="ad-panel-heading"><h2>侧栏广告</h2><button class="btn btn-glass ad-mobile-library" type="button" data-open-library hidden>图片管理</button></div>
 <p class="hint">显示在播放页弹幕下方、详情页信息下方，手机和电脑都显示。每条高 60px，多条按排序号从小到大竖着往下排，最多 10 条；每条右上角都会标"广告"。</p>
 <p class="hint">ExoClick 300×100 横幅固定显示在此列表的下方。</p>
-<p class="hint">图片填链接即可（以 https:// 开头，或者本站的路径），图片会按 60px 高、铺满宽度显示，超出的部分裁掉，建议宽高比约 6:1（比如 720×120）。图片加载不出来时这一条自动隐藏。点击链接可以不填。保存后 30 秒内各页面都会生效。</p>
+<p class="hint">图片可从素材库选择，也可填写 HTTPS 链接或本站相对地址。图片会按 60px 高、铺满宽度显示，超出的部分裁掉，建议宽高比约 6:1（比如 720×120）。图片加载不出来时这一条自动隐藏。点击链接可以不填。保存后 30 秒内各页面都会生效。</p>
 </section>
 
-{{range .Ads}}<section class="card-panel pick-edit">
+{{range .Ads}}<section class="card-panel pick-edit" data-ad-label="广告 #{{.ID}}">
 <h2>#{{.ID}}{{if not .Enabled}}<span class="dim">（已关闭）</span>{{end}}</h2>
 {{if eq $.ErrorFor .ID}}{{with $.Error}}<p class="flash error" role="alert">{{.}}</p>{{end}}{{end}}
-{{if or .ImageURL .Text}}<div class="pick-preview"><div class="side-pick">{{template "ad_body" .}}<span class="side-pick-mark" aria-hidden="true">广告</span></div></div>{{end}}
+<div class="pick-preview"{{if not (or .ImageURL .Text)}} hidden{{end}}><div class="side-pick">{{if or .ImageURL .Text}}{{template "ad_body" .}}{{end}}<span class="side-pick-mark" aria-hidden="true">广告</span></div></div>
 <form class="form" method="post" action="/admin/ads/{{.ID}}">{{template "csrf" $.CSRF}}{{template "ad_fields" .}}
 <div class="form-actions"><button class="btn btn-primary">保存</button></div></form>
 <form method="post" action="/admin/ads/{{.ID}}/delete" class="inline-form" data-confirm="删除这条广告？">{{template "csrf" $.CSRF}}<button class="link danger">删除</button></form>
 </section>{{end}}
 
-<section class="card-panel pick-edit"><h2>添加广告</h2>
+<section class="card-panel pick-edit" data-ad-label="添加广告"><h2>添加广告</h2>
 {{if eq .ErrorFor 0}}{{with .Error}}<p class="flash error" role="alert">{{.}}</p>{{end}}{{end}}
 {{if ge (len .Ads) 10}}<p class="hint">已经有 10 条了，删掉一条才能再加。</p>
-{{else}}<form class="form" method="post" action="/admin/ads">{{template "csrf" .CSRF}}{{template "ad_fields" .Draft}}
+{{else}}<div class="pick-preview"{{if not (and (eq .Draft.Kind "image") .Draft.ImageURL)}} hidden{{end}}><div class="side-pick">{{if and (eq .Draft.Kind "image") .Draft.ImageURL}}<img src="{{.Draft.ImageURL}}" alt="{{.Draft.Text}}" height="60" data-fallback="off">{{end}}<span class="side-pick-mark" aria-hidden="true">广告</span></div></div><form class="form" method="post" action="/admin/ads">{{template "csrf" .CSRF}}{{template "ad_fields" .Draft}}
 <div class="form-actions"><button class="btn btn-primary">添加</button></div></form>{{end}}
 </section>
+</div>
+<aside class="ad-image-dock" data-image-dock>
+<section class="card-panel ad-image-library" id="ad-images" aria-labelledby="ad-images-title" data-image-library>
+<div class="ad-panel-heading"><h2 id="ad-images-title">广告图片管理</h2><button class="btn btn-glass ad-library-close" type="button" data-close-library hidden>关闭</button></div>
+<form class="ad-image-upload" method="post" action="/admin/ads/images" enctype="multipart/form-data" data-image-upload>
+{{template "csrf" .CSRF}}
+<label class="ad-file-label"><span class="sr">选择要上传的广告图片</span><input type="file" name="image" accept="image/jpeg,image/png,image/webp,image/gif" required></label>
+<button type="submit" class="btn btn-primary">上传图片</button>
+</form>
+<p class="hint">JPG、PNG、WebP、GIF · 单张最大 4 MB</p>
+<p class="ad-library-status hint" role="status" aria-live="polite" data-library-status></p>
+<p class="hint" data-selection-status hidden>选择广告中的「选择图片」，即可将素材填入对应表单。</p>
+<p class="ad-image-empty hint" data-image-empty{{if .Images}} hidden{{end}}>还没有上传图片。</p>
+<ul class="ad-image-list" data-image-list>{{range .Images}}{{template "ad_image_item" dict "Image" . "CSRF" $.CSRF}}{{end}}</ul>
+</section>
+</aside>
+</div>
+<dialog class="ad-library-dialog" aria-labelledby="ad-images-title" data-library-dialog></dialog>
 </main>{{end}}
 
 {{define "ad_fields"}}<label class="switch"><input type="checkbox" name="enabled"{{if .Enabled}} checked{{end}}><span>显示</span></label>
 <fieldset class="pick-kind"><legend>类型</legend>
 <label><input type="radio" name="kind" value="image"{{if eq .Kind "image"}} checked{{end}}>图片</label>
 <label><input type="radio" name="kind" value="text"{{if eq .Kind "text"}} checked{{end}}>文字</label></fieldset>
-<label>图片链接<input type="text" name="image_url" value="{{.ImageURL}}" maxlength="2000" placeholder="https://example.com/banner.jpg" autocomplete="off" spellcheck="false"><small>类型选图片时显示这张图</small></label>
+<div class="ad-image-field"><label>图片链接<input type="text" name="image_url" value="{{.ImageURL}}" maxlength="2000" placeholder="/media-files/… 或 https://…" autocomplete="off" spellcheck="false"></label><button class="btn btn-glass" type="button" data-choose-image aria-pressed="false" hidden>选择图片</button><small>类型选图片时显示这张图</small></div>
 <label>文字<input type="text" name="text" value="{{.Text}}" maxlength="60" placeholder="最多 60 个字" autocomplete="off"><small>类型选文字时显示这段文字（最多两行）；选图片时作为图片的说明文字</small></label>
 <label>点击链接<input type="text" name="link" value="{{.Link}}" maxlength="2000" placeholder="https://（可以不填）" autocomplete="off" spellcheck="false"><small>在新标签页打开</small></label>
 <label>排序<input type="number" name="position" value="{{.Position}}" min="0" max="999" step="1" inputmode="numeric"><small>数字小的排在上面</small></label>{{end}}

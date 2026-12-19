@@ -1,6 +1,6 @@
 // Package ads 管理站内的自托管广告，内容在管理后台设置。
 //
-// 每条广告是一张图片（填图片链接，不上传）或者一行文字，可以带一个点击链接。同一个广告位可以有多条，
+// 每条广告是一张图片（站内素材或图片链接）或者一行文字，可以带一个点击链接。同一个广告位可以有多条，
 // 按排序号竖着往下排。不加载任何第三方脚本，不追踪访客。页面渲染时读的是内存里的缓存（最多 30 秒前的），
 // 不会每次打开页面都查库；有多个网站进程时，后台改完最多 30 秒各处都会生效。
 package ads
@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -160,6 +161,9 @@ func (s *Store) Create(ctx context.Context, ad Ad) (int64, error) {
 	var id int64
 	err := s.pool.QueryRow(ctx, `INSERT INTO ads (slot, position, enabled, kind, image_url, text, link)
 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, ad.Slot, ad.Position, ad.Enabled, ad.Kind, ad.ImageURL, ad.Text, ad.Link).Scan(&id)
+	if isManagedImageFK(err) {
+		return 0, invalid("图片不存在，请重新选择图片")
+	}
 	if err == nil {
 		s.forget(ad.Slot)
 	}
@@ -173,6 +177,9 @@ func (s *Store) Update(ctx context.Context, ad Ad) error {
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE ads SET position = $3, enabled = $4, kind = $5, image_url = $6, text = $7, link = $8,
 updated_at = now() WHERE id = $1 AND slot = $2`, ad.ID, ad.Slot, ad.Position, ad.Enabled, ad.Kind, ad.ImageURL, ad.Text, ad.Link)
+	if isManagedImageFK(err) {
+		return invalid("图片不存在，请重新选择图片")
+	}
 	if err != nil {
 		return err
 	}
@@ -220,6 +227,17 @@ func Normalize(ad *Ad) error {
 	}
 	if ad.ImageURL != "" && !siteOrHTTPS(ad.ImageURL, false) {
 		return invalid("图片链接要以 https:// 开头，或者是本站的路径（以 / 开头）")
+	}
+	if strings.HasPrefix(ad.ImageURL, "/") {
+		if parsed, err := url.Parse(ad.ImageURL); err == nil {
+			cleaned := path.Clean(parsed.Path)
+			if strings.HasPrefix(cleaned, ImagePrefix) {
+				if !IsManagedImage(cleaned) {
+					return invalid("图片地址无效，请重新选择图片")
+				}
+				ad.ImageURL = cleaned
+			}
+		}
 	}
 	if ad.Link != "" && !siteOrHTTPS(ad.Link, true) {
 		return invalid("点击链接要以 https:// 或 http:// 开头，或者是本站的路径（以 / 开头）")

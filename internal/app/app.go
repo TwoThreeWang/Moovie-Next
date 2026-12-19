@@ -410,7 +410,7 @@ func (a *App) Router() http.Handler {
 		a.Log.Warn("TRUSTED_PROXIES 格式不对，不信任任何代理", "error", err)
 		router.SetTrustedProxies(nil)
 	}
-	router.Use(a.accessLog(), httpx.Compress("/img/", "/media-img/", "/collection-cover/", tvDownloadPrefix))
+	router.Use(a.accessLog(), httpx.Compress("/img/", "/media-img/", ads.ImagePrefix, "/collection-cover/", tvDownloadPrefix))
 	router.Use(func(c *gin.Context) {
 		httpx.Timing(c)
 		c.Next()
@@ -429,6 +429,7 @@ func (a *App) Router() http.Handler {
 
 	a.static(router)
 	a.images.Register(router)
+	router.GET(ads.ImagePrefix+":key", a.adImage)
 	router.GET("/collection-cover/:id/:key", a.collectionCover)
 	router.HEAD("/collection-cover/:id/:key", a.collectionCover)
 	router.GET("/healthz", func(c *gin.Context) {
@@ -446,7 +447,7 @@ func (a *App) Router() http.Handler {
 	router.GET("/sitemap-:file", a.sitemapFile)
 	router.GET(exampleSubscriptionPath, a.exampleSubscription)
 
-	site := router.Group("", a.Sessions.Load(), httpx.CSRF())
+	site := router.Group("", a.Sessions.Load(), limitAdImageUpload, httpx.CSRF())
 	accounts := auth.NewHandler(a.Users, a.Sessions, a.render)
 	accounts.PoW, accounts.Mail = a.pow, a.Mail
 	accounts.Secret, accounts.SiteURL, accounts.SiteName = []byte(a.Config.AppSecret), a.Config.SiteURL, a.Config.SiteName

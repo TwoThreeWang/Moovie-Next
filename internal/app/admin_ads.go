@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -24,7 +25,7 @@ import (
 )
 
 const (
-	maxCardImageBytes  = 4 << 20
+	maxCardImageBytes  = ads.MaxImageBytes
 	cardImageCacheTTL  = 5 * time.Minute
 	cardImageFailTTL   = time.Minute
 	cardImageFetchWait = 10 * time.Second
@@ -59,7 +60,7 @@ func sideCardSrc(ad ads.Ad) string {
 	if ad.Kind != "image" || ad.ImageURL == "" {
 		return ""
 	}
-	if strings.HasPrefix(ad.ImageURL, "https://") || strings.HasPrefix(ad.ImageURL, "/static/") {
+	if strings.HasPrefix(ad.ImageURL, "https://") || strings.HasPrefix(ad.ImageURL, "/static/") || ads.IsManagedImage(ad.ImageURL) {
 		return "/media-img/" + strconv.FormatInt(ad.ID, 10) + "?v=" + sideCardVersion(ad.ImageURL)
 	}
 	return ad.ImageURL
@@ -100,6 +101,11 @@ func (a *App) renderAdminAds(c *gin.Context, edited *ads.Ad, draft ads.Ad, messa
 		return
 	}
 	views := sideCardViews(list)
+	images, err := a.Ads.ListImages(c.Request.Context())
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
 	if edited != nil {
 		for i := range views {
 			if views[i].ID == edited.ID {
@@ -110,19 +116,29 @@ func (a *App) renderAdminAds(c *gin.Context, edited *ads.Ad, draft ads.Ad, messa
 			}
 		}
 	}
-	a.adminPage(c, "admin_ads.html", "广告", "ads", gin.H{"Ads": views, "Draft": draft, "Error": message, "ErrorFor": errorFor})
+	a.adminPage(c, "admin_ads.html", "广告", "ads", gin.H{"Ads": views, "Images": images, "Draft": draft, "Error": message, "ErrorFor": errorFor,
+		"Scripts": []string{"pages/admin-ads.js"}})
 }
 
-func adFromForm(c *gin.Context) ads.Ad {
+func (a *App) adFromForm(c *gin.Context) ads.Ad {
 	position, _ := strconv.Atoi(strings.TrimSpace(c.PostForm("position")))
+	imageURL := c.PostForm("image_url")
+	// 管理员从地址栏复制本站图片的完整地址时，也按站内素材保存和检查引用。
+	if parsed, err := url.Parse(strings.TrimSpace(imageURL)); err == nil && parsed.Host != "" && parsed.User == nil &&
+		(parsed.Scheme == "https" || parsed.Scheme == "http") && ads.IsManagedImage(path.Clean(parsed.Path)) {
+		site, _ := url.Parse(a.Config.SiteURL)
+		if strings.EqualFold(parsed.Host, c.Request.Host) || (site != nil && strings.EqualFold(parsed.Host, site.Host)) {
+			imageURL = path.Clean(parsed.Path)
+		}
+	}
 	return ads.Ad{
 		Slot: ads.Sidebar, Position: position, Enabled: c.PostForm("enabled") == "on", Kind: c.PostForm("kind"),
-		ImageURL: c.PostForm("image_url"), Text: c.PostForm("text"), Link: c.PostForm("link"),
+		ImageURL: imageURL, Text: c.PostForm("text"), Link: c.PostForm("link"),
 	}
 }
 
 func (a *App) adminAdCreate(c *gin.Context) {
-	ad := adFromForm(c)
+	ad := a.adFromForm(c)
 	if _, err := a.Ads.Create(c.Request.Context(), ad); err != nil {
 		if isAdInputError(err) {
 			ads.Normalize(&ad)
@@ -140,7 +156,7 @@ func (a *App) adminAdUpdate(c *gin.Context) {
 	if !ok {
 		return
 	}
-	ad := adFromForm(c)
+	ad := a.adFromForm(c)
 	ad.ID = id
 	if err := a.Ads.Update(c.Request.Context(), ad); err != nil {
 		if isAdInputError(err) {
@@ -212,6 +228,16 @@ func (a *App) sidePickImage(c *gin.Context) {
 		contentType string
 	)
 	switch {
+	case ads.IsManagedImage(found.ImageURL):
+		data, contentType, err = a.Ads.ReadImage(ctx, found.ImageURL)
+		if errors.Is(err, ads.ErrImageNotFound) {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			a.fail(c, err)
+			return
+		}
 	case strings.HasPrefix(found.ImageURL, "/static/"):
 		rel := path.Clean(strings.TrimPrefix(found.ImageURL, "/static/"))
 		if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
