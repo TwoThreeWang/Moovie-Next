@@ -482,22 +482,45 @@ scan(d);
 window.htmx?.onLoad((el) => el !== d.body && scan(el));
 
 // 广告图片加载不出来时整条隐藏，不留一个空框（见 partials/ads.html）。脚本加载前就失败了的也要查一遍。
-const hideBrokenPick = (img) => { const card = img.closest('.side-pick'); if (card) card.hidden = true; };
+const hideBrokenPick = (img) => { const card = img.closest('.side-pick:not(.side-pick-exoclick)'); if (card) card.hidden = true; };
 d.addEventListener('error', (ev) => { if (ev.target.tagName === 'IMG') hideBrokenPick(ev.target); }, true);
 for (const img of $$('.side-pick img')) if (img.complete && !img.naturalWidth) hideBrokenPick(img);
 
-// 预渲染的页面真正打开后才请求广告，避免预览时就产生展示。
-const loadBanner = () => {
-  if (d.prerendering) return;
-  for (const frame of $$('.side-pick-frame[data-src]')) {
-    if (frame.closest('[hidden]')) continue;
-    frame.src = frame.dataset.src;
-    delete frame.dataset.src;
-  }
-};
-d.addEventListener('prerenderingchange', loadBanner, { once: true });
-d.addEventListener('htmx:afterSwap', loadBanner);
-loadBanner();
+// ExoClick 的官方异步标签：页面真正打开且广告位可见时请求一次。
+const banner = $('.side-pick-exoclick');
+if (banner) {
+  const content = $('.side-pick-banner', banner);
+  const fitBanner = () => {
+    content.style.transform = `scale(${Math.min(1, banner.clientWidth / 300)})`;
+  };
+  if ('ResizeObserver' in window) new ResizeObserver(fitBanner).observe(banner);
+  else addEventListener('resize', fitBanner);
+  let requested = false;
+  const loadBanner = () => {
+    if (requested || d.prerendering || banner.closest('[hidden]')) return false;
+    requested = true;
+    fitBanner();
+    const script = d.createElement('script');
+    script.async = true;
+    script.src = 'https://a.magsrv.com/ad-provider.js';
+    (window.AdProvider = window.AdProvider || []).push({ serve: {} });
+    d.head.append(script);
+    return true;
+  };
+  const start = () => {
+    if ('IntersectionObserver' in window) {
+      const observer = new IntersectionObserver(([entry]) => {
+        if (entry.isIntersecting && loadBanner()) observer.disconnect();
+      }, { rootMargin: '200px 0px' });
+      observer.observe(banner);
+    } else {
+      d.addEventListener('htmx:afterSwap', loadBanner);
+      loadBanner();
+    }
+  };
+  if (d.prerendering) d.addEventListener('prerenderingchange', start, { once: true });
+  else start();
+}
 
 // ---------- 登录后的后台事务 ----------
 if (userId()) {

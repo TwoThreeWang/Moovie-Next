@@ -8,6 +8,6 @@
 {{template "exoclick_banner" .}}
 </aside>{{end}}
 
-{{define "exoclick_banner"}}<div class="side-pick side-pick-exoclick"><iframe class="side-pick-frame" title="ExoClick 广告" data-src="/exoclick-banner" loading="lazy" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe><span class="side-pick-mark" aria-hidden="true">广告</span></div>{{end}}
+{{define "exoclick_banner"}}<div class="side-pick side-pick-exoclick"><div class="side-pick-banner"><ins class="eas6a97888e10" data-zoneid="6141740"></ins></div><span class="side-pick-mark" aria-hidden="true">广告</span></div>{{end}}
 
 {{define "ad_body"}}{{if eq .Kind "image"}}<img src="{{.Src}}" alt="{{.Text}}" height="60" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback="off">{{else}}<span class="side-pick-text"><span>{{.Text}}</span></span>{{end}}{{end}}

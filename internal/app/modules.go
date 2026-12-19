@@ -66,7 +66,7 @@ const imageGuard = `(function(d){d.documentElement.classList.add("js");` +
 	`var l=function(t){t.classList.add("is-loaded");if(m&&t.closest(".d-media")&&d.documentElement.style.getPropertyValue("--d-preview")){` +
 	`var s=getComputedStyle(t);if(s.opacity==="1"||s.transitionProperty==="none"||parseFloat(s.transitionDuration)===0)c()}};` +
 	`d.addEventListener("load",function(e){if(e.target.tagName==="IMG")l(e.target)},true);` +
-	`d.addEventListener("error",function(e){var t=e.target;if(t.tagName!=="IMG"||t.dataset.fallback)return;t.dataset.fallback="1";` +
+	`d.addEventListener("error",function(e){var t=e.target;if(t.tagName!=="IMG"||t.dataset.fallback||t.closest(".side-pick-exoclick"))return;t.dataset.fallback="1";` +
 	`if(t.dataset.cover&&t.parentNode){var f=t.parentNode.querySelector("template");if(f){t.replaceWith(f.content.cloneNode(true));f.remove();return}}` +
 	`var p=t.parentNode;if(p&&p.tagName==="PICTURE")p.querySelectorAll("source").forEach(function(s){s.remove()});` +
 	`t.removeAttribute("srcset");t.src="/static/img/fallback.svg"},true);` +

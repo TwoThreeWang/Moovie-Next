@@ -445,7 +445,6 @@ func (a *App) Router() http.Handler {
 	router.GET("/sitemap.xml", a.sitemapIndex)
 	router.GET("/sitemap-:file", a.sitemapFile)
 	router.GET(exampleSubscriptionPath, a.exampleSubscription)
-	router.GET("/exoclick-banner", exoclickBanner)
 
 	site := router.Group("", a.Sessions.Load(), httpx.CSRF())
 	accounts := auth.NewHandler(a.Users, a.Sessions, a.render)

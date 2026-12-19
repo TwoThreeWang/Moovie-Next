@@ -30,30 +30,12 @@ const (
 	cardImageFetchWait = 10 * time.Second
 )
 
-// 广告脚本在没有同源权限的独立 iframe 中运行，避免访问主页面的账号和播放数据。
-func exoclickBanner(c *gin.Context) {
-	c.Header("Cache-Control", "no-store")
-	c.Header("X-Frame-Options", "SAMEORIGIN")
-	c.Header("Referrer-Policy", "no-referrer")
-	c.Header("Content-Security-Policy", "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'; default-src 'none'; script-src https: 'unsafe-inline'; style-src https: 'unsafe-inline'; img-src https: data: blob:; frame-src https:; connect-src https:; media-src https: blob:; font-src https: data:; base-uri 'none'; form-action 'none'; object-src 'none'")
-	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(`<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<style>html,body{margin:0;width:100%;height:100%;overflow:hidden}body{display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);place-items:center}ins{display:block;width:300px;height:100px}</style></head>
-<body>
-<script async type="application/javascript" src="https://a.magsrv.com/ad-provider.js"></script>
-<ins class="eas6a97888e10" data-zoneid="6141740"></ins>
-<script>
-(AdProvider = window.AdProvider || []).push({"serve": {}});
-const banner = document.querySelector('ins');
-function fitBanner() {
-  if (!banner.offsetWidth || !banner.offsetHeight) return;
-  banner.style.transform = 'scale(' + Math.min(1, innerWidth / banner.offsetWidth, innerHeight / banner.offsetHeight) + ')';
-}
-if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fitBanner).observe(banner);
-addEventListener('resize', fitBanner);
-addEventListener('load', fitBanner);
-</script>
-</body></html>`))
+// 仅在展示 ExoClick 横幅的页面允许广告脚本和广告商的 HTTPS 框架素材。
+func allowExoclickAds(c *gin.Context) {
+	policy := c.Writer.Header().Get("Content-Security-Policy")
+	policy = strings.Replace(policy, "script-src 'self'", "script-src 'self' https://a.magsrv.com", 1)
+	c.Header("Content-Security-Policy", policy+"; frame-src 'self' https:")
+	c.Next()
 }
 
 // sideCardView 为模板补充经过站内中性路径代理后的图片地址，避开广告拦截插件对类名和图片 URL 的过滤。
