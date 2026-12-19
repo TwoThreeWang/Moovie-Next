@@ -1,5 +1,6 @@
 {{define "content"}}<main class="search-page">
 <header class="page-head"><h1 class="page-title">搜索</h1></header>
+<div class="search-content">
 <form class="search-box" action="/search" role="search">
 <svg class="i"><use href="#i-search"/></svg>
 <input id="q" name="q" type="search" value="{{.Query}}" placeholder="电影、剧集、综艺、动漫" autocomplete="off" enterkeyhint="search" autofocus
@@ -13,11 +14,15 @@
 {{else if .Hot}}<section class="search-sec"><div class="row-head"><h2 class="row-title">大家都在看</h2><a class="row-more" href="/trends">热搜榜<svg class="i"><use href="#i-chev-r"/></svg></a></div>
 <ol class="hot">{{range $i, $m := .Hot}}<li><a href="/m/{{$m.ID}}"><b>{{add $i 1}}</b>{{$m.Title}}</a></li>{{end}}</ol></section>{{end}}
 </div>
+<div class="search-result-layout">
 <div id="results" class="search-results"></div>
+<aside id="search-banner" hidden>{{template "exoclick_banner" .}}</aside>
+</div>
 {{if .User}}<section class="search-sec" id="source-search" hidden>
 <div class="row-head"><h2 class="row-title">我的源<span class="row-sub" id="source-status"></span></h2><a class="row-more" href="/settings#sources">设置</a></div>
 <p class="hint">下面的结果来自你自己配置的播放源，由浏览器直接查询，本站不参与。</p>
 <div class="grid" id="source-results"></div>
 </section>{{end}}
 {{template "footer" .}}
+</div>
 </main>{{end}}

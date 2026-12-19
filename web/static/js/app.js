@@ -486,6 +486,19 @@ const hideBrokenPick = (img) => { const card = img.closest('.side-pick'); if (ca
 d.addEventListener('error', (ev) => { if (ev.target.tagName === 'IMG') hideBrokenPick(ev.target); }, true);
 for (const img of $$('.side-pick img')) if (img.complete && !img.naturalWidth) hideBrokenPick(img);
 
+// 预渲染的页面真正打开后才请求广告，避免预览时就产生展示。
+const loadBanner = () => {
+  if (d.prerendering) return;
+  for (const frame of $$('.side-pick-frame[data-src]')) {
+    if (frame.closest('[hidden]')) continue;
+    frame.src = frame.dataset.src;
+    delete frame.dataset.src;
+  }
+};
+d.addEventListener('prerenderingchange', loadBanner, { once: true });
+d.addEventListener('htmx:afterSwap', loadBanner);
+loadBanner();
+
 // ---------- 登录后的后台事务 ----------
 if (userId()) {
   sources.refreshSubscription().catch(() => {});

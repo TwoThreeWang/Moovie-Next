@@ -335,8 +335,30 @@ body.bare .doc { margin: 0 auto; }
 .poster-wall img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 8px; background: var(--surface-2); }
 
 /* ---------- 搜索页 ---------- */
+.search-content { position: relative; display: flow-root; }
 .search-results:not(:empty) { margin-bottom: 8px; }
 .search-results.htmx-request { opacity: .5; transition: opacity var(--t-fast); }
+.search-result-layout + #source-search { margin-top: var(--sec-gap); }
+#search-banner { width: min(300px, 100%); }
+@media (max-width: 1199px) {
+  .has-search-banner .search-result-layout {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--card-w), 1fr));
+    gap: 18px var(--gap); padding: 12px var(--gutter) 24px; margin-bottom: 8px;
+  }
+  /* 使用作品网格的同一列宽，广告占满第二行，随可用宽度调整每排作品数量。 */
+  .has-search-banner .search-results, .has-search-banner .search-results > .grid { display: contents; }
+  .has-search-banner .search-results.htmx-request .card { opacity: .5; transition: opacity var(--t-fast); }
+  #search-banner { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
+}
+@media (min-width: 1200px) {
+  .has-search-banner { --banner-inset: calc((100px - clamp(48px, 1.5vw + 42px, 64px)) / 2); }
+  .has-search-banner .search-box {
+    margin-top: calc(8px + var(--banner-inset));
+    margin-right: calc(var(--gutter) + 300px + var(--gap));
+    margin-bottom: calc(18px + var(--banner-inset));
+  }
+  #search-banner { position: absolute; top: 8px; right: var(--gutter); }
+}
 #source-search .hint { padding: 0 var(--gutter); }
 #source-results .hint { grid-column: 1 / -1; padding: 0; }
 
@@ -741,13 +763,15 @@ main:not(.narrow, .detail) .comments { max-width: none; }
 .collection-manage-actions .link { display: inline-flex; align-items: center; min-height: 36px; padding: 0; line-height: 1.2; }
 #author-collections { scroll-margin-top: calc(var(--nav-top) + 16px); }
 
-/* ---------- 自托管广告（partials/ads.html）：每条高 60px，竖着往下排 ---------- */
+/* ---------- 侧栏广告（partials/ads.html）：每条高 60px，竖着往下排 ---------- */
 .side-picks { display: grid; gap: 8px; min-width: 0; }
 .d-aside .side-picks { padding: 0 var(--gutter); }
 @media (min-width: 1200px) { .d-aside .side-picks { padding: 0; } }
 .side-pick { position: relative; height: 60px; border-radius: 12px; overflow: hidden; background: var(--surface); }
 .side-pick > a { display: block; height: 100%; }
 .side-pick img { display: block; width: 100%; height: 60px; object-fit: cover; }
+.side-pick-frame { display: block; width: 100%; height: 100%; border: 0; }
+.side-pick-exoclick { height: 100px; }
 .side-pick-text { display: flex; align-items: center; height: 100%; padding: 0 46px 0 14px; font-size: 14px; line-height: 1.35; color: var(--text-2); }
 .side-pick-text > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .side-pick > a .side-pick-text { color: var(--text); }

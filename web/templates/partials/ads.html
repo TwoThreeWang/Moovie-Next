@@ -1,8 +1,13 @@
-{{/* 自托管广告（见 internal/ads）：播放页弹幕下方、详情页信息下方。每条高 60px，竖着往下排，都标着"广告"。
+{{/* 侧栏广告：播放页弹幕下方、详情页信息下方。每条高 60px，竖着往下排，都标着"广告"。
+  自托管广告（见 internal/ads）在前，ExoClick 横幅在最后。
   外层类名、rel 属性和图片代理路径刻意避开广告拦截插件的通用规则；链接在新标签页打开，不参与预加载（data-no-prerender）。
   图片加载失败时整条隐藏（app.js），不换成海报的默认图（data-fallback 让 imageGuard 跳过）。 */}}
-{{define "side_ads"}}{{if .}}<aside class="side-picks">{{range .}}<div class="side-pick">
+{{define "side_ads"}}<aside class="side-picks">{{range .}}<div class="side-pick">
 {{- if .Link}}<a href="{{.Link}}" target="_blank" rel="noopener noreferrer nofollow" data-no-prerender>{{template "ad_body" .}}</a>{{else}}{{template "ad_body" .}}{{end -}}
-<span class="side-pick-mark" aria-hidden="true">广告</span></div>{{end}}</aside>{{end}}{{end}}
+<span class="side-pick-mark" aria-hidden="true">广告</span></div>{{end}}
+{{template "exoclick_banner" .}}
+</aside>{{end}}
+
+{{define "exoclick_banner"}}<div class="side-pick side-pick-exoclick"><iframe class="side-pick-frame" title="ExoClick 广告" data-src="/exoclick-banner" loading="lazy" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe><span class="side-pick-mark" aria-hidden="true">广告</span></div>{{end}}
 
 {{define "ad_body"}}{{if eq .Kind "image"}}<img src="{{.Src}}" alt="{{.Text}}" height="60" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-fallback="off">{{else}}<span class="side-pick-text"><span>{{.Text}}</span></span>{{end}}{{end}}

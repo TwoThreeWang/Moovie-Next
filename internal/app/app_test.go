@@ -1541,14 +1541,14 @@ func TestCopyrightContact(t *testing.T) {
 	mustContain(t, s.get("/dmca"), "版权投诉", `href="/feedback?kind=dmca"`, `mailto:hello@moovie.test`, "不需要注册账号")
 	// 关于页：广告说明、广告合作和联系方式（邮箱是能直接复制的文字，外链在新标签页打开）
 	about := s.get("/about")
-	mustContain(t, about, "关于广告", "每一条都标有“广告”", "不加载第三方广告脚本", "核实后会立刻下架",
+	mustContain(t, about, "关于广告", "每一条都标有“广告”", "ExoClick 提供的横幅广告", "核实后会立刻下架",
 		"广告合作", "USDT 和 Stripe", "联系我们", "support[at]c2v2.com", `<a href="/feedback">`,
 		`<a href="https://github.com/TwoThreeWang/Moovie-Next" target="_blank" rel="noopener">`, "t.me/&#43;gkAu28AMZS1lOGY1", "https://x.com/0xEvanDev",
 		"我的其他项目", `href="https://zhulink.vip/"`, "去算法推荐社区")
 	if strings.Contains(about.body, "mailto:") {
 		t.Error("关于页的邮箱是纯文字，不该是 mailto 链接")
 	}
-	mustContain(t, s.get("/privacy"), "站内广告", "看不到你在看哪个页面")
+	mustContain(t, s.get("/privacy"), "站内广告", "ExoClick 横幅广告在独立的隔离框中加载")
 	if strings.Contains(s.get("/terms").body, "联系方式") {
 		t.Error("没有设置联系方式的页面不应该显示联系方式")
 	}
@@ -1750,8 +1750,24 @@ func TestSideAds(t *testing.T) {
 	s.register("evan")
 	film := s.seedMedia("36000003", "有广告的电影", media.TypeMovie, nil)
 	detail, play := "/m/"+itoa(film), "/play/"+itoa(film)
-	if strings.Contains(s.get(detail).body, `class="side-picks"`) {
-		t.Fatal("还没设置广告时不应该有广告位")
+	mustContain(t, s.get(detail), `class="side-picks"`, `data-src="/exoclick-banner"`)
+	search := s.get("/search?q=" + url.QueryEscape("有广告的电影"))
+	mustContain(t, search, `id="search-banner" hidden`, `data-src="/exoclick-banner"`)
+	if strings.Count(search.body, `data-src="/exoclick-banner"`) != 1 {
+		t.Error("搜索页应该只有一个 ExoClick 广告框")
+	}
+	searchResults := s.htmx(http.MethodGet, "/api/htmx/search?q="+url.QueryEscape("有广告的电影"), nil)
+	mustContain(t, searchResults, "有广告的电影")
+	if strings.Contains(searchResults.body, "/exoclick-banner") {
+		t.Error("更新搜索结果时不应该重复插入广告框")
+	}
+	banner := s.get("/exoclick-banner")
+	mustContain(t, banner, `src="https://a.magsrv.com/ad-provider.js"`, `class="eas6a97888e10" data-zoneid="6141740"`, `(AdProvider = window.AdProvider || []).push({"serve": {}});`)
+	if csp := banner.header.Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox allow-scripts") || strings.Contains(csp, "allow-same-origin") || !strings.Contains(csp, "frame-ancestors 'self'") {
+		t.Errorf("广告框应在隔离环境运行: %s", csp)
+	}
+	if banner.header.Get("Referrer-Policy") != "no-referrer" || banner.header.Get("X-Frame-Options") != "SAMEORIGIN" {
+		t.Error("广告框应只允许本站嵌入并隐藏来源")
 	}
 
 	add := func(values url.Values) reply {
@@ -1782,6 +1798,9 @@ func TestSideAds(t *testing.T) {
 		textAt := strings.Index(block, "文字广告在上面")
 		if textAt < 0 || loc == nil || textAt > loc[0] || strings.Contains(block, "关着的广告") {
 			t.Errorf("%s 应该按排序号显示两条开着的广告:\n%s", path, block)
+		}
+		if frameAt := strings.Index(block, `data-src="/exoclick-banner"`); loc == nil || frameAt <= loc[1] || !strings.Contains(block, `sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"`) {
+			t.Errorf("%s 的 ExoClick 广告应该隔离并显示在已有广告下方:\n%s", path, block)
 		}
 		if strings.Contains(block, "ads.example.com") || strings.Contains(block, "banner.jpg") {
 			t.Errorf("%s 不应该把外链图片地址直接暴露给浏览器拦截:\n%s", path, block)
@@ -1829,9 +1848,7 @@ func TestSideAds(t *testing.T) {
 	if r := s.form("/admin/ads/"+itoa(list[2].ID)+"/delete", url.Values{}); r.status != http.StatusSeeOther {
 		t.Fatalf("删除失败: %d", r.status)
 	}
-	if strings.Contains(s.get(detail).body, `class="side-picks"`) {
-		t.Error("没有开着的广告时不应该有广告位")
-	}
+	mustContain(t, s.get(detail), `data-src="/exoclick-banner"`)
 	if admin := s.get("/admin/ads").body; !strings.Contains(admin, "已关闭") || !strings.Contains(admin, "关着的广告") {
 		t.Error("后台应该列出所有广告，包括关着的")
 	}

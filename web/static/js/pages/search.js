@@ -8,6 +8,7 @@ import { privateId } from '../core/history.js';
 import { normalizeTitle } from '../lib/title.js';
 
 const input = document.getElementById('q'), empty = document.getElementById('search-empty');
+const results = document.getElementById('results'), banner = document.getElementById('search-banner');
 const section = document.getElementById('source-search'), grid = document.getElementById('source-results'), status = document.getElementById('source-status');
 const modal = document.getElementById('modal'), modalBody = document.getElementById('modal-body');
 
@@ -119,13 +120,21 @@ async function searchSources(keyword) {
 
 // 不边打字边查：按回车（或点最近搜索）才查。作品库由 htmx 的自定义事件 run 触发。
 let logged = '';
+function updateBanner() {
+  const visible = Boolean(input.value.trim() && results.querySelector('.card'));
+  banner.hidden = !visible;
+  banner.closest('.search-content').classList.toggle('has-search-banner', visible);
+}
 function run() {
   const keyword = input.value.trim();
   empty.hidden = !!keyword;
   const url = new URL(location.href);
   if (keyword) url.searchParams.set('q', keyword); else url.searchParams.delete('q');
   history.replaceState(history.state, '', url);
-  if (!keyword) document.getElementById('results').replaceChildren();
+  if (!keyword) {
+    results.replaceChildren();
+    updateBanner();
+  }
   else window.htmx?.trigger(input, 'run');
   searchSources(keyword);
 }
@@ -133,9 +142,10 @@ document.querySelector('.search-box').addEventListener('submit', (ev) => { ev.pr
 // 清空输入框时回到初始状态
 input.addEventListener('input', () => { if (!input.value.trim()) run(); });
 // 作品库有结果才算一次搜索（记进最近搜索，也计入热搜榜），同一个词连按回车只记一次。
-document.getElementById('results').addEventListener('htmx:afterSwap', () => {
+results.addEventListener('htmx:afterSwap', () => {
+  updateBanner();
   const keyword = input.value.trim();
-  if (!keyword || keyword === logged || !document.querySelector('#results .card')) return;
+  if (!keyword || keyword === logged || !results.querySelector('.card')) return;
   logged = keyword;
   saveRecent([keyword, ...readRecent().filter((x) => x !== keyword)]);
   renderRecent();
