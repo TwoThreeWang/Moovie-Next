@@ -59,6 +59,14 @@ WHERE f.user_id = $1 AND f.active ORDER BY f.created_at DESC, c.id DESC LIMIT $2
 	return list, rows.Err()
 }
 
+// FavoriteCollections 返回已发布收藏片单的完整摘要（作者、数量、封面），供电视端展示。
+func (s *Store) FavoriteCollections(ctx context.Context, userID int64, limit, offset int) ([]Collection, error) {
+	return s.list(ctx, `
+JOIN collection_favorites f ON f.collection_id = c.id
+WHERE f.user_id = $1 AND f.active AND c.status = 'published'
+ORDER BY f.created_at DESC, c.id DESC LIMIT $2 OFFSET $3`, userID, limit, offset)
+}
+
 func (s *Store) RecordView(ctx context.Context, slug string, userID int64, day time.Time, viewer []byte) error {
 	_, err := s.pool.Exec(ctx, `WITH counted AS (
   INSERT INTO collection_views (collection_id, day, viewer)

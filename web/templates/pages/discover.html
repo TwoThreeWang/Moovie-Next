@@ -1,16 +1,13 @@
 {{define "content"}}<main>
 <header class="page-head"><h1 class="page-title">发现</h1></header>
 <div class="sticky-filters">
-<div class="chips"><a class="chip-l" href="/discover"{{if not .Filter.Type}} aria-current="true"{{end}}>全部</a>
-{{range .Types}}<a class="chip-l" href="/discover/{{.Key}}"{{if eq $.Filter.Type .Key}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
-<a class="chip-l" href="/cinema">影院</a></div>
-{{if .Short}}<div class="chips"><a class="chip-l" href="{{.Path}}?genre={{.Filter.Genre}}&sort={{.Filter.Sort}}"{{if not .Filter.Form}} aria-current="true"{{end}}>全部剧种</a>
-{{range .Forms}}<a class="chip-l" href="{{$.Path}}?form={{.}}&genre={{$.Filter.Genre}}&sort={{$.Filter.Sort}}"{{if eq $.Filter.Form .}} aria-current="true"{{end}}>{{.}}</a>{{end}}</div>{{end}}
-<div class="chips"><a class="chip-l" href="{{.Path}}?form={{.Filter.Form}}&sort={{.Filter.Sort}}"{{if not .Filter.Genre}} aria-current="true"{{end}}>全部{{if .Short}}题材{{else}}类型{{end}}</a>
-{{range .Genres}}<a class="chip-l" href="{{$.Path}}?form={{$.Filter.Form}}&genre={{.}}&sort={{$.Filter.Sort}}"{{if eq $.Filter.Genre .}} aria-current="true"{{end}}>{{.}}</a>{{end}}</div>
-<div class="chips"><a class="chip-l" href="{{.Path}}?form={{.Filter.Form}}&genre={{.Filter.Genre}}"{{if or (not .Filter.Sort) (eq .Filter.Sort "hot")}} aria-current="true"{{end}}>最热</a>
-<a class="chip-l" href="{{.Path}}?form={{.Filter.Form}}&genre={{.Filter.Genre}}&sort=rating"{{if eq .Filter.Sort "rating"}} aria-current="true"{{end}}>高分</a>
-<a class="chip-l" href="{{.Path}}?form={{.Filter.Form}}&genre={{.Filter.Genre}}&sort=new"{{if eq .Filter.Sort "new"}} aria-current="true"{{end}}>最新</a></div>
+<div class="chips">{{template "discover_links" .TypeChoices}}<a class="chip-l" href="/cinema">影院</a></div>
+{{if .Short}}<div class="chips">{{template "discover_links" .FormChoices}}</div>{{end}}
+<div class="chips">{{template "discover_links" .GenreChoices}}</div>
+<div class="chips discover-controls">
+{{if .CountryChoices}}<select class="chip-l discover-select{{if .Filter.Country}} is-active{{end}}" aria-label="地区" data-discover-filter>{{template "discover_options" .CountryChoices}}</select>{{end}}
+<select class="chip-l discover-select{{if or .Filter.Decade .Filter.BeforeYear}} is-active{{end}}" aria-label="年代" data-discover-filter>{{template "discover_options" .PeriodChoices}}</select>
+{{template "discover_links" .SortChoices}}</div>
 </div>
 {{if .Rows}}<div class="rows">{{range .Rows}}{{template "row" dict "Row" .}}{{end}}</div>{{end}}
 {{with .Prev}}<nav class="pager" aria-label="作品分页"><a class="btn btn-glass" href="{{.}}" rel="prev">上一页</a></nav>{{end}}
@@ -18,3 +15,6 @@
 {{if .Short}}<p class="hint">只有部分短剧标注了剧种，按剧种筛选时主要会看到热门作品。</p>{{end}}
 {{template "footer" .}}
 </main>{{end}}
+
+{{define "discover_links"}}{{range .}}<a class="chip-l" href="{{.URL}}"{{if .Selected}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}{{end}}
+{{define "discover_options"}}{{range .}}<option value="{{.URL}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}{{end}}

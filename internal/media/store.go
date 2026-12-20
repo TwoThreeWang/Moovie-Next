@@ -385,14 +385,15 @@ JOIN media m ON m.id = wanted.id WHERE NOT m.hidden ORDER BY wanted.position`, i
 
 // Filter 是发现页的筛选条件。
 type Filter struct {
-	Type    string
-	Genre   string
-	Form    string // 短剧的剧种
-	Country string
-	Decade  int    // 例如 2020 表示 2020–2029；0 表示不限
-	Sort    string // hot（默认）、rating、new
-	Limit   int
-	Offset  int
+	Type       string
+	Genre      string
+	Form       string // 短剧的剧种
+	Country    string
+	Decade     int    // 例如 2020 表示 2020–2029；0 表示不限
+	BeforeYear int    // 更早的作品，不含该年及未知年份
+	Sort       string // hot（默认）、rating、new
+	Limit      int
+	Offset     int
 }
 
 // Discover 按筛选条件列出作品。
@@ -421,11 +422,23 @@ func (s *Store) Discover(ctx context.Context, filter Filter) ([]Card, error) {
 		add("m.genres @> ?::text[]", tags) // 用得上 genres 的 GIN 索引；= ANY(genres) 用不上
 	}
 	if filter.Country != "" {
-		add("? = ANY(m.countries)", filter.Country)
+		countries := []string{filter.Country}
+		switch filter.Country {
+		case "中国大陆":
+			countries = append(countries, "中国", "大陆")
+		case "中国香港":
+			countries = append(countries, "香港")
+		case "中国台湾":
+			countries = append(countries, "台湾")
+		}
+		add("m.countries && ?::text[]", countries)
 	}
 	if filter.Decade > 0 {
 		add("m.year >= ?", filter.Decade)
 		add("m.year <= ?", filter.Decade+9)
+	} else if filter.BeforeYear > 0 {
+		where = append(where, "m.year > 0")
+		add("m.year < ?", filter.BeforeYear)
 	}
 	// 最热：先是首页热门榜上的（豆瓣热门 + TMDB 一周趋势 + 本站最近 7 天在看的，见 ingest.RefreshCharts），
 	// 按榜上的名次；其余按 TMDB 的近期关注度（每天更新），没有 TMDB 数据的再按累计评分人数。

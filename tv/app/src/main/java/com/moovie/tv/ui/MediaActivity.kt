@@ -25,6 +25,7 @@ import com.moovie.tv.data.LineCheck
 import com.moovie.tv.data.LineSpeed
 import com.moovie.tv.data.Match
 import com.moovie.tv.data.SpeedStore
+import com.moovie.tv.data.Sync
 import com.moovie.tv.net.Card
 import com.moovie.tv.net.MediaDetail
 import com.moovie.tv.net.NetError
@@ -52,9 +53,11 @@ import kotlinx.coroutines.launch
 class MediaActivity : BaseActivity() {
     companion object {
         private const val EXTRA_ID = "id"
+        private const val EXTRA_AUTO_PLAY = "auto_play"
         private const val PAGE = 30
 
-        fun intent(context: Context, card: Card): Intent = intent(context, card.id)
+        fun intent(context: Context, card: Card, autoPlay: Boolean = false): Intent = intent(context, card.id)
+            .putExtra(EXTRA_AUTO_PLAY, autoPlay)
             .putExtra("previewTitle", card.title)
             .putExtra("previewSummary", card.summary.take(800))
             .putExtra("previewPicture", card.backdrop.ifEmpty { card.poster })
@@ -68,6 +71,8 @@ class MediaActivity : BaseActivity() {
     private var media: MediaDetail? = null
     private var found: List<Found> = emptyList()
     private var findDone = false
+    private var positionsReady = false
+    private var autoPlay = false
     private var sourceKey = "" // 用的是哪个片源
     private var touched = false // 碰过选集以后，不再自动换片源（免得选集在手底下变）
     private var page = 0
@@ -102,6 +107,8 @@ class MediaActivity : BaseActivity() {
         episodes.setHorizontalSpacing((8 * resources.displayMetrics.density).toInt())
         findViewById<View>(R.id.eps).visibility = View.INVISIBLE
         findViewById<View>(R.id.btnRestart).visibility = View.GONE
+        findViewById<View>(R.id.btnCheck).setOnClickListener { startActivity(Intent(this, CheckActivity::class.java)) }
+        autoPlay = intent.getBooleanExtra(EXTRA_AUTO_PLAY, false)
         // 资料读到之前按钮是空的：先藏起来（藏起来的也拿不到焦点），读到了 bindButtons 再显示；读取失败就一直藏着
         findViewById<View>(R.id.btnPlay).visibility = View.INVISIBLE
         if (Config.current == null) Config.load(this)
@@ -130,6 +137,16 @@ class MediaActivity : BaseActivity() {
         load(first = false) // 从播放器回来：进度变了，按钮和选集上的「看到哪」要更新
     }
 
+    override fun onResume() {
+        super.onResume()
+        maybeAutoPlay()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) maybeAutoPlay()
+    }
+
     private var metadata: Job? = null
     private val episodeNumbers = java.util.IdentityHashMap<com.moovie.tv.data.Line, List<Int>>()
 
@@ -144,21 +161,41 @@ class MediaActivity : BaseActivity() {
         metadata?.cancel()
         metadata = lifecycleScope.launch {
             try {
+                Sync.awaitLoaded()
                 if (first || media == null) {
+                    positionsReady = false
                     val cached = TvApi.cachedMedia(id)
-                    val m = cached ?: TvApi.media(id)
+                    val version = com.moovie.tv.net.PageCache.progressVersion
+                    val loaded = cached ?: TvApi.media(id)
+                    val m = loaded.copy(positions = mergePendingPosition(loaded, loaded.positions, if (cached == null) version else null))
                     media = m
                     showLoading(false)
                     bindInfo(m)
                     firstContent(if (cached == null) "detail_network" else "detail_cache", started)
                     startFinding(m)
-                    if (cached == null) return@launch
+                    if (cached == null) {
+                        positionsReady = true
+                        maybeAutoPlay()
+                        return@launch
+                    }
+                } else {
+                    media?.let { existing ->
+                        val localPositions = mergePendingPosition(existing, existing.positions)
+                        if (localPositions != existing.positions) {
+                            media = existing.copy(positions = localPositions)
+                            episodes.adapter?.notifyDataSetChanged()
+                            bindButtons()
+                        }
+                    }
                 }
                 // 只在最近观看的集数发生变化、用户还没操作选集时重新定位。
-                val positions = TvApi.positions(id)
+                val version = com.moovie.tv.net.PageCache.progressVersion
+                val remotePositions = TvApi.positions(id)
                 val old = media ?: return@launch
+                val positions = mergePendingPosition(old, remotePositions, version)
                 val updated = old.copy(positions = positions)
                 media = updated
+                positionsReady = true
                 if (!touched && !updated.isMovie && found.isNotEmpty() &&
                     old.lastPosition?.episode != updated.lastPosition?.episode) {
                     val previousSource = sourceKey
@@ -176,16 +213,42 @@ class MediaActivity : BaseActivity() {
                 }
                 bindButtons()
                 updateStatus()
+                maybeAutoPlay()
             } catch (e: SignedOutException) {
                 signedOut()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                if (media == null) { showLoading(false); status.text = "读取失败：${NetError.describe(e).text}" }
+                if (media == null) {
+                    showLoading(false)
+                    status.text = "读取失败：${NetError.describe(e).text}"
+                    findViewById<View>(R.id.btnCheck).visibility = View.VISIBLE
+                } else {
+                    // 弱网/离线拉不到最新进度时，允许用缓存与本地待同步进度兜底续播。
+                    positionsReady = true
+                    maybeAutoPlay()
+                }
             }
         }
     }
 
+    private fun MediaDetail.toCard(): Card = Card(
+        id = id, type = type, title = title, year = year, poster = poster, backdrop = backdrop,
+        rating = rating, episodes = episodeCount, summary = summary, genres = genres, badge = "", sub = "",
+    )
+
+    private fun mergePendingPosition(m: MediaDetail, positions: List<PositionInfo>, responseVersion: Long? = null): List<PositionInfo> {
+        val merged = (if (Sync.isRemoved(m.id, responseVersion)) emptyList() else positions)
+            .associateBy { it.season to it.episode }.toMutableMap()
+        for (pending in Sync.localPositions(m.id)) {
+            val key = pending.season to pending.episode
+            if ((merged[key]?.at ?: Long.MIN_VALUE) > pending.at) continue
+            merged[key] = PositionInfo(pending.season, pending.episode, pending.position, pending.duration, pending.completed, pending.at)
+        }
+        return merged.values.toList()
+    }
+
     private fun bindInfo(m: MediaDetail) {
+        Sync.rememberCard(m.toCard())
         findViewById<TextView>(R.id.title).text = m.title
         val rating = if (m.rating > 0) "${m.ratingSource} %.1f".format(m.rating) else null
         findViewById<TextView>(R.id.meta).text = Stage.meta(listOfNotNull(
@@ -266,8 +329,17 @@ class MediaActivity : BaseActivity() {
                 bindButtons()
                 checkFound()
                 afterChecks()
+                maybeAutoPlay()
             }
         }
+    }
+
+    private fun maybeAutoPlay() {
+        if (!autoPlay || touched || media == null || !positionsReady || !findDone) return
+        if (!hasWindowFocus() || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
+        autoPlay = false // 无论是否找到片源，自动续播机会只用一次；后续手动重试不再自动跳播。
+        if (found.isEmpty() || isFinishing || isDestroyed) return
+        play(resume = true)
     }
 
     private fun updateStatus() {
@@ -281,6 +353,7 @@ class MediaActivity : BaseActivity() {
             findDone -> "你的资源站里没有找到这部${hiddenReason(lastList)}"
             else -> "正在资源站里找这部片…（${lastList.size}/$sourceCount）"
         }
+        findViewById<View>(R.id.btnCheck).visibility = if (findDone && ok == 0) View.VISIBLE else View.GONE
     }
 
     private fun hiddenReason(list: List<Found>): String =
@@ -466,7 +539,14 @@ class MediaActivity : BaseActivity() {
             m.isMovie -> "▶  播放"
             else -> "▶  从第 1 集播放"
         }
-        play.setOnClickListener { if (found.isEmpty() && findDone) startFinding(m) else play(resume = true) }
+        play.setOnClickListener {
+            if (found.isEmpty() && findDone) {
+                autoPlay = false
+                startFinding(m)
+            } else {
+                play(resume = true)
+            }
+        }
         restart.visibility = if (last != null && found.isNotEmpty()) View.VISIBLE else View.GONE
         restart.text = if (m.isMovie) "从头播放" else "从第 1 集看"
         restart.setOnClickListener { play(resume = false) }
@@ -478,6 +558,7 @@ class MediaActivity : BaseActivity() {
         val f = found.getOrNull(selected)
         val vod = f?.vod
         if (vod == null) { toast(if (findDone) "没有可播的片源" else "还在找片源，请稍等"); return }
+        autoPlay = false
         // 从头：剧集是第 1 集，综艺是排在最前的一期（跳过片段）
         val target = index ?: (if (resume) lastWatched()?.let { indexOf(it.episode) }?.takeIf { it >= 0 } else null) ?: entries().firstOrNull() ?: 0
         // 接着看：电影看最近一条进度，剧集看这一集自己的进度；看完了、只看了开头的从头放
@@ -492,6 +573,7 @@ class MediaActivity : BaseActivity() {
         val ordered = listOf(f) + rankedFound().filter { it.source.key != f.source.key }
         // 长剧可能把早先的片源挤出 Repo。起播前把详情页仍持有的完整列表交给播放器。
         Finder.publish(m.id, ordered, findDone)
+        Sync.rememberCard(m.toCard())
         com.moovie.tv.data.Repo.remember(vod)
         startActivity(PlayerActivity.forMedia(this, vod.source.key, vod.id, 0, target, m.id, m.season, m.type, startMs, ordered))
     }

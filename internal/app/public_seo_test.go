@@ -73,6 +73,71 @@ SELECT 1, id, 'watched', '公开短评 ' || id FROM generate_series(1, 40) AS id
 	}
 }
 
+func TestDiscoverCountryAndDecade(t *testing.T) {
+	s := newSite(t)
+	_, err := s.app.Pool.Exec(context.Background(), `
+INSERT INTO media (id, title, year, countries, genres, media_type, metadata_status)
+SELECT id, '合拍电影 ' || id, 2025, ARRAY['香港','美国'], ARRAY['悬疑'], 'movie', 'complete' FROM generate_series(1, 31) AS id;
+INSERT INTO media (id, title, year, countries, media_type, metadata_status) VALUES
+ (32, '地区不符', 2025, ARRAY['日本'], 'movie', 'complete'),
+ (33, '年代不符', 2019, ARRAY['中国香港'], 'movie', 'complete'),
+ (34, '早期电影', 1979, ARRAY['中国香港'], 'movie', 'complete'),
+ (35, '未知年代', 0, ARRAY['中国香港'], 'movie', 'complete')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	country := url.QueryEscape("中国香港")
+	base := "/discover/movie?country=" + country + "&decade=2020"
+	page := s.get(base)
+	mustContain(t, page, `aria-label="地区"`, `aria-label="年代"`, `content="noindex,follow"`,
+		`href="/discover/movie?country=`+country+`&amp;decade=2020&amp;page=2" rel="next"`,
+		`hx-get="/api/htmx/discover?country=`+country+`&amp;decade=2020&amp;page=2&amp;type=movie"`,
+		`href="/discover/movie?country=`+country+`&amp;decade=2020&amp;sort=rating"`,
+		`href="/discover/movie?country=`+country+`&amp;decade=2020&amp;genre=`+url.QueryEscape("悬疑")+`"`,
+		`selected>中国香港`, `selected>2020年代`)
+	if page.status != http.StatusOK || strings.Count(page.body, `class="card"`) != 30 || strings.Contains(page.body, "地区不符") || strings.Contains(page.body, "年代不符") {
+		t.Fatalf("地区和年代组合筛选结果不符，HTTP %d", page.status)
+	}
+	fragment := s.get("/api/htmx/discover?type=movie&country=" + country + "&decade=2020&page=2")
+	mustContain(t, fragment, "合拍电影 1")
+	if strings.Count(fragment.body, `class="card"`) != 1 {
+		t.Fatal("后续分页应保留筛选条件")
+	}
+	early := s.get("/discover/movie?country=" + country + "&before=1980")
+	mustContain(t, early, "早期电影", "1980年前")
+	if strings.Count(early.body, `class="card"`) != 1 || strings.Contains(early.body, "未知年代") {
+		t.Fatal("1980 年前应排除未知年份")
+	}
+
+	alias := s.get("/discover/movie?country=" + url.QueryEscape("香港") + "&decade=2020&before=1980")
+	mustContain(t, alias, `selected>中国香港`, `selected>2020年代`, `href="/discover/movie?country=`+country+`&amp;decade=2020&amp;sort=rating"`)
+	if strings.Count(alias.body, `class="card"`) != 30 || strings.Contains(alias.body, "before=1980") && strings.Contains(alias.body, "selected>1980年前") {
+		t.Fatal("地区别名应归一化且 decade 优先于 before")
+	}
+
+	invalid := s.get("/discover/movie?country=" + url.QueryEscape("未知星球"))
+	if strings.Contains(invalid.body, "未知星球") || !strings.Contains(invalid.body, `selected>全部地区`) {
+		t.Fatal("非法地区参数不应回显到选项或 SEO")
+	}
+
+	allGenre := s.get("/discover?genre=" + url.QueryEscape("悬疑") + "&country=" + url.QueryEscape("美国") + "&decade=2020")
+	mustContain(t, allGenre, "热门2020年代美国悬疑影视推荐")
+
+	// 切换到短剧时应清空地区和年代，短剧频道带年代筛选时应隐藏热门榜单并忽略地区参数。
+	mustContain(t, page, `href="/discover/short"`)
+	_, err = s.app.Pool.Exec(context.Background(), `
+INSERT INTO media (id, title, year, media_type, hongguo_id, heat, metadata_status) VALUES
+ (36, '现代短剧', 2025, 'short', '7000000000000000001', 100, 'complete');
+INSERT INTO chart_items (kind, rank, media_id) VALUES ('short_hot', 1, 36)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shortFiltered := s.get("/discover/short?country=" + country + "&decade=2020")
+	if shortFiltered.status != http.StatusOK || strings.Contains(shortFiltered.body, `aria-label="地区"`) || strings.Contains(shortFiltered.body, "热播榜") || !strings.Contains(shortFiltered.body, "现代短剧") {
+		t.Fatalf("短剧频道年代筛选和地区忽略行为不符，HTTP %d", shortFiltered.status)
+	}
+}
+
 func TestMediaSeasonStructuredData(t *testing.T) {
 	s := newSite(t)
 	ctx := context.Background()
@@ -160,7 +225,7 @@ func TestHeadMeta(t *testing.T) {
 		`<meta name="twitter:card" content="summary_large_image">`, "台风季的港城")
 
 	for path, title := range map[string]string{
-		"/discover/movie":     "热门电影推荐 - 按类型、年代和评分筛选 - Moovie 影牛",
+		"/discover/movie":     "热门电影推荐 - 按类型、地区、年代和评分筛选 - Moovie 影牛",
 		"/discover":           "发现好片 - 热门电影、剧集、综艺和动漫推荐 - Moovie 影牛",
 		"/search":             "搜索电影、剧集、综艺和动漫 - Moovie 影牛",
 		"/search?q=%E9%9B%BE": "“雾”的搜索结果 - Moovie 影牛",

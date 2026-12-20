@@ -28,6 +28,10 @@ object Progress {
     fun get(context: Context, key: String): Resume? =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null)?.let(::decode)
 
+    fun remove(context: Context, key: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(key).apply()
+    }
+
     /** 继续观看：最近 10 条，看完 95% 以上的不算。 */
     fun recent(context: Context): List<Resume> =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.values

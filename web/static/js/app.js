@@ -51,6 +51,7 @@ if (loadingBar) {
     leaving(ev, !form.matches('[hx-get], [hx-post], [hx-put], [hx-patch], [hx-delete]'), !form.target || form.target === '_self');
   });
   // 从前进后退缓存里恢复的页面，把上次离开时的进度条收起来。
+  addEventListener('moovie:nav-start', startBar);
   addEventListener('pageshow', (ev) => { if (ev.persisted) { clearTimeout(barTimer); loadingBar.classList.remove('run', 'done'); } });
 }
 d.addEventListener('htmx:afterRequest', (ev) => {

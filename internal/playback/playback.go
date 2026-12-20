@@ -98,9 +98,9 @@ CASE WHEN m.rating_douban > 0 THEN m.rating_douban ELSE m.rating_tmdb END, m.sea
 latest.season, latest.episode, latest.position_seconds, latest.duration_seconds, latest.activity_at
 FROM (
   SELECT DISTINCT ON (media_id) * FROM playback_positions
-  WHERE user_id = $1 ORDER BY media_id, activity_at DESC
+  WHERE user_id = $1 ORDER BY media_id, activity_at DESC, season DESC, episode DESC
 ) latest JOIN media m ON m.id = latest.media_id
-WHERE NOT m.hidden ORDER BY latest.activity_at DESC LIMIT $2 OFFSET $3`, userID, limit, offset)
+WHERE NOT m.hidden ORDER BY latest.activity_at DESC, m.id DESC LIMIT $2 OFFSET $3`, userID, limit, offset)
 	if err != nil {
 		return nil, err
 	}

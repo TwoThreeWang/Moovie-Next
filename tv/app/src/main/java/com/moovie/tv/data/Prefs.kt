@@ -30,4 +30,12 @@ object Prefs {
     /** 把倍速音频时间拉伸交给系统 AudioTrack：Android 7 及以下老盒子默认开启，新系统默认关闭。 */
     fun audioTrackSpeed(context: Context) = prefs(context).getBoolean("audio_track_speed", audioTrackSpeedDefault())
     fun setAudioTrackSpeed(context: Context, on: Boolean) = prefs(context).edit().putBoolean("audio_track_speed", on).apply()
+
+    /** 画面比例：0 适应，1 填充裁剪，2 拉伸铺满。 */
+    fun aspectMode(context: Context) = prefs(context).getInt("aspect_mode", 0).coerceIn(0, 2)
+    fun setAspectMode(context: Context, mode: Int) = prefs(context).edit().putInt("aspect_mode", mode.coerceIn(0, 2)).apply()
+
+    /** 优先软件解码（部分老盒子硬解花屏/绿屏/黑屏有声音时开启）。 */
+    fun softwareDecoder(context: Context) = prefs(context).getBoolean("software_decoder", false)
+    fun setSoftwareDecoder(context: Context, on: Boolean) = prefs(context).edit().putBoolean("software_decoder", on).apply()
 }

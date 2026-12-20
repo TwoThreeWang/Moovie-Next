@@ -4,6 +4,10 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -34,6 +38,7 @@ import com.moovie.tv.data.Config
 import com.moovie.tv.data.Progress
 import com.moovie.tv.data.Repo
 import com.moovie.tv.data.Resume
+import com.moovie.tv.data.Sync
 import com.moovie.tv.data.Updater
 import com.moovie.tv.data.Vod
 import com.moovie.tv.metrics.Metrics
@@ -41,6 +46,7 @@ import com.moovie.tv.net.Card
 import com.moovie.tv.net.HomeData
 import com.moovie.tv.net.ListSummary
 import com.moovie.tv.net.NetError
+import com.moovie.tv.net.PageCache
 import com.moovie.tv.net.RemoteResume
 import com.moovie.tv.net.SignedOutException
 import com.moovie.tv.net.TvApi
@@ -52,8 +58,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** 读取时的占位卡片（骨架屏）。 */
 object Placeholder
@@ -107,7 +115,6 @@ class HomeActivity : BaseActivity() {
         debug.visibility = if (com.moovie.tv.BuildConfig.DEV_TOOLS) View.VISIBLE else View.GONE
         backdrop = Backdrop(findViewById(R.id.backA), findViewById(R.id.backB))
         if (DeviceProfile.current != DeviceProfile.LOW) backdrop.onShown = ::ambient
-        findViewById<View>(R.id.btnCheck).setOnClickListener { startActivity(Intent(this, CheckActivity::class.java)) }
         findViewById<View>(R.id.btnSearch).setOnClickListener { startActivity(Intent(this, SearchActivity::class.java)) }
         findViewById<View>(R.id.btnMe).setOnClickListener { startActivity(Intent(this, MeActivity::class.java)) }
         findViewById<View>(R.id.btnDiscover).setOnClickListener { startActivity(Intent(this, DiscoverActivity::class.java)) }
@@ -171,8 +178,10 @@ class HomeActivity : BaseActivity() {
             }
             rows.adapter?.notifyDataSetChanged()
             if (data.isEmpty()) {
-                status.text = "所有资源站都没取到内容：\n$errors\n按 ↑ 到「连通性自检」看是哪一步出了问题。"
-                findViewById<View>(R.id.btnCheck).requestFocus()
+                status.text = "所有资源站都没取到内容：\n$errors\n按 OK 打开「连通性自检」看是哪一步出了问题。"
+                status.isFocusable = true
+                status.setOnClickListener { startActivity(Intent(this@HomeActivity, CheckActivity::class.java)) }
+                status.requestFocus()
             } else {
                 status.visibility = View.GONE
                 if (errors.isNotEmpty()) toast(errors.toString().trim())
@@ -185,13 +194,43 @@ class HomeActivity : BaseActivity() {
     private var homeJob: Job? = null
     // 分区成功后才从集合移除。返回首页只取进度和未完成（失败或被取消）的分区。
     private val pendingParts = TvApi.homeParts.drop(1).toMutableSet()
+    private var serverSupportsParts: Boolean? = null
+    private var resumeFailed = false
+    private var offlineHintShown = false
+    private var networkRegistered = false
     private var firstResume = true
     private var started = 0L
     private var hasContent = false
-    private var localResume = emptyList<Resume>()
     private val sections = mutableMapOf<String, HomeData>()
 
-    /** 首先取继续观看。旧服务端忽略 part 并返回完整首页，新服务端再并行加载其他分区。 */
+    private val connectivity by lazy { getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager }
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            if (!Account.signedIn) return
+            Sync.flush()
+            ui.post {
+                if (!isDestroyed && homeJob?.isActive != true && (resumeFailed || pendingParts.isNotEmpty())) loadRemote()
+            }
+        }
+    }
+
+    private fun registerNetwork() {
+        if (networkRegistered || !Account.signedIn) return
+        val cm = connectivity ?: return
+        runCatching {
+            val req = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+            cm.registerNetworkCallback(req, networkCallback)
+            networkRegistered = true
+        }
+    }
+
+    private fun unregisterNetwork() {
+        if (!networkRegistered) return
+        networkRegistered = false
+        runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
+    }
+
+    /** 先展示离线/过期缓存与本地未同步进度，再并行请求 continue 与其他分区（兼容旧服务端）。 */
     private fun loadRemote() {
         started = SystemClock.uptimeMillis()
         status.visibility = View.GONE
@@ -202,37 +241,107 @@ class HomeActivity : BaseActivity() {
         }
         homeJob?.cancel()
         homeJob = lifecycleScope.launch {
-            localResume = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Progress.recent(this@HomeActivity) }
+            Sync.awaitLoaded()
             if (!hasContent) {
                 for (key in TvApi.homeParts) {
-                    val cached = TvApi.cachedHome(key) ?: continue
+                    val cached = TvApi.cachedHome(key, allowStale = true) ?: continue
                     if (cached.part.isEmpty() && key != "resume") continue
+                    if (serverSupportsParts == null) serverSupportsParts = cached.part.isNotEmpty()
                     applySection(cached)
                     if (cached.part.isEmpty()) break
                 }
                 renderHome(cached = true)
-            } else renderHome()
-            try {
-                val home = TvApi.home("resume")
-                applySection(home)
-                if (home.part.isEmpty()) pendingParts.clear()
+            } else {
+                if (sections["resume"] == null) {
+                    TvApi.cachedHome("resume", allowStale = true)?.let(::applySection)
+                }
                 renderHome()
+            }
+            try {
                 var failure: Exception? = null
-                if (home.part.isNotEmpty()) coroutineScope {
-                    for (key in pendingParts.toList()) launch {
+                var resumeError: Exception? = null
+                suspend fun refreshResume(attempts: Int = 2): Boolean {
+                    var lastErr: Exception? = null
+                    for (attempt in 0 until attempts) {
                         try {
-                            applySection(TvApi.home(key))
-                            pendingParts.remove(key)
+                            val home = TvApi.home("resume")
+                            resumeFailed = false
+                            offlineHintShown = false
+                            if (failure === resumeError) failure = null
+                            resumeError = null
+                            val previouslySplit = serverSupportsParts
+                            serverSupportsParts = home.part.isNotEmpty()
+                            if (home.part.isEmpty()) {
+                                pendingParts.clear()
+                                failure = null
+                            }
+                            else if (previouslySplit == false) pendingParts.addAll(TvApi.homeParts.drop(1))
+                            applySection(home)
                             renderHome()
+                            return true
                         } catch (e: Exception) {
                             if (e is CancellationException || e is SignedOutException) throw e
-                            failure = e
-                            Metrics.event("home_part_error", key)
+                            lastErr = e
+                            if (attempt + 1 < attempts) delay(2000)
+                        }
+                    }
+                    resumeFailed = true
+                    resumeError = lastErr
+                    failure = lastErr
+                    Metrics.event("home_part_error", "resume")
+                    return false
+                }
+                coroutineScope {
+                    val partJobs = mutableListOf<Job>()
+                    // 首次连接给旧服务端一次短暂的完整首页响应机会，慢请求不阻塞其他分区。
+                    val resumeJob = when (serverSupportsParts) {
+                        true -> launch {
+                            refreshResume()
+                            if (serverSupportsParts == false) partJobs.forEach { it.cancel() }
+                        }
+                        false -> { refreshResume(); null }
+                        null -> async {
+                            refreshResume()
+                            if (serverSupportsParts == false) partJobs.forEach { it.cancel() }
+                        }.also { probe ->
+                            // 只限制等待探测的时间，超时后原请求仍在后台完成。
+                            withTimeoutOrNull(500L) { probe.await() }
+                        }
+                    }
+                    if (serverSupportsParts != false) for (key in pendingParts.toList()) {
+                        partJobs += launch {
+                            try {
+                                val home = TvApi.home(key)
+                                applySection(home)
+                                if (home.part.isEmpty()) {
+                                    serverSupportsParts = false
+                                    pendingParts.clear()
+                                    resumeFailed = false
+                                    resumeError = null
+                                    failure = null
+                                    resumeJob?.cancel()
+                                    val currentJob = coroutineContext[Job]
+                                    partJobs.filter { it !== currentJob }.forEach { it.cancel() }
+                                } else {
+                                    serverSupportsParts = true
+                                    pendingParts.remove(key)
+                                }
+                                renderHome()
+                            } catch (e: Exception) {
+                                if (e is CancellationException || e is SignedOutException) throw e
+                                failure = e
+                                Metrics.event("home_part_error", key)
+                            }
                         }
                     }
                 }
+                if (resumeFailed && hasContent && !offlineHintShown) {
+                    offlineHintShown = true
+                    val hasResume = sections["resume"]?.resume.orEmpty().isNotEmpty() || Sync.pendingResumes().isNotEmpty()
+                    toast(if (hasResume) "网络不稳定，暂显示本地播放进度" else "网络不稳定，暂时无法读取继续观看")
+                }
                 if (!hasContent) {
-                    failure?.let { throw it }
+                    (resumeError ?: failure)?.let { throw it }
                     renderHome(finished = true)
                 }
                 Metrics.event("home_load_ms", (SystemClock.uptimeMillis() - started).toString())
@@ -249,16 +358,23 @@ class HomeActivity : BaseActivity() {
     }
 
     private fun applySection(home: HomeData) {
+        val staleResume = home.resumeVersion != null && home.resumeVersion != PageCache.progressVersion
         if (home.part.isEmpty()) {
+            val previousResume = sections["resume"]
             sections.clear()
-            for (key in TvApi.homeParts) sections[key] = home
-        } else sections[home.part] = home
+            for (key in TvApi.homeParts) {
+                if (key == "resume" && staleResume) {
+                    if (previousResume != null) sections[key] = previousResume
+                } else sections[key] = home
+            }
+        } else if (home.part != "resume" || !staleResume) sections[home.part] = home
     }
 
     // 每个分区独立到达，最终顺序和旧首页完全一致。保留已有行对象和横向选中位置。
     private fun renderHome(cached: Boolean = false, finished: Boolean = false) {
         val next = mutableListOf<Row>()
-        val resume = resumeItems(sections["resume"]?.resume.orEmpty())
+        val resumeSection = sections["resume"]
+        val resume = resumeItems(resumeSection?.resume.orEmpty(), resumeSection?.resumeVersion)
         if (resume.isNotEmpty()) next += Row("继续观看", true, resume, "resume")
         for (key in listOf("today", "foryou", "movie", "tv", "anime", "show")) {
             val part = if (key == "today" || key == "foryou") key else "charts"
@@ -332,20 +448,34 @@ class HomeActivity : BaseActivity() {
             "↑ ↓ ← → 浏览　OK 打开　返回键 回上一页",
             "按 ↓ 看推荐和热门；「搜索」可以用手机扫码输入片名；「发现」按类型、类别、年代筛片；「我的」里能改播放设置。看到一半的片子会出现在最上面的「继续观看」，手机、网页上接着看。", picture,
             "按 ↓ 浏览内容")
-        findViewById<View>(R.id.btnSearch).requestFocus()
+        if (data.any { it.items.isNotEmpty() }) rows.requestFocus() else findViewById<View>(R.id.btnDiscover).requestFocus()
     }
 
-    /** 两个列表都已按时间排序，和原先一样优先展示账号进度。 */
-    private fun resumeItems(remote: List<RemoteResume>): MutableList<Any> =
-        ArrayList<Any>(remote.size + localResume.size).apply { addAll(remote); addAll(localResume) }
+    /** 合并服务端继续观看与本地未同步快照（按作品 ID 去重，取更新时间较新的一条，过滤已播完）。 */
+    private fun resumeItems(remote: List<RemoteResume>, responseVersion: Long?): MutableList<Any> {
+        val merged = LinkedHashMap<Long, RemoteResume>()
+        for (item in remote) {
+            if (Sync.isRemoved(item.card.id, responseVersion)) continue
+            val local = Sync.localPositions(item.card.id).maxByOrNull { it.at }
+            if (local != null && local.completed && local.at >= item.at) continue
+            merged[item.card.id] = item
+        }
+        for (local in Sync.pendingResumes()) {
+            val existing = merged[local.card.id]
+            if (existing == null || local.at >= existing.at) merged[local.card.id] = local
+        }
+        return merged.values.sortedByDescending { it.at }.toMutableList()
+    }
 
-    /** 长按继续观看里的一项：从下面升起一个小面板（设计稿 home.html 的长按菜单），不用系统对话框。 */
+    /** 长按继续观看里的一项：从下面升起一个小面板（查看详情 / 从继续观看移除 / 取消）。 */
     private val removeSheet by lazy { findViewById<View>(R.id.removeSheet) }
     private var removeFor: RemoteResume? = null
+    private var removeLocalFor: Resume? = null
     private var removeFrom: View? = null
 
     private fun askRemove(item: RemoteResume, from: View) {
         removeFor = item
+        removeLocalFor = null
         removeFrom = from
         findViewById<TextView>(R.id.removeTitle).text = item.card.title
         findViewById<TextView>(R.id.removeMeta).text = "${item.episodeLabel} · 剩 ${item.leftMinutes} 分钟"
@@ -353,6 +483,28 @@ class HomeActivity : BaseActivity() {
         val pic = stagePicture(item)
         if (pic.isNotEmpty()) Glide.with(art).load(pic).centerCrop().into(art) else art.setImageDrawable(null)
         removeSheet.visibility = View.VISIBLE
+        findViewById<View>(R.id.removeDetail).apply {
+            visibility = View.VISIBLE
+            setOnClickListener {
+                closeRemoveSheet()
+                startActivity(MediaActivity.intent(this@HomeActivity, item.card))
+            }
+        }
+        findViewById<View>(R.id.removeYes).apply { setOnClickListener { removeResume() } }.requestFocus()
+        findViewById<View>(R.id.removeNo).setOnClickListener { closeRemoveSheet() }
+    }
+
+    private fun askRemoveLocal(item: Resume, from: View) {
+        removeFor = null
+        removeLocalFor = item
+        removeFrom = from
+        findViewById<TextView>(R.id.removeTitle).text = item.name
+        findViewById<TextView>(R.id.removeMeta).text = "${item.episodeLabel} · 剩 ${item.leftMinutes} 分钟"
+        val art = findViewById<android.widget.ImageView>(R.id.removeArt)
+        val pic = stagePicture(item)
+        if (pic.isNotEmpty()) Glide.with(art).load(pic).centerCrop().into(art) else art.setImageDrawable(null)
+        removeSheet.visibility = View.VISIBLE
+        findViewById<View>(R.id.removeDetail).visibility = View.GONE
         findViewById<View>(R.id.removeYes).apply { setOnClickListener { removeResume() } }.requestFocus()
         findViewById<View>(R.id.removeNo).setOnClickListener { closeRemoveSheet() }
     }
@@ -364,27 +516,43 @@ class HomeActivity : BaseActivity() {
     }
 
     private fun removeResume() {
+        val local = removeLocalFor
+        if (local != null) {
+            removeLocalFor = null
+            removeSheet.visibility = View.GONE
+            rows.requestFocus()
+            Progress.remove(this, local.key)
+            val index = data.indexOfFirst { it.wide }
+            if (index >= 0) {
+                data[index].items.remove(local)
+                if (data[index].items.isEmpty()) { data.removeAt(index); rows.adapter?.notifyItemRemoved(index) }
+                else rows.adapter?.notifyItemChanged(index, "items")
+            }
+            toast("已把《${local.name}》从继续观看移除")
+            return
+        }
         val item = removeFor ?: return
         removeSheet.visibility = View.GONE
         rows.requestFocus()
         lifecycleScope.launch {
             try {
-                TvApi.removePosition(item.card.id)
+                Sync.remove(item.card.id)
                 homeJob?.cancel()
                 sections["resume"]?.let { home ->
                     sections["resume"] = home.copy(resume = home.resume.filterNot { it.card.id == item.card.id })
                 }
                 val index = data.indexOfFirst { it.key == "resume" }
                 if (index >= 0) {
-                    data[index].items.remove(item)
+                    data[index].items.removeAll { (it as? RemoteResume)?.card?.id == item.card.id }
                     if (data[index].items.isEmpty()) { data.removeAt(index); rows.adapter?.notifyItemRemoved(index) }
                     else rows.adapter?.notifyItemChanged(index, "items")
                 }
                 loadRemote()
-                toast("已把《${item.card.title}》从继续观看移除")
+                toast("已把《${item.card.title}》移除，账号进度将自动同步")
             } catch (e: SignedOutException) {
                 signedOut()
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 toast("没移除成功：${NetError.describe(e).text}")
             }
         }
@@ -403,8 +571,14 @@ class HomeActivity : BaseActivity() {
         return false
     }
 
+    override fun onStart() {
+        super.onStart()
+        registerNetwork()
+    }
+
     override fun onStop() {
         super.onStop()
+        unregisterNetwork()
         homeJob?.cancel()
         ui.removeCallbacks(tick)
     }
@@ -415,8 +589,17 @@ class HomeActivity : BaseActivity() {
         ui.removeCallbacks(tick)
         tick.run()
         refreshUpdateBadge()
-        if (firstResume) { firstResume = false; return }
-        if (Account.signedIn) { loadRemote(); return }
+        if (firstResume) {
+            firstResume = false
+            if (Account.signedIn) Sync.flush()
+            return
+        }
+        if (Account.signedIn) {
+            offlineHintShown = false
+            Sync.flush()
+            loadRemote()
+            return
+        }
         if (data.isEmpty()) return
         // 从播放器回来：刷新继续观看（不重建整行，焦点留在原处）
         val recent = Progress.recent(this)
@@ -528,7 +711,7 @@ class HomeActivity : BaseActivity() {
 
     private fun onRemoteResumeFocused(r: RemoteResume) {
         stage("r:${r.card.id}", "继续观看 · ${r.episodeLabel}", r.card.title, cardMeta(r.card), r.card.summary, stagePicture(r),
-            "OK 查看详情与续播 · 剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%　长按 OK 可以移除")
+            "OK 直接续播 · 剩 ${r.leftMinutes} 分钟 · 看到 ${r.percent}%　长按 OK 查看详情或移除")
     }
 
     private fun onListFocused(l: ListSummary) {
@@ -547,8 +730,8 @@ class HomeActivity : BaseActivity() {
             // 继续观看：直接起播，不经过详情页
             is Resume -> startActivity(PlayerActivity.intent(this, item.sourceKey, item.vodId, item.line, item.episode, resume = true))
             is Card -> startActivity(MediaActivity.intent(this, item))
-            // 继续观看：进详情页再确认播放（不自动跳过详情页，也能拿到更多片源）
-            is RemoteResume -> startActivity(MediaActivity.intent(this, item.card))
+            // 继续观看：通过详情页找到可用片源后直接续播（复用同一套选源与进度合并逻辑）
+            is RemoteResume -> startActivity(MediaActivity.intent(this, item.card, autoPlay = true))
             is ListSummary -> startActivity(ListActivity.intent(this, item.slug, item.title))
         }
     }
@@ -677,8 +860,12 @@ class HomeActivity : BaseActivity() {
             }
             if (holder.itemView.hasFocus() && item !== Placeholder) previewCard(item, row.title)
             holder.itemView.setOnClickListener { open(item) }
-            holder.itemView.setOnLongClickListener(if (item is RemoteResume) View.OnLongClickListener { v -> askRemove(item, v); true } else null)
-            holder.itemView.isLongClickable = item is RemoteResume
+            holder.itemView.setOnLongClickListener(when (item) {
+                is RemoteResume -> View.OnLongClickListener { v -> askRemove(item, v); true }
+                is Resume -> View.OnLongClickListener { v -> askRemoveLocal(item, v); true }
+                else -> null
+            })
+            holder.itemView.isLongClickable = item is RemoteResume || item is Resume
             PageImages.poster(holder.image, holder.itemView.layoutParams, pic)
         }
 

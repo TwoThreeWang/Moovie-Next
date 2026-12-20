@@ -28,6 +28,7 @@ object Account {
         token = prefs.getString("token", "") ?: ""
         if (previous != token || !signedIn) {
             com.moovie.tv.net.PageCache.reset(context, token)
+            Sync.reset(context, token)
             Repo.clear()
             Finder.clear()
         }

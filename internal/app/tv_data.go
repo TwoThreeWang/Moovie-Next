@@ -18,6 +18,7 @@ import (
 	"moovie/internal/auth"
 	"moovie/internal/collections"
 	"moovie/internal/httpx"
+	"moovie/internal/library"
 	"moovie/internal/media"
 	"moovie/internal/playback"
 )
@@ -101,6 +102,7 @@ func (a *App) tvDataRoutes(authed gin.IRouter) {
 	authed.GET("/search", a.tvSearch)
 	authed.GET("/lists/:slug", a.tvListDetail)
 	authed.GET("/discover", a.tvDiscover)
+	authed.GET("/library", a.tvLibrary)
 	playback.NewHandler(a.Positions).Routes(authed.Group("/positions"))
 	// 广告指纹的列表谁都能取（/api/ad-fingerprints/list）；投票要登录，电视用自己的凭证投
 	adskip.NewHandler(a.AdSkip).VoteRoutes(authed)
@@ -312,8 +314,7 @@ func (a *App) tvSearch(c *gin.Context) {
 // tvDiscoverPage 是电视发现页每次取多少部：7 列海报，30 部是四行多。
 const tvDiscoverPage = 30
 
-// tvDiscover 是电视的发现页：和网页端发现页同一套筛选（类型、类别、年代、排序），按 offset 往下翻。
-// 同时返回这个类型可选的类别（短剧用短剧自己的题材），电视不用自己维护一份。
+// tvDiscover 是电视的发现页：和网页端共用筛选条件，按 offset 往下翻。
 func (a *App) tvDiscover(c *gin.Context) {
 	mediaType := c.Query("type")
 	if mediaType != "" && !media.ValidType(mediaType) {
@@ -324,20 +325,13 @@ func (a *App) tvDiscover(c *gin.Context) {
 	if offset < 0 || offset > 3000 {
 		offset = 0
 	}
-	sort := c.Query("sort")
-	if sort != "rating" && sort != "new" {
-		sort = "hot"
-	}
-	decade := httpx.QueryInt(c, "decade", 0)
-	if decade != 0 && (decade < 1900 || decade > 2100 || decade%10 != 0) {
-		decade = 0
-	}
 	ctx := c.Request.Context()
 	genres := Genres
 	if mediaType == media.TypeShort {
 		genres = a.shortTopicList(ctx)
 	}
-	filter := media.Filter{Type: mediaType, Genre: c.Query("genre"), Sort: sort, Decade: decade, Limit: tvDiscoverPage + 1, Offset: offset}
+	filter := discoverFilter(c, mediaType, offset)
+	filter.Limit = tvDiscoverPage + 1
 	cards, err := a.Media.Discover(ctx, filter)
 	if err != nil {
 		a.fail(c, err)
@@ -347,7 +341,12 @@ func (a *App) tvDiscover(c *gin.Context) {
 	if more {
 		cards = cards[:tvDiscoverPage]
 	}
-	c.JSON(http.StatusOK, gin.H{"items": a.tvCards(cards), "more": more, "genres": genres})
+	countries := []discoverOption{}
+	if mediaType != media.TypeShort {
+		countries = discoverCountryOptions()
+	}
+	c.JSON(http.StatusOK, gin.H{"items": a.tvCards(cards), "more": more, "genres": genres,
+		"countries": countries, "periods": discoverPeriods(filter)})
 }
 
 // tvListDetail 是一个公开片单的内容。
@@ -373,4 +372,85 @@ func (a *App) tvListDetail(c *gin.Context) {
 		entries = append(entries, entry{tvCard: a.tvCard(item.Card), Note: item.Note})
 	}
 	c.JSON(http.StatusOK, gin.H{"list": a.tvList(list), "description": list.Description, "items": entries})
+}
+
+// tvLibrary 返回电视「我的」里的想看、观看历史、收藏片单与片单广场。
+func (a *App) tvLibrary(c *gin.Context) {
+	const maxOffset = 3000
+	ctx, user := c.Request.Context(), auth.Current(c)
+	kind := c.DefaultQuery("kind", "wish")
+	limit := 60
+	if kind == "lists" {
+		limit = 40
+	}
+	if c.Query("limit") != "" {
+		limit = httpx.QueryInt(c, "limit", 0)
+	}
+	offset := 0
+	if c.Query("offset") != "" {
+		offset = httpx.QueryInt(c, "offset", -1)
+	}
+	if offset < 0 || offset > maxOffset || limit < 1 || limit > 60 {
+		httpx.Error(c, http.StatusBadRequest, "分页参数不对")
+		return
+	}
+	// 最后一个可翻页的区间收窄，避免未整页对齐的 offset 被提前截断或产生重叠。
+	canAdvance := offset < maxOffset
+	if canAdvance {
+		limit = min(limit, maxOffset-offset)
+	}
+	switch kind {
+	case "wish":
+		items, err := a.Library.List(ctx, user.ID, library.StatusWish, limit+1, offset)
+		if err != nil {
+			a.fail(c, err)
+			return
+		}
+		more := canAdvance && len(items) > limit
+		items = firstN(items, limit)
+		cards := make([]media.Card, 0, len(items))
+		for _, item := range items {
+			cards = append(cards, item.Card)
+		}
+		c.JSON(http.StatusOK, gin.H{"kind": kind, "items": a.tvCards(cards), "more": more})
+	case "history":
+		recent, err := a.Positions.Recent(ctx, user.ID, limit+1, offset)
+		if err != nil {
+			a.fail(c, err)
+			return
+		}
+		more := canAdvance && len(recent) > limit
+		recent = firstN(recent, limit)
+		resume := make([]tvResume, 0, len(recent))
+		for _, r := range recent {
+			item := tvResume{tvCard: a.tvCard(r.Card), Season: r.Season, Episode: r.Episode, Position: r.Position, Duration: r.Duration, At: r.At.UnixMilli()}
+			item.Still = a.images.URL(r.Card.Backdrop, "thumb", r.Card.Title, "still")
+			resume = append(resume, item)
+		}
+		c.JSON(http.StatusOK, gin.H{"kind": kind, "continue": resume, "more": more})
+	case "favlists":
+		rows, err := a.Collections.FavoriteCollections(ctx, user.ID, limit+1, offset)
+		if err != nil {
+			a.fail(c, err)
+			return
+		}
+		a.tvLibraryLists(c, kind, rows, limit, canAdvance)
+	case "lists":
+		rows, err := a.Collections.Browse(ctx, "new", limit+1, offset)
+		if err != nil {
+			a.fail(c, err)
+			return
+		}
+		a.tvLibraryLists(c, kind, rows, limit, canAdvance)
+	default:
+		httpx.Error(c, http.StatusBadRequest, "不支持的列表类型")
+	}
+}
+
+func (a *App) tvLibraryLists(c *gin.Context, kind string, rows []collections.Collection, limit int, canAdvance bool) {
+	lists := make([]tvList, 0, min(len(rows), limit))
+	for _, list := range firstN(rows, limit) {
+		lists = append(lists, a.tvList(list))
+	}
+	c.JSON(http.StatusOK, gin.H{"kind": kind, "lists": lists, "more": canAdvance && len(rows) > limit})
 }

@@ -2,6 +2,7 @@ package com.moovie.tv.net
 
 import com.moovie.tv.BuildConfig
 import com.moovie.tv.data.Account
+import com.moovie.tv.data.Sync
 import com.moovie.tv.data.Wanted
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -25,7 +26,10 @@ data class Card(
 }
 
 /** 继续观看的一项：服务器上的播放进度（秒）。 */
-data class RemoteResume(val card: Card, val season: Int, val episode: Int, val position: Double, val duration: Double, val still: String) {
+data class RemoteResume(
+    val card: Card, val season: Int, val episode: Int, val position: Double, val duration: Double, val still: String,
+    val at: Long = 0L,
+) {
     val percent get() = if (duration > 0) (position * 100 / duration).toInt().coerceIn(0, 100) else 0
     val leftMinutes get() = ((duration - position).coerceAtLeast(0.0) / 60).toInt()
     val episodeLabel get() = when {
@@ -37,7 +41,7 @@ data class RemoteResume(val card: Card, val season: Int, val episode: Int, val p
 
 data class RemoteRow(val key: String, val title: String, val items: List<Card>)
 data class ListSummary(val slug: String, val title: String, val author: String, val count: Int, val covers: List<String>)
-data class HomeData(val resume: List<RemoteResume>, val rows: List<RemoteRow>, val lists: List<ListSummary>, val part: String = "")
+data class HomeData(val resume: List<RemoteResume>, val rows: List<RemoteRow>, val lists: List<ListSummary>, val part: String = "", val resumeVersion: Long? = null)
 data class SearchPage(val items: List<Card>, val fast: Boolean)
 
 data class UnitInfo(val episode: Int, val title: String, val upcoming: Boolean)
@@ -58,7 +62,9 @@ data class MediaDetail(
 }
 
 data class ListEntry(val card: Card, val note: String)
-data class DiscoverPage(val items: List<Card>, val more: Boolean, val genres: List<String>)
+data class LibraryPage(val items: List<Card>, val resumes: List<RemoteResume>, val lists: List<ListSummary>, val more: Boolean)
+data class DiscoverOption(val key: String, val label: String)
+data class DiscoverPage(val items: List<Card>, val more: Boolean, val genres: List<String>, val countries: List<DiscoverOption>, val periods: List<DiscoverOption>)
 data class ListDetail(val list: ListSummary, val description: String, val items: List<ListEntry>)
 
 /** 电视用凭证调用的影牛接口（服务端见 internal/app/tv_data.go）。 */
@@ -72,8 +78,8 @@ object TvApi {
         else -> path
     }
 
-    private suspend fun call(method: String, path: String, body: String? = null): String = withContext(Dispatchers.IO) {
-        val owner = Account.token
+    private suspend fun call(method: String, path: String, body: String? = null, owner: String = Account.token): String = withContext(Dispatchers.IO) {
+        if (owner.isEmpty() || owner != Account.token) throw CancellationException("账号已变更")
         val builder = Request.Builder().url(BuildConfig.SITE_URL + path)
             .header("Authorization", "Bearer $owner")
             .header("Accept", "application/json")
@@ -89,9 +95,9 @@ object TvApi {
         }
     }
 
-    private suspend fun <T> cached(key: String, ttl: Long, parse: (JSONObject) -> T): T? =
+    private suspend fun <T> cached(key: String, ttl: Long, parse: (JSONObject) -> T, allowStale: Boolean = false): T? =
         withContext(Dispatchers.Default) {
-            val raw = PageCache.read(key, ttl) ?: return@withContext null
+            val raw = PageCache.read(key, ttl, allowStale) ?: return@withContext null
             runCatching { parse(JSONObject(raw)) }.getOrNull()
         }
 
@@ -99,7 +105,7 @@ object TvApi {
         withContext(Dispatchers.Default) {
             val owner = Account.token
             val version = PageCache.progressVersion
-            val raw = call("GET", path)
+            val raw = call("GET", path, owner = owner)
             val value = parse(JSONObject(raw))
             if (owner != Account.token) throw CancellationException("账号已变更")
             PageCache.save(owner, key, raw, version)
@@ -107,22 +113,43 @@ object TvApi {
         }
 
     val homeParts = listOf("resume", "charts", "today", "foryou", "lists")
-    suspend fun cachedHome(part: String): HomeData? {
+    suspend fun cachedHome(part: String, allowStale: Boolean = false): HomeData? {
         require(part in homeParts)
-        return cached("home-$part", 86_400_000, ::parseHome)
+        return cached("home-$part", 86_400_000, ::parseHome, allowStale)
     }
-    suspend fun home(part: String): HomeData {
+    suspend fun home(part: String): HomeData = withContext(Dispatchers.Default) {
         require(part in homeParts)
-        return fetch("home-$part", "/api/tv/home?part=$part", ::parseHome)
+        val owner = Account.token
+        val version = PageCache.progressVersion
+        val raw = call("GET", "/api/tv/home?part=$part", owner = owner)
+        val home = parseHome(JSONObject(raw))
+        val includesResume = home.part.isEmpty() || home.part == "resume"
+        val persisted = PageCache.save(owner, if (includesResume) "home-resume" else "home-$part", raw, version)
+        if (includesResume) Sync.reconcileHome(owner, version, persisted)
+        if (owner != Account.token) throw CancellationException("账号已变更")
+        if (includesResume) home.copy(resumeVersion = version) else home
+    }
+
+    private fun parseResumeList(o: JSONObject): List<RemoteResume> = o.optJSONArray("continue").objects().map { r ->
+        RemoteResume(card(r), r.optInt("season"), r.optInt("episode"), r.optDouble("position", 0.0), r.optDouble("duration", 0.0), image(r.optString("still")), r.optLong("at", 0L))
     }
 
     private fun parseHome(o: JSONObject): HomeData {
         return HomeData(
-            resume = o.optJSONArray("continue").objects().map { r ->
-                RemoteResume(card(r), r.optInt("season"), r.optInt("episode"), r.optDouble("position", 0.0), r.optDouble("duration", 0.0), image(r.optString("still")))
-            },
+            resume = parseResumeList(o),
             rows = o.optJSONArray("rows").objects().map { r -> RemoteRow(r.optString("key"), r.optString("title"), r.optJSONArray("items").objects().map(::card)) },
             lists = o.optJSONArray("lists").objects().map(::listSummary), part = o.optString("part"),
+        )
+    }
+
+    /** 电视个人库与片单广场：wish、history、favlists、lists。 */
+    suspend fun library(kind: String, offset: Int = 0, limit: Int = 30): LibraryPage = withContext(Dispatchers.Default) {
+        val o = JSONObject(call("GET", "/api/tv/library?kind=" + java.net.URLEncoder.encode(kind, "UTF-8") + "&offset=$offset&limit=$limit"))
+        LibraryPage(
+            items = o.optJSONArray("items").objects().map(::card),
+            resumes = parseResumeList(o),
+            lists = o.optJSONArray("lists").objects().map(::listSummary),
+            more = o.optBoolean("more"),
         )
     }
 
@@ -165,18 +192,24 @@ object TvApi {
         return fetch(key, url.encodedPath + "?" + url.encodedQuery, ::parseSearch)
     }
 
-    /** 发现页一页：type 为空是全部；decade 为 0 是不限年代；sort 是 hot、rating、new。genres 是这个类型可选的类别。 */
-    suspend fun discover(type: String, genre: String, decade: Int, sort: String, offset: Int): DiscoverPage = withContext(Dispatchers.Default) {
-        val url = (BuildConfig.SITE_URL + "/api/tv/discover").toHttpUrl().newBuilder()
+    /** 发现页一页，period 是 decade 或 before 筛选项，由服务端提供。 */
+    suspend fun discover(type: String, genre: String, country: String, period: String, sort: String, offset: Int): DiscoverPage = withContext(Dispatchers.Default) {
+        val builder = (BuildConfig.SITE_URL + "/api/tv/discover").toHttpUrl().newBuilder()
             .addQueryParameter("type", type).addQueryParameter("genre", genre)
-            .addQueryParameter("decade", decade.toString()).addQueryParameter("sort", sort)
-            .addQueryParameter("offset", offset.toString()).build()
+            .addQueryParameter("country", country).addQueryParameter("sort", sort)
+            .addQueryParameter("offset", offset.toString())
+        val key = period.substringBefore('=')
+        if (key == "decade" || key == "before") builder.addQueryParameter(key, period.substringAfter('='))
+        val url = builder.build()
         val o = JSONObject(call("GET", url.encodedPath + "?" + url.encodedQuery))
         val genres = o.optJSONArray("genres")
+        fun options(name: String) = o.optJSONArray(name).objects().map { DiscoverOption(it.optString("key"), it.optString("label")) }
         DiscoverPage(
             items = o.optJSONArray("items").objects().map(::card),
             more = o.optBoolean("more"),
             genres = if (genres == null) emptyList() else (0 until genres.length()).map { genres.optString(it) }.filter { it.isNotEmpty() },
+            countries = options("countries"),
+            periods = options("periods"),
         )
     }
 
@@ -190,19 +223,16 @@ object TvApi {
     }
 
     /** 上报播放进度（秒）。 */
-    suspend fun savePosition(mediaId: Long, season: Int, episode: Int, position: Double, duration: Double, completed: Boolean, at: Long) {
+    suspend fun savePosition(mediaId: Long, season: Int, episode: Int, position: Double, duration: Double, completed: Boolean, at: Long, owner: String = Account.token) {
         val item = JSONObject().put("media_id", mediaId).put("season", season).put("episode", episode)
             .put("position", position).put("duration", duration).put("completed", completed).put("at", at)
-        val owner = Account.token
-        call("POST", "/api/tv/positions", JSONObject().put("items", JSONArray().put(item)).toString())
+        call("POST", "/api/tv/positions", JSONObject().put("items", JSONArray().put(item)).toString(), owner)
         PageCache.invalidateProgress(owner, mediaId)
     }
 
     /** 从继续观看里移除。 */
-    suspend fun removePosition(mediaId: Long) {
-        val owner = Account.token
-        call("DELETE", "/api/tv/positions/$mediaId")
-        PageCache.invalidateProgress(owner, mediaId)
+    suspend fun removePosition(mediaId: Long, owner: String = Account.token) {
+        call("DELETE", "/api/tv/positions/$mediaId", owner = owner)
     }
 
     suspend fun logout() { runCatching { call("POST", "/api/tv/logout") } }

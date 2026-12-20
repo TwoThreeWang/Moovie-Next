@@ -92,4 +92,13 @@ object SpeedStore {
         serial[host] = System.currentTimeMillis() + BLOCK_MS
         save()
     }
+
+    @Synchronized
+    fun clear() {
+        hosts.clear()
+        segOf.clear()
+        segAt.clear()
+        serial.clear()
+        prefs?.edit()?.clear()?.apply()
+    }
 }

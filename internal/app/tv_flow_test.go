@@ -27,7 +27,7 @@ func TestTVPairingAndData(t *testing.T) {
 	s := newSite(t)
 	s.register("alice")
 	tv := s.browser() // 电视：没有 Cookie
-	id := s.seedMedia("35000001", "雾港", "tv", media.Patch{"episode_count": 12})
+	id := s.seedMedia("35000001", "雾港", "tv", media.Patch{"episode_count": 12, "countries": []string{"中国大陆"}})
 
 	key, _ := ecdh.P256().GenerateKey(rand.Reader)
 	der, _ := x509.MarshalPKIXPublicKey(key.PublicKey())
@@ -141,8 +141,30 @@ func TestTVPairingAndData(t *testing.T) {
 	if r := call(http.MethodGet, "/api/tv/discover?type=movie", nil); r.status != http.StatusOK || strings.Contains(r.body, "雾港") {
 		t.Fatalf("发现页按类型筛选: %d %.300s", r.status, r.body)
 	}
+	if r := call(http.MethodGet, "/api/tv/discover?type=tv&country="+url.QueryEscape("中国大陆")+"&decade=2020", nil); r.status != http.StatusOK ||
+		!strings.Contains(r.body, "雾港") || !strings.Contains(r.body, `"countries":[`) || !strings.Contains(r.body, `"periods":[`) {
+		t.Fatalf("电视发现页地区和年代筛选: %d %.500s", r.status, r.body)
+	}
+	if r := call(http.MethodGet, "/api/tv/discover?type=tv&country="+url.QueryEscape("中国大陆")+"&decade=2010", nil); r.status != http.StatusOK || strings.Contains(r.body, "雾港") {
+		t.Fatalf("电视发现页年代不符: %d %.300s", r.status, r.body)
+	}
 	if r := call(http.MethodGet, "/api/tv/discover?type=nope", nil); r.status != http.StatusBadRequest {
 		t.Fatalf("类型不对应该 400: %d", r.status)
+	}
+	if r := call(http.MethodGet, "/api/tv/library?kind=wish", nil); r.status != http.StatusOK || !strings.Contains(r.body, `"items":[`) {
+		t.Fatalf("想看列表: %d %.300s", r.status, r.body)
+	}
+	if r := call(http.MethodGet, "/api/tv/library?kind=history", nil); r.status != http.StatusOK || !strings.Contains(r.body, "雾港") {
+		t.Fatalf("观看历史: %d %.300s", r.status, r.body)
+	}
+	if r := call(http.MethodGet, "/api/tv/library?kind=favlists", nil); r.status != http.StatusOK || !strings.Contains(r.body, `"lists":[`) {
+		t.Fatalf("收藏片单(空): %d %.300s", r.status, r.body)
+	}
+	if r := call(http.MethodGet, "/api/tv/library?kind=lists", nil); r.status != http.StatusOK || !strings.Contains(r.body, `"lists":[`) {
+		t.Fatalf("片单广场: %d %.300s", r.status, r.body)
+	}
+	if r := call(http.MethodGet, "/api/tv/library?kind=bad", nil); r.status != http.StatusBadRequest {
+		t.Fatalf("非法 library kind 应该 400: %d", r.status)
 	}
 	if r := call(http.MethodDelete, fmt.Sprintf("/api/tv/positions/%d", id), nil); r.status != http.StatusNoContent {
 		t.Fatalf("删除进度: %d %s", r.status, r.body)
@@ -166,6 +188,108 @@ func TestTVPairingAndData(t *testing.T) {
 	}
 	if r := s.get("/settings"); !strings.Contains(r.body, "客厅的盒子") {
 		t.Error("设置页应该列出登录着的电视")
+	}
+	// 放在设置页断言之后，避免 s.register("bob") 覆盖 s.client 里 alice 的网页登录会话。
+	s.register("bob")
+	var aliceID, bobID int64
+	if err := s.app.Pool.QueryRow(context.Background(), `SELECT id FROM users WHERE username = 'alice'`).Scan(&aliceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.app.Pool.QueryRow(context.Background(), `SELECT id FROM users WHERE username = 'bob'`).Scan(&bobID); err != nil {
+		t.Fatal(err)
+	}
+	var favListID int64
+	if err := s.app.Pool.QueryRow(context.Background(), `
+INSERT INTO collections (owner_user_id, slug, title, status, published_at)
+VALUES ($1, 'bob-picks', '鲍勃片单', 'published', now()) RETURNING id`, bobID).Scan(&favListID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.app.Pool.Exec(context.Background(), `INSERT INTO collection_items (collection_id, media_id, position) VALUES ($1, $2, 1)`, favListID, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.app.Collections.SetFavorite(context.Background(), favListID, aliceID, true); err != nil {
+		t.Fatal(err)
+	}
+	if r := call(http.MethodGet, "/api/tv/library?kind=favlists", nil); r.status != http.StatusOK ||
+		!strings.Contains(r.body, `"slug":"bob-picks"`) || !strings.Contains(r.body, `"author":"bob"`) ||
+		!strings.Contains(r.body, `"count":1`) || !strings.Contains(r.body, `"covers":[`) {
+		t.Fatalf("收藏片单(有数据): %d %.500s", r.status, r.body)
+	}
+	var secondListID int64
+	if err := s.app.Pool.QueryRow(context.Background(), `
+INSERT INTO collections (owner_user_id, slug, title, status, published_at)
+VALUES ($1, 'bob-next', '第二个片单', 'published', now()) RETURNING id`, bobID).Scan(&secondListID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.app.Collections.SetFavorite(context.Background(), secondListID, aliceID, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"favlists", "lists"} {
+		first := call(http.MethodGet, "/api/tv/library?kind="+kind+"&limit=1", nil)
+		second := call(http.MethodGet, "/api/tv/library?kind="+kind+"&limit=1&offset=1", nil)
+		if first.status != http.StatusOK || !strings.Contains(first.body, `"more":true`) || !strings.Contains(first.body, `"slug":"bob-next"`) ||
+			second.status != http.StatusOK || !strings.Contains(second.body, `"more":false`) || !strings.Contains(second.body, `"slug":"bob-picks"`) {
+			t.Fatalf("片单分页 %s: %d %s / %d %s", kind, first.status, first.body, second.status, second.body)
+		}
+	}
+	if _, err := s.app.Pool.Exec(context.Background(), `INSERT INTO user_movies (user_id, media_id, status) VALUES ($1, $2, 'wish'), ($1, $3, 'wish')`, aliceID, id, second); err != nil {
+		t.Fatal(err)
+	}
+	progressAt := time.Now().UnixMilli()
+	progress := []byte(fmt.Sprintf(`{"items":[{"media_id":%d,"season":1,"episode":1,"position":60,"duration":1200,"at":%d},{"media_id":%d,"season":2,"episode":1,"position":90,"duration":1200,"at":%d}]}`, id, progressAt-1000, second, progressAt))
+	if r := call(http.MethodPost, "/api/tv/positions", progress); r.status != http.StatusOK {
+		t.Fatalf("准备历史分页: %d %s", r.status, r.body)
+	}
+	for _, kind := range []string{"wish", "history"} {
+		for i, want := range []int64{second, id} {
+			r := call(http.MethodGet, fmt.Sprintf("/api/tv/library?kind=%s&limit=1&offset=%d", kind, i), nil)
+			var page struct {
+				Items, Continue []struct{ ID int64 }
+				More            bool
+			}
+			if r.status != http.StatusOK || json.Unmarshal([]byte(r.body), &page) != nil {
+				t.Fatalf("个人库分页 %s: %d %s", kind, r.status, r.body)
+			}
+			items := page.Items
+			if kind == "history" {
+				items = page.Continue
+			}
+			if len(items) != 1 || items[0].ID != want || page.More != (i == 0) {
+				t.Fatalf("个人库分页结果 %s: %s", kind, r.body)
+			}
+		}
+	}
+	for _, offset := range []string{"3001", "-1", "9223372036854775808", "bad"} {
+		if r := call(http.MethodGet, "/api/tv/library?kind=wish&offset="+offset, nil); r.status != http.StatusBadRequest {
+			t.Fatalf("非法个人库 offset=%s: %d %s", offset, r.status, r.body)
+		}
+	}
+	if r := call(http.MethodGet, "/api/tv/library?kind=wish&offset=3000", nil); r.status != http.StatusOK || !strings.Contains(r.body, `"more":false`) {
+		t.Fatalf("个人库最大 offset: %d %s", r.status, r.body)
+	}
+	if _, err := s.app.Pool.Exec(context.Background(), `
+WITH added AS (
+  INSERT INTO media (title, year) SELECT '分页测试作品 ' || n, 2025 FROM generate_series(1, 3020) n RETURNING id
+)
+INSERT INTO user_movies (user_id, media_id, status) SELECT $1, id, 'wish' FROM added`, aliceID); err != nil {
+		t.Fatal(err)
+	}
+	var boundary, last struct {
+		Items []struct{ ID int64 }
+		More  bool
+	}
+	for i, offset := range []int{2990, 3000} {
+		r := call(http.MethodGet, fmt.Sprintf("/api/tv/library?kind=wish&limit=30&offset=%d", offset), nil)
+		page := &boundary
+		if i == 1 {
+			page = &last
+		}
+		if r.status != http.StatusOK || json.Unmarshal([]byte(r.body), page) != nil {
+			t.Fatalf("个人库边界分页: %d %.500s", r.status, r.body)
+		}
+	}
+	if len(boundary.Items) != 10 || !boundary.More || len(last.Items) != 22 || last.More || boundary.Items[9].ID == last.Items[0].ID {
+		t.Fatalf("边界页应正好推进到 offset=3000: %d/%t, %d/%t", len(boundary.Items), boundary.More, len(last.Items), last.More)
 	}
 	if r := call(http.MethodPost, "/api/tv/logout", nil); r.status != http.StatusOK {
 		t.Fatalf("退出: %d", r.status)
@@ -195,6 +319,7 @@ func TestTVVersion(t *testing.T) {
 	}
 	page := s.get("/tv/app")
 	mustContain(t, page, `href="https://example.com/tv.apk"`, "0.2.0", "电视版更新记录", "v0.4.2", "搜索结果显示片名", "卡顿时才提醒换线", "v0.4.1", "v0.4.0", "修了一些问题")
+	mustContain(t, page, "v0.5.0", "发现页新增地区和年代筛选", "我的个人片库", "继续观看直接续播", "画面比例和优先软解", "弱网下保留首页和进度")
 	if strings.Contains(page.body, "即将推出") {
 		t.Fatalf("已有安装包时不应显示即将推出: %.300s", page.body)
 	}

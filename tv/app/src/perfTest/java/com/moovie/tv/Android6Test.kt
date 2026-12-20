@@ -187,6 +187,108 @@ class Android6Test : NetworkFixture() {
         controller.pause().stop().destroy()
     }
 
+    @Test fun slowFirstResumeDoesNotBlockOtherHomeSections() {
+        configure()
+        val release = CountDownLatch(1)
+        val calls = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        client {
+            val part = it.request().url.queryParameter("part")!!
+            calls.add(part)
+            if (part == "resume") release.await(8, TimeUnit.SECONDS)
+            val rows = if (part == "charts") """{"key":"movie","title":"热门电影","items":[{"id":1,"title":"影片"}]}""" else ""
+            """{"part":"$part","rows":[$rows]}"""
+        }
+        val controller = org.robolectric.Robolectric.buildActivity(com.moovie.tv.ui.HomeActivity::class.java).setup()
+        try {
+            val grid = controller.get().findViewById<VerticalGridView>(R.id.rows)
+            until { calls.containsAll(TvApi.homeParts) && grid.adapter!!.itemCount == 1 }
+            assertEquals(1L, release.count)
+            assertEquals(1, calls.count { it == "resume" })
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun emptyLegacyHomeOverridesFailedSpeculativeSections() {
+        configure()
+        val release = CountDownLatch(1)
+        val calls = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        client {
+            val part = it.request().url.queryParameter("part")!!
+            calls.add(part)
+            if (part != "resume") throw java.io.IOException("旧服务端没有分区接口")
+            release.await(8, TimeUnit.SECONDS)
+            """{"continue":[],"rows":[],"lists":[]}"""
+        }
+        val controller = org.robolectric.Robolectric.buildActivity(com.moovie.tv.ui.HomeActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val grid = activity.findViewById<VerticalGridView>(R.id.rows)
+            until { calls.containsAll(TvApi.homeParts) }
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+            release.countDown()
+            until { grid.adapter!!.itemCount == 0 }
+            assertNotEquals(com.moovie.tv.ui.ErrorActivity::class.java.name,
+                org.robolectric.Shadows.shadowOf(activity).nextStartedActivity?.component?.className)
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun emptyLibraryRetryReturnsFocusToActiveTab() {
+        configure()
+        val calls = AtomicInteger()
+        client {
+            if (calls.incrementAndGet() <= 2) throw java.io.IOException("模拟断网")
+            """{"items":[],"more":false}"""
+        }
+        val controller = org.robolectric.Robolectric.buildActivity(com.moovie.tv.ui.MeActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val panel = activity.findViewById<android.widget.LinearLayout>(R.id.panel)
+            val navigation = panel.getChildAt(panel.childCount - 1) as android.widget.LinearLayout
+            val retry = navigation.getChildAt(1) as android.widget.TextView
+            val tabs = activity.findViewById<android.widget.LinearLayout>(R.id.tabs)
+            until { retry.visibility == View.VISIBLE && retry.text == "重试" && retry.isEnabled }
+            assertTrue(retry.requestFocus())
+            retry.performClick()
+            until { calls.get() == 2 && retry.isEnabled && retry.hasFocus() }
+            retry.performClick()
+            until { calls.get() == 3 && retry.visibility == View.GONE }
+            assertTrue(tabs.getChildAt(0).hasFocus())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun historyRefreshesAfterReturningFromPlayback() {
+        configure()
+        val historyCalls = AtomicInteger()
+        client {
+            if (it.request().url.queryParameter("kind") == "history") {
+                val position = if (historyCalls.incrementAndGet() == 1) 100 else 800
+                """{"continue":[{"id":11,"title":"雾港","type":"movie","position":$position,"duration":1000}],"more":false}"""
+            } else """{"items":[],"more":false}"""
+        }
+        val controller = org.robolectric.Robolectric.buildActivity(com.moovie.tv.ui.MeActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val tabs = activity.findViewById<android.widget.LinearLayout>(R.id.tabs)
+            tabs.getChildAt(1).performClick()
+            val panel = activity.findViewById<android.widget.LinearLayout>(R.id.panel)
+            val scroll = panel.getChildAt(2) as android.widget.ScrollView
+            val items = scroll.getChildAt(0) as android.widget.LinearLayout
+            fun meta() = ((items.getChildAt(0) as? android.widget.LinearLayout)?.getChildAt(1) as? android.widget.TextView)?.text.toString()
+            until { historyCalls.get() == 1 && meta().contains("10%") }
+            controller.pause().stop().restart().start().resume()
+            until { historyCalls.get() == 2 && meta().contains("80%") }
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun sourceResultsAppearBeforeSlowSupplementAndOldQueryCannotOverwrite() {
         configure()
         val release = CountDownLatch(1)
@@ -428,5 +530,37 @@ class Android6Test : NetworkFixture() {
         assertEquals(setOf("a", "b"), restored.map { it.source.key }.toSet())
         assertNotNull(Repo.cached(requireNotNull(restored.first().vod).key))
         controller.pause().stop().destroy()
+    }
+
+    @Test fun manualPlaybackCancelsPendingAutomaticResume() {
+        configure()
+        Account.save(app, "test", "test", """{"sources":[{"name":"甲","key":"a","api":"https://a.invalid/api"},{"name":"乙","key":"b","api":"https://b.invalid/api"}]}""")
+        com.moovie.tv.data.Config.load(app)
+        val release = CountDownLatch(1)
+        val source = """{"list":[{"vod_id":"s","vod_name":"雾港","type_name":"电影","vod_play_url":"https://media.invalid/1.mp4"}]}"""
+        client {
+            when (it.request().url.host) {
+                "a.invalid" -> source
+                "b.invalid" -> { release.await(8, TimeUnit.SECONDS); source }
+                else -> """{"id":11,"title":"雾港","type":"movie"}"""
+            }
+        }
+        val card = Card(11, "movie", "雾港", 2026, "", "", 0.0, 0, "", emptyList(), "", "")
+        val intent = com.moovie.tv.ui.MediaActivity.intent(app, card, autoPlay = true)
+        val controller = org.robolectric.Robolectric.buildActivity(com.moovie.tv.ui.MediaActivity::class.java, intent).setup()
+        try {
+            until { Finder.snapshot(11)?.found?.size == 1 }
+            val activity = controller.get()
+            activity.findViewById<View>(R.id.btnPlay).performClick()
+            val shadow = org.robolectric.Shadows.shadowOf(activity)
+            assertEquals(com.moovie.tv.ui.PlayerActivity::class.java.name, shadow.nextStartedActivity?.component?.className)
+            release.countDown()
+            until { Finder.snapshot(11)?.done == true }
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+            assertNull(shadow.nextStartedActivity)
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
     }
 }

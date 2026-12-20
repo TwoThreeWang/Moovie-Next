@@ -357,7 +357,18 @@ func discoverFilter(c *gin.Context, mediaType string, offset int) media.Filter {
 	}
 	filter := media.Filter{
 		Type: mediaType, Genre: c.Query("genre"), Sort: sort,
-		Decade: httpx.QueryInt(c, "decade", 0), Limit: discoverPageSize + 1, Offset: offset,
+		Limit: discoverPageSize + 1, Offset: offset,
+	}
+	if mediaType != media.TypeShort {
+		filter.Country = normalizeDiscoverCountry(c.Query("country"))
+	}
+	decade := httpx.QueryInt(c, "decade", 0)
+	before := httpx.QueryInt(c, "before", 0)
+	switch {
+	case decade >= 1900 && decade <= 2100 && decade%10 == 0:
+		filter.Decade = decade
+	case before >= 1900 && before <= time.Now().Year()+1:
+		filter.BeforeYear = before
 	}
 	if mediaType == media.TypeShort && media.IsShortForm(c.Query("form")) {
 		filter.Form = c.Query("form")
@@ -373,11 +384,17 @@ func discoverPageURL(filter media.Filter, page int, fragment bool) string {
 	if filter.Form != "" {
 		query.Set("form", filter.Form)
 	}
+	if filter.Country != "" {
+		query.Set("country", filter.Country)
+	}
 	if filter.Sort != "hot" {
 		query.Set("sort", filter.Sort)
 	}
 	if filter.Decade > 0 {
 		query.Set("decade", strconv.Itoa(filter.Decade))
+	}
+	if filter.BeforeYear > 0 {
+		query.Set("before", strconv.Itoa(filter.BeforeYear))
 	}
 	if fragment {
 		query.Set("type", filter.Type)
@@ -400,36 +417,40 @@ func discoverCardsData(cards []media.Card, filter media.Filter, page int) gin.H 
 }
 
 // discoverSEO 是发现页的 SEO。标题按人们的搜索方式写（"热门电影推荐"、"高分悬疑电影推荐"）。
-// 只有默认排序、没有题材和年代筛选的分类页允许收录；短剧不收录。
+// 只有默认排序、没有题材、地区和年代筛选的分类页允许收录；短剧不收录。
 func (a *App) discoverSEO(filter media.Filter, page int) SEO {
 	label := media.TypeLabel(filter.Type)
+	period := discoverPeriod(filter)
 	subject := label
 	if subject == "" {
 		subject = "影视"
 	}
 	if filter.Genre != "" {
-		subject = filter.Genre + label
+		subject = filter.Genre + cmp.Or(label, "影视")
 	}
 	if filter.Form != "" {
 		subject = filter.Form
 	}
-	if filter.Decade > 0 {
-		subject = strconv.Itoa(filter.Decade) + " 年代" + subject
+	if filter.Country != "" {
+		subject = filter.Country + subject
+	}
+	if period.Key != "" {
+		subject = period.Label + subject
 	}
 	order := map[string]string{"rating": "高分", "new": "最新"}[filter.Sort]
 	if order == "" {
 		order = "热门"
 	}
 	seo := a.pageSEO(discoverPageURL(filter, page, false), "浏览 "+a.Config.SiteName+"收录的"+order+subject+
-		"：按类型、题材、年代和评分筛选，查看每部作品的简介、演员表、评分和短评，找到下一部想看的"+cmp.Or(label, "好片")+"。")
-	seo.Title = order + subject + "推荐 - 按类型、年代和评分筛选"
+		"：按类型、题材、地区、年代和评分筛选，查看每部作品的简介、演员表、评分和短评，找到下一部想看的"+cmp.Or(label, "好片")+"。")
+	seo.Title = order + subject + "推荐 - 按类型、地区、年代和评分筛选"
 	seo.Keywords = []string{order + subject, subject + "推荐", "高分" + subject, subject + "排行榜", label, filter.Genre}
-	if filter.Type == "" && filter.Genre == "" && filter.Decade == 0 {
+	if filter.Type == "" && filter.Genre == "" && filter.Country == "" && period.Key == "" {
 		seo.Title = "发现好片 - " + order + "电影、剧集、综艺和动漫推荐"
-		seo.Description = "在 " + a.Config.SiteName + "发现" + order + "的电影、剧集、综艺和动漫：按类型、题材、年代和评分筛选，查看简介、演员表、评分和短评，找到下一部想看的好片。"
+		seo.Description = "在 " + a.Config.SiteName + "发现" + order + "的电影、剧集、综艺和动漫：按类型、题材、地区、年代和评分筛选，查看简介、演员表、评分和短评，找到下一部想看的好片。"
 		seo.Keywords = []string{"发现好片", "电影推荐", "剧集推荐", "综艺推荐", "动漫推荐", order + "影视"}
 	}
-	seo.NoIndex = filter.Type == media.TypeShort || filter.Genre != "" || filter.Decade > 0 || filter.Sort != "hot"
+	seo.NoIndex = filter.Type == media.TypeShort || filter.Genre != "" || filter.Country != "" || period.Key != "" || filter.Sort != "hot"
 	if page > 1 {
 		label := "第 " + strconv.Itoa(page) + " 页"
 		seo.Title += " · " + label
@@ -470,7 +491,8 @@ func (a *App) discoverPage(c *gin.Context) {
 	seo := a.discoverSEO(filter, page)
 	data := discoverCardsData(cards, filter, page)
 	data["Title"], data["Nav"], data["SEO"] = title, "discover", seo
-	data["Types"], data["Genres"], data["Filter"] = media.Types, Genres, filter
+	data["Filter"] = filter
+	genres := Genres
 	if page > 1 {
 		data["Prev"] = discoverPageURL(filter, page-1, false)
 	}
@@ -483,8 +505,9 @@ func (a *App) discoverPage(c *gin.Context) {
 		} else {
 			recordDB(c, topicStart)
 		}
-		data["Genres"], data["Forms"], data["Short"] = topics, media.ShortForms, true
-		if filter.Genre == "" && filter.Form == "" && filter.Offset == 0 && filter.Sort == "hot" {
+		genres = topics
+		data["Short"] = true
+		if filter.Genre == "" && filter.Form == "" && discoverPeriod(filter).Key == "" && filter.Offset == 0 && filter.Sort == "hot" {
 			rows := []RowView{}
 			for _, chart := range []struct{ kind, title, sub string }{
 				{ingest.ChartShortHot, "热播榜", "红果热度"}, {ingest.ChartShortNew, "新剧榜", "近三天上架"},
@@ -507,6 +530,8 @@ func (a *App) discoverPage(c *gin.Context) {
 			data["Rows"] = rows
 		}
 	}
+	setDiscoverChoices(data, filter, genres)
+	data["Scripts"] = []string{"pages/discover.js"}
 	a.render.Page(c, http.StatusOK, "discover.html", data)
 }
 

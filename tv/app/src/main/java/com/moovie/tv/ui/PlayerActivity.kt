@@ -44,6 +44,8 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.hls.HlsDataSourceFactory
 import androidx.media3.exoplayer.hls.HlsManifest
@@ -144,7 +146,16 @@ class PlayerActivity : BaseActivity() {
     private data class Btn(val id: String, val label: String, val small: String = "", val icon: Int = 0, val right: Boolean = false)
 
     private enum class Spot { BAR, BUTTONS }
-    private enum class Sheet { NONE, EPISODES, LINES, SPEED }
+    private enum class Sheet { NONE, EPISODES, LINES, SPEED, ASPECT }
+    private val aspectLabels = listOf("适应", "填充", "拉伸")
+    private val aspectModes = intArrayOf(
+        AspectRatioFrameLayout.RESIZE_MODE_FIT,
+        AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+        AspectRatioFrameLayout.RESIZE_MODE_FILL,
+    )
+    private var aspectMode = 0
+    private var allFailed = false
+    private var playbackSession: com.moovie.tv.data.Sync.PlaybackSession? = null
 
     // 登录后的播放：影牛作品编号、季、类型（没有时为 0 / 空，只记在本机）
     private var mediaId = 0L
@@ -283,6 +294,7 @@ class PlayerActivity : BaseActivity() {
         if (source == null) { finish(); return }
         startedAt = intent.getLongExtra(EXTRA_T0, SystemClock.uptimeMillis())
         mediaId = intent.getLongExtra(EXTRA_MEDIA, 0L)
+        playbackSession = com.moovie.tv.data.Sync.beginPlayback(mediaId)
         season = intent.getIntExtra(EXTRA_SEASON, 1).coerceAtLeast(1)
         mediaType = intent.getStringExtra(EXTRA_TYPE) ?: ""
         lifecycleScope.launch {
@@ -363,15 +375,26 @@ class PlayerActivity : BaseActivity() {
     private fun createPlayer() {
         // 视频分片也走同一个 OkHttp：Android 6 上和图片、接口一样用内置根证书
         audioTrackSpeedOn = Prefs.audioTrackSpeed(this)
+        aspectMode = Prefs.aspectMode(this)
         val renderers = DefaultRenderersFactory(this)
             .setEnableDecoderFallback(true) // 硬解初始化失败时退到软解
             .setEnableAudioTrackPlaybackParams(audioTrackSpeedOn)
+        if (Prefs.softwareDecoder(this)) {
+            renderers.setMediaCodecSelector { mime, secure, tunneling ->
+                val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling)
+                all.sortedByDescending { it.name.startsWith("OMX.google.", ignoreCase = true) ||
+                    it.name.startsWith("c2.android.", ignoreCase = true) || it.name.startsWith("c2.google.", ignoreCase = true) }
+            }
+        }
         val p = ExoPlayer.Builder(this, renderers)
             .setLoadControl(loadControl())
             .build()
         p.setPlaybackSpeed(speed)
         applySpeedConstraints(p)
-        findViewById<PlayerView>(R.id.video).player = p
+        findViewById<PlayerView>(R.id.video).apply {
+            resizeMode = aspectModes[aspectMode]
+            player = p
+        }
         p.addListener(object : Player.Listener {
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 val active = attempt ?: return
@@ -534,6 +557,7 @@ class PlayerActivity : BaseActivity() {
 
     private fun startAttempt(positionMs: Long, autoPlay: Boolean, deadline: Long, knownHls: Boolean? = null) {
         val p = player ?: return
+        allFailed = false
         stopStartup()
         // 换线路、换集、重试：取消上一次的测速并重置卡顿状态，免得抢新线路起播的带宽、弹出过时的提示
         cancelProbe()
@@ -693,10 +717,12 @@ class PlayerActivity : BaseActivity() {
         val next = rankedRoutes().firstOrNull { it !in triedRoutes && episodeIn(it) >= 0 }
         if (next == null) {
             attempt = null
+            allFailed = true
             player?.stop()
-            showCenter("$reason，所有线路都试过了。\n按返回键退出，可以在「我的」里打开「连通性自检」看是哪一步不通。", spin = false)
+            showCenter("$reason，所有线路都试过了。\n按 OK 打开「连通性自检」，按返回键退出。", spin = false)
             return
         }
+        allFailed = false
         toast("$reason，换到线路 ${next + 1}")
         switchRoute(next, keepPosition = true)
     }
@@ -745,6 +771,10 @@ class PlayerActivity : BaseActivity() {
         val confirm = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER
         val first = event.repeatCount == 0
         if (sheet != Sheet.NONE) { sheetKey(key, confirm, first); return true }
+        if (allFailed && !uiShown && confirm && first) {
+            startActivity(Intent(this, CheckActivity::class.java))
+            return true
+        }
         if (key == KeyEvent.KEYCODE_BACK && uiShown) { if (first) hideUi(); swallowBackUp = true; return true }
 
         when (key) {
@@ -840,6 +870,7 @@ class PlayerActivity : BaseActivity() {
             "eps" -> openSheet(Sheet.EPISODES, id)
             "line" -> openSheet(Sheet.LINES, id)
             "speed" -> openSheet(Sheet.SPEED, id)
+            "aspect" -> openSheet(Sheet.ASPECT, id)
             "stats" -> toggleStats()
             "ad" -> adAction?.let { runAdAction(it) }
         }
@@ -903,6 +934,7 @@ class PlayerActivity : BaseActivity() {
         if (isSeries) list += Btn("eps", "选集")
         adButton?.let { if (adAction != null) list += Btn("ad", it) }
         list += Btn("line", "线路 ${route + 1}", quality(), right = true)
+        list += Btn("aspect", "比例", aspectLabels[aspectMode], right = true)
         list += Btn("speed", "倍速", speedLabel(speed), right = true)
         list += Btn("stats", "信息", if (stats.visibility == View.VISIBLE) "开" else "", right = true)
         buttons = list
@@ -1032,6 +1064,15 @@ class PlayerActivity : BaseActivity() {
                 }
                 sheetOn = SPEEDS.indexOfFirst { it == speed }
             }
+            Sheet.ASPECT -> {
+                title.text = "画面比例"
+                hint.text = ""
+                aspectLabels.forEachIndexed { i, label ->
+                    items += chip(label).also { chips.addView(it, chipParams(i)) }
+                    values += i
+                }
+                sheetOn = aspectMode
+            }
             Sheet.NONE -> return
         }
         val vertical = kind == Sheet.LINES
@@ -1078,7 +1119,8 @@ class PlayerActivity : BaseActivity() {
         closeSheet()
         when (kind) {
             Sheet.EPISODES -> if (value != episode) switchEpisode(value)
-            Sheet.LINES -> if (value != route) {
+            Sheet.LINES -> if (value != route || allFailed) {
+                allFailed = false
                 saveProgress()
                 triedRoutes.clear()
                 switchRoute(value, keepPosition = true)
@@ -1091,6 +1133,12 @@ class PlayerActivity : BaseActivity() {
                     it.setPlaybackSpeed(speed)
                     applySpeedConstraints(it)
                 }
+                renderButtons()
+            }
+            Sheet.ASPECT -> {
+                aspectMode = value.coerceIn(0, aspectModes.lastIndex)
+                Prefs.setAspectMode(this, aspectMode)
+                findViewById<PlayerView>(R.id.video).resizeMode = aspectModes[aspectMode]
                 renderButtons()
             }
             Sheet.NONE -> {}
@@ -1422,9 +1470,11 @@ class PlayerActivity : BaseActivity() {
             if (episodeNumber() == 0) return
             val position = p.currentPosition / 1000.0
             val duration = p.duration / 1000.0
-            com.moovie.tv.data.Sync.report(com.moovie.tv.data.Sync.Item(
-                mediaId, season, episodeNumber(), position, duration, position / duration > 0.93, System.currentTimeMillis(),
-            ))
+            playbackSession?.let { session ->
+                com.moovie.tv.data.Sync.report(com.moovie.tv.data.Sync.Item(
+                    mediaId, season, episodeNumber(), position, duration, position / duration > 0.93, System.currentTimeMillis(),
+                ), session)
+            }
             return
         }
         Progress.save(this, Resume(
@@ -1586,6 +1636,8 @@ class PlayerActivity : BaseActivity() {
     }
 
     override fun onDestroy() {
+        com.moovie.tv.data.Sync.endPlayback(playbackSession)
+        playbackSession = null
         stopStartup()
         prefetcher?.disable()
         ui.removeCallbacksAndMessages(null)
