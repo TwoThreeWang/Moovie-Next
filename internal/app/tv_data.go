@@ -78,11 +78,13 @@ type tvRow struct {
 }
 
 type tvList struct {
-	Slug   string   `json:"slug"`
-	Title  string   `json:"title"`
-	Author string   `json:"author"`
-	Count  int      `json:"count"`
-	Covers []string `json:"covers"`
+	Slug        string   `json:"slug"`
+	Title       string   `json:"title"`
+	Author      string   `json:"author"`
+	Count       int      `json:"count"`
+	Covers      []string `json:"covers"`
+	Description string   `json:"description,omitempty"`
+	CoverImage  string   `json:"cover_image,omitempty"`
 }
 
 func (a *App) tvList(list collections.Collection) tvList {
@@ -92,7 +94,8 @@ func (a *App) tvList(list collections.Collection) tvList {
 			covers = append(covers, url)
 		}
 	}
-	return tvList{Slug: list.Slug, Title: list.Title, Author: list.AuthorName, Count: list.Count, Covers: covers}
+	return tvList{Slug: list.Slug, Title: list.Title, Author: list.AuthorName, Count: list.Count, Covers: covers,
+		Description: list.Description, CoverImage: list.CoverImage()}
 }
 
 // tvDataRoutes 注册电视用凭证访问的数据接口。
@@ -434,23 +437,31 @@ func (a *App) tvLibrary(c *gin.Context) {
 			a.fail(c, err)
 			return
 		}
-		a.tvLibraryLists(c, kind, rows, limit, canAdvance)
+		a.tvLibraryLists(c, kind, "", rows, limit, canAdvance)
 	case "lists":
-		rows, err := a.Collections.Browse(ctx, "new", limit+1, offset)
+		order := "new"
+		if c.Query("sort") == "hot" {
+			order = "hot"
+		}
+		rows, err := a.Collections.Browse(ctx, order, limit+1, offset)
 		if err != nil {
 			a.fail(c, err)
 			return
 		}
-		a.tvLibraryLists(c, kind, rows, limit, canAdvance)
+		a.tvLibraryLists(c, kind, order, rows, limit, canAdvance)
 	default:
 		httpx.Error(c, http.StatusBadRequest, "不支持的列表类型")
 	}
 }
 
-func (a *App) tvLibraryLists(c *gin.Context, kind string, rows []collections.Collection, limit int, canAdvance bool) {
+func (a *App) tvLibraryLists(c *gin.Context, kind, order string, rows []collections.Collection, limit int, canAdvance bool) {
 	lists := make([]tvList, 0, min(len(rows), limit))
 	for _, list := range firstN(rows, limit) {
 		lists = append(lists, a.tvList(list))
 	}
-	c.JSON(http.StatusOK, gin.H{"kind": kind, "lists": lists, "more": canAdvance && len(rows) > limit})
+	data := gin.H{"kind": kind, "lists": lists, "more": canAdvance && len(rows) > limit}
+	if order != "" {
+		data["sort"] = order
+	}
+	c.JSON(http.StatusOK, data)
 }

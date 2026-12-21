@@ -200,8 +200,8 @@ func TestTVPairingAndData(t *testing.T) {
 	}
 	var favListID int64
 	if err := s.app.Pool.QueryRow(context.Background(), `
-INSERT INTO collections (owner_user_id, slug, title, status, published_at)
-VALUES ($1, 'bob-picks', '鲍勃片单', 'published', now()) RETURNING id`, bobID).Scan(&favListID); err != nil {
+INSERT INTO collections (owner_user_id, slug, title, description, status, published_at)
+VALUES ($1, 'bob-picks', '鲍勃片单', '精选悬疑作品', 'published', now()) RETURNING id`, bobID).Scan(&favListID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.app.Pool.Exec(context.Background(), `INSERT INTO collection_items (collection_id, media_id, position) VALUES ($1, $2, 1)`, favListID, id); err != nil {
@@ -231,6 +231,18 @@ VALUES ($1, 'bob-next', '第二个片单', 'published', now()) RETURNING id`, bo
 			second.status != http.StatusOK || !strings.Contains(second.body, `"more":false`) || !strings.Contains(second.body, `"slug":"bob-picks"`) {
 			t.Fatalf("片单分页 %s: %d %s / %d %s", kind, first.status, first.body, second.status, second.body)
 		}
+	}
+	if err := s.app.Collections.RecordView(context.Background(), "bob-picks", aliceID, time.Now().UTC(), []byte("tv-viewer")); err != nil {
+		t.Fatal(err)
+	}
+	// 与网页端使用相同的近七天热度排序，并在每张片单卡中返回简介。
+	firstHot := call(http.MethodGet, "/api/tv/library?kind=lists&sort=hot&limit=1", nil)
+	secondHot := call(http.MethodGet, "/api/tv/library?kind=lists&sort=hot&limit=1&offset=1", nil)
+	if firstHot.status != http.StatusOK || !strings.Contains(firstHot.body, `"slug":"bob-picks"`) ||
+		!strings.Contains(firstHot.body, `"description":"精选悬疑作品"`) || !strings.Contains(firstHot.body, `"sort":"hot"`) ||
+		!strings.Contains(firstHot.body, `"more":true`) || secondHot.status != http.StatusOK ||
+		!strings.Contains(secondHot.body, `"slug":"bob-next"`) || !strings.Contains(secondHot.body, `"more":false`) {
+		t.Fatalf("电视片单热门分页: %d %s / %d %s", firstHot.status, firstHot.body, secondHot.status, secondHot.body)
 	}
 	if _, err := s.app.Pool.Exec(context.Background(), `INSERT INTO user_movies (user_id, media_id, status) VALUES ($1, $2, 'wish'), ($1, $3, 'wish')`, aliceID, id, second); err != nil {
 		t.Fatal(err)
@@ -320,6 +332,7 @@ func TestTVVersion(t *testing.T) {
 	page := s.get("/tv/app")
 	mustContain(t, page, `href="https://example.com/tv.apk"`, "0.2.0", "电视版更新记录", "v0.4.2", "搜索结果显示片名", "卡顿时才提醒换线", "v0.4.1", "v0.4.0", "修了一些问题")
 	mustContain(t, page, "v0.5.0", "发现页新增地区和年代筛选", "我的个人片库", "继续观看直接续播", "画面比例和优先软解", "弱网下保留首页和进度")
+	mustContain(t, page, "v0.5.1", "独立片单广场", "片单卡片改版", "返回时恢复焦点", "弱网下继续浏览片单", "低内存盒子的图片优化")
 	if strings.Contains(page.body, "即将推出") {
 		t.Fatalf("已有安装包时不应显示即将推出: %.300s", page.body)
 	}

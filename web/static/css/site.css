@@ -66,6 +66,33 @@
 /* 片单标题最多两行 */
 .card-banner .card-over .card-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.25; }
 
+/* 片单广场：封面和策展信息分开，窄屏每行一张。 */
+.collection-sort .chip-l[aria-current="page"] { background: var(--text); color: var(--on-accent); }
+.collection-sort .chip-l[aria-current="page"]:hover { background: var(--text); color: var(--on-accent); }
+.grid.collection-gallery { grid-template-columns: minmax(0, 1fr); row-gap: 28px; }
+@media (min-width: 720px) {
+  .grid.collection-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1200px) {
+  .grid.collection-gallery { grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); }
+}
+.collection-gallery-card { min-width: 0; gap: 12px; }
+.collection-gallery-card .card-art { aspect-ratio: 16 / 9; }
+.collection-gallery-card .covers { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.collection-gallery-card .covers img { min-width: 0; }
+.collection-gallery-info { display: grid; gap: 5px; min-width: 0; }
+.collection-gallery-info .card-title, .collection-gallery-description {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  overflow: hidden; white-space: normal; overflow-wrap: anywhere;
+}
+.collection-gallery-info .card-title { font-size: clamp(16px, .4vw + 14px, 20px); font-weight: 700; }
+.collection-gallery-info .card-meta { margin: 0; font-size: var(--fs-small); color: var(--text-2); }
+.collection-gallery-description { font-size: var(--fs-small); line-height: 1.5; color: var(--text-3); }
+@media (hover: hover) and (pointer: fine) {
+  .collection-gallery-card:hover .card-art { transform: scale(1.02) translateY(-2px); }
+}
+.collection-gallery-card:focus-visible .card-art { transform: scale(1.02) translateY(-2px); }
+
 /* ---------- 表单和面板 ---------- */
 .form { display: grid; gap: 14px; }
 .form h2 { font-size: var(--fs-h2); }

@@ -29,7 +29,6 @@
         <TextView android:id="@+id/fCountry" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:minHeight="30dp" />
         <TextView android:id="@+id/fDecade" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:minHeight="30dp" />
         <TextView android:id="@+id/fSort" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:minHeight="30dp" />
-        <TextView android:id="@+id/btnLists" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="8dp" android:minHeight="30dp" android:nextFocusRight="@id/btnLists" android:text="片单" />
         <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
         <TextView android:id="@+id/clock" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="14sp" />
     </LinearLayout>

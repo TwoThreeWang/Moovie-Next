@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="4dp"
+    android:focusable="true"
+    android:clickable="true"
+    android:foreground="@drawable/focus_ring">
+    <FrameLayout android:id="@+id/collectionCover" android:layout_width="match_parent" android:layout_height="112dp" android:background="@drawable/bg_card" android:clipToOutline="true">
+        <TextView android:id="@+id/initial" style="@style/Text" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#2EFFFFFF" android:textSize="32sp" android:textStyle="bold" android:importantForAccessibility="no" />
+        <LinearLayout android:id="@+id/coverTiles" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal" android:visibility="gone">
+            <ImageView android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:scaleType="centerCrop" android:importantForAccessibility="no" />
+            <ImageView android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:scaleType="centerCrop" android:importantForAccessibility="no" />
+            <ImageView android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:scaleType="centerCrop" android:importantForAccessibility="no" />
+            <ImageView android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:scaleType="centerCrop" android:importantForAccessibility="no" />
+        </LinearLayout>
+        <ImageView android:id="@+id/coverImage" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:importantForAccessibility="no" />
+    </FrameLayout>
+    <TextView android:id="@+id/name" style="@style/Text" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:textStyle="bold" android:textSize="15sp" android:minLines="2" android:maxLines="2" android:ellipsize="end" />
+    <TextView android:id="@+id/sub" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:maxLines="1" android:ellipsize="end" android:textSize="@dimen/fs_label" />
+    <TextView android:id="@+id/collectionDescription" style="@style/Text.Dim" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:textSize="@dimen/fs_label" android:minLines="2" android:maxLines="2" android:ellipsize="end" />
+</LinearLayout>

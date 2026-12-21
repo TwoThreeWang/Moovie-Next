@@ -180,10 +180,16 @@ class Android6Test : NetworkFixture() {
         release.countDown()
         until { grid.adapter!!.itemCount == 3 }
         assertEquals(1, calls.count { it == "resume" })
+        val lists = controller.get().findViewById<View>(R.id.btnLists)
+        lists.requestFocus()
+        lists.performClick()
+        assertEquals(com.moovie.tv.ui.CollectionsActivity::class.java.name,
+            org.robolectric.Shadows.shadowOf(controller.get()).nextStartedActivity?.component?.className)
         controller.pause().stop().restart().start().resume()
         until { calls.size >= 6 }
         assertEquals(2, calls.count { it == "resume" })
         assertEquals(6, calls.size)
+        assertTrue(lists.hasFocus())
         controller.pause().stop().destroy()
     }
 

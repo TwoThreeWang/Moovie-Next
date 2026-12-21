@@ -40,7 +40,10 @@ data class RemoteResume(
 }
 
 data class RemoteRow(val key: String, val title: String, val items: List<Card>)
-data class ListSummary(val slug: String, val title: String, val author: String, val count: Int, val covers: List<String>)
+data class ListSummary(
+    val slug: String, val title: String, val author: String, val count: Int, val covers: List<String>,
+    val description: String = "", val coverImage: String = "",
+)
 data class HomeData(val resume: List<RemoteResume>, val rows: List<RemoteRow>, val lists: List<ListSummary>, val part: String = "", val resumeVersion: Long? = null)
 data class SearchPage(val items: List<Card>, val fast: Boolean)
 
@@ -62,7 +65,7 @@ data class MediaDetail(
 }
 
 data class ListEntry(val card: Card, val note: String)
-data class LibraryPage(val items: List<Card>, val resumes: List<RemoteResume>, val lists: List<ListSummary>, val more: Boolean)
+data class LibraryPage(val items: List<Card>, val resumes: List<RemoteResume>, val lists: List<ListSummary>, val more: Boolean, val sort: String = "")
 data class DiscoverOption(val key: String, val label: String)
 data class DiscoverPage(val items: List<Card>, val more: Boolean, val genres: List<String>, val countries: List<DiscoverOption>, val periods: List<DiscoverOption>)
 data class ListDetail(val list: ListSummary, val description: String, val items: List<ListEntry>)
@@ -143,13 +146,15 @@ object TvApi {
     }
 
     /** 电视个人库与片单广场：wish、history、favlists、lists。 */
-    suspend fun library(kind: String, offset: Int = 0, limit: Int = 30): LibraryPage = withContext(Dispatchers.Default) {
-        val o = JSONObject(call("GET", "/api/tv/library?kind=" + java.net.URLEncoder.encode(kind, "UTF-8") + "&offset=$offset&limit=$limit"))
+    suspend fun library(kind: String, offset: Int = 0, limit: Int = 30, sort: String = ""): LibraryPage = withContext(Dispatchers.Default) {
+        val query = "/api/tv/library?kind=" + java.net.URLEncoder.encode(kind, "UTF-8") + "&offset=$offset&limit=$limit"
+        val order = if (sort.isEmpty()) "" else "&sort=" + java.net.URLEncoder.encode(sort, "UTF-8")
+        val o = JSONObject(call("GET", query + order))
         LibraryPage(
             items = o.optJSONArray("items").objects().map(::card),
             resumes = parseResumeList(o),
             lists = o.optJSONArray("lists").objects().map(::listSummary),
-            more = o.optBoolean("more"),
+            more = o.optBoolean("more"), sort = o.optString("sort"),
         )
     }
 
@@ -254,6 +259,7 @@ object TvApi {
 
     private fun listSummary(o: JSONObject) = ListSummary(
         o.optString("slug"), o.optString("title"), o.optString("author"), o.optInt("count"), o.optJSONArray("covers").strings().map(::image),
+        o.optString("description"), image(o.optString("cover_image")),
     )
 
     private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }

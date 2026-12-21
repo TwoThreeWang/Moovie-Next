@@ -87,6 +87,7 @@ class HomeActivity : BaseActivity() {
     private val data = mutableListOf<Row>()
     private val ui = Handler(Looper.getMainLooper())
     private var backPressedAt = 0L
+    private var returnFromCollections = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -118,6 +119,10 @@ class HomeActivity : BaseActivity() {
         findViewById<View>(R.id.btnSearch).setOnClickListener { startActivity(Intent(this, SearchActivity::class.java)) }
         findViewById<View>(R.id.btnMe).setOnClickListener { startActivity(Intent(this, MeActivity::class.java)) }
         findViewById<View>(R.id.btnDiscover).setOnClickListener { startActivity(Intent(this, DiscoverActivity::class.java)) }
+        findViewById<View>(R.id.btnLists).setOnClickListener {
+            returnFromCollections = true
+            startActivity(Intent(this, CollectionsActivity::class.java))
+        }
         btnUpdate = findViewById(R.id.btnUpdate)
         btnUpdate.setOnClickListener {
             val release = Updater.latest?.takeIf { it.newer } ?: return@setOnClickListener
@@ -128,6 +133,7 @@ class HomeActivity : BaseActivity() {
         findViewById<View>(R.id.btnSearch).visibility = if (Account.signedIn) View.VISIBLE else View.GONE
         findViewById<View>(R.id.btnMe).visibility = if (Account.signedIn) View.VISIBLE else View.GONE
         findViewById<View>(R.id.btnDiscover).visibility = if (Account.signedIn) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.btnLists).visibility = if (Account.signedIn) View.VISIBLE else View.GONE
 
         // 焦点行对齐到内容区顶部
         rows.windowAlignment = BaseGridView.WINDOW_ALIGN_BOTH_EDGE
@@ -386,6 +392,7 @@ class HomeActivity : BaseActivity() {
         if (next.isEmpty() && !finished && !hasContent) return
         val adapter = rows.adapter ?: return
         if (!hasContent) {
+            val keepCollectionsFocus = currentFocus?.id == R.id.btnLists
             data.clear()
             data.addAll(next)
             adapter.notifyDataSetChanged()
@@ -393,6 +400,7 @@ class HomeActivity : BaseActivity() {
             firstContent(if (cached) "home_cache" else "home_network", started)
             if (resume.isEmpty() && firstVisit()) showGuide()
             else { previewFirstCard(); rows.requestFocus() }
+            if (keepCollectionsFocus) findViewById<View>(R.id.btnLists).requestFocus()
             return
         }
         for (i in data.indices.reversed()) {
@@ -446,7 +454,7 @@ class HomeActivity : BaseActivity() {
         val picture = data.firstOrNull { it.items.isNotEmpty() }?.items?.first()?.let(::stagePicture).orEmpty()
         stage("guide", "第一次用 Moovie 电视版", "欢迎，${Account.userName.ifEmpty { "你好" }}",
             "↑ ↓ ← → 浏览　OK 打开　返回键 回上一页",
-            "按 ↓ 看推荐和热门；「搜索」可以用手机扫码输入片名；「发现」按类型、类别、年代筛片；「我的」里能改播放设置。看到一半的片子会出现在最上面的「继续观看」，手机、网页上接着看。", picture,
+            "按 ↓ 看推荐和热门；「搜索」可以用手机扫码输入片名；「发现」按条件筛片；「片单」浏览主题选片；「我的」里能改播放设置。看到一半的片子会出现在「继续观看」，手机、网页上接着看。", picture,
             "按 ↓ 浏览内容")
         if (data.any { it.items.isNotEmpty() }) rows.requestFocus() else findViewById<View>(R.id.btnDiscover).requestFocus()
     }
@@ -595,6 +603,10 @@ class HomeActivity : BaseActivity() {
             return
         }
         if (Account.signedIn) {
+            if (returnFromCollections) {
+                returnFromCollections = false
+                findViewById<View>(R.id.btnLists).requestFocus()
+            }
             offlineHintShown = false
             Sync.flush()
             loadRemote()

@@ -64,8 +64,6 @@ class DiscoverActivity : BaseActivity() {
     private lateinit var btnReset: View
     private lateinit var sheet: View
     private var sheetFor: Filter? = null
-    private var sheetListsOpen = false
-    private var listsJob: kotlinx.coroutines.Job? = null
     private var pendingPic = ""
     private val swap = Runnable { backdrop.show(pendingPic) }
 
@@ -88,12 +86,11 @@ class DiscoverActivity : BaseActivity() {
             sort = getString("sort", "hot") ?: "hot"
         }
         for (filter in Filter.values()) pill(filter.pillId).setOnClickListener { openSheet(filter) }
-        findViewById<View>(R.id.btnLists).setOnClickListener { openListsSheet() }
         btnReset.setOnClickListener { resetFilters() }
         renderPills()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() { if (sheetFor != null || sheetListsOpen) closeSheet(null) else finish() }
+            override fun handleOnBackPressed() { if (sheetFor != null) closeSheet(null) else finish() }
         })
         load(reset = true)
     }
@@ -168,7 +165,7 @@ class DiscoverActivity : BaseActivity() {
                 val filtered = type.isNotEmpty() || genre.isNotEmpty() || country.isNotEmpty() || period.isNotEmpty() || sort != "hot"
                 btnReset.visibility = if (filtered) View.VISIBLE else View.GONE
                 clearStage()
-                if (sheetFor == null && !sheetListsOpen && currentFocus == null) {
+                if (sheetFor == null && currentFocus == null) {
                     if (filtered) btnReset.requestFocus() else pill(R.id.fType).requestFocus()
                 }
                 return@launch
@@ -213,12 +210,12 @@ class DiscoverActivity : BaseActivity() {
 
     // ---------------- 选项面板 ----------------
 
-    private fun fillSheetChips(options: List<Pair<String, String>>, current: String, perRow: Int = 6, equalWidth: Boolean = false, onPick: (String) -> Unit): View? {
+    private fun fillSheetChips(options: List<Pair<String, String>>, current: String, onPick: (String) -> Unit): View? {
         val container = findViewById<LinearLayout>(R.id.sheetChips)
         container.removeAllViews()
         val density = resources.displayMetrics.density
         var focus: View? = null
-        options.chunked(perRow).forEachIndexed { rowIndex, rowOptions ->
+        options.chunked(6).forEachIndexed { rowIndex, rowOptions ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 clipChildren = false
@@ -239,11 +236,11 @@ class DiscoverActivity : BaseActivity() {
                     isSelected = value == current
                     setOnClickListener { onPick(value) }
                 }
-                row.addView(chip, LinearLayout.LayoutParams(if (equalWidth) 0 else ViewGroup.LayoutParams.WRAP_CONTENT, (42 * density).toInt(), if (equalWidth) 1f else 0f).apply { if (i > 0) marginStart = (8 * density).toInt() })
+                row.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (42 * density).toInt()).apply { if (i > 0) marginStart = (8 * density).toInt() })
                 Focus.card(chip, 1.06f)
                 if (value == current) focus = chip else if (focus == null) focus = chip
             }
-            container.addView(row, LinearLayout.LayoutParams(if (equalWidth) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (rowIndex > 0) topMargin = (8 * density).toInt() })
+            container.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (rowIndex > 0) topMargin = (8 * density).toInt() })
         }
         return focus
     }
@@ -264,7 +261,6 @@ class DiscoverActivity : BaseActivity() {
             Filter.SORT -> sort
         }
         sheetFor = filter
-        sheetListsOpen = false
         findViewById<TextView>(R.id.sheetTitle).text = filter.title
         val focus = fillSheetChips(options, current) { value -> closeSheet { choose(filter, value) } }
         // 焦点关在面板里：后面的筛选和海报暂时不能选
@@ -273,65 +269,17 @@ class DiscoverActivity : BaseActivity() {
         focus?.requestFocus()
     }
 
-    private fun openListsSheet(offset: Int = 0) {
-        listsJob?.cancel()
-        val pageSize = 12
-        sheetFor = null
-        sheetListsOpen = true
-        findViewById<TextView>(R.id.sheetTitle).text = "片单 · 正在读取…"
-        val container = findViewById<LinearLayout>(R.id.sheetChips)
-        container.removeAllViews()
-        setBehindFocusable(false)
-        sheet.visibility = View.VISIBLE
-        listsJob = lifecycleScope.launch {
-            try {
-                val page = TvApi.library("lists", offset, pageSize)
-                val lists = page.lists
-                if (!sheetListsOpen) return@launch
-                if (lists.isEmpty() && offset == 0) { closeSheet(null); toast("还没有公开片单"); return@launch }
-                findViewById<TextView>(R.id.sheetTitle).text = "片单 · 第 ${offset / pageSize + 1} 页"
-                val bySlug = lists.associateBy { it.slug }
-                val previous = "\u0000previous"
-                val next = "\u0000next"
-                val options = lists.map { it.slug to it.title }.toMutableList()
-                if (offset > 0) options += previous to "上一页"
-                if (page.more && lists.isNotEmpty()) options += next to "下一页"
-                val focus = fillSheetChips(options, "", perRow = 2, equalWidth = true) { slug ->
-                    when (slug) {
-                        previous -> openListsSheet((offset - pageSize).coerceAtLeast(0))
-                        next -> openListsSheet(offset + lists.size)
-                        else -> closeSheet {
-                            bySlug[slug]?.let { startActivity(ListActivity.intent(this@DiscoverActivity, it.slug, it.title)) }
-                        }
-                    }
-                }
-                focus?.requestFocus()
-            } catch (e: SignedOutException) {
-                signedOut()
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                if (sheetListsOpen) { closeSheet(null); toast("读不到片单：${NetError.describe(e).text}") }
-            }
-        }
-    }
-
     private fun closeSheet(then: (() -> Unit)?) {
-        val from = sheetFor
-        val wasLists = sheetListsOpen
-        if (from == null && !wasLists) return
+        val from = sheetFor ?: return
         sheetFor = null
-        sheetListsOpen = false
-        listsJob?.cancel()
-        listsJob = null
         sheet.visibility = View.GONE
         setBehindFocusable(true)
-        if (from != null) pill(from.pillId).requestFocus() else findViewById<View>(R.id.btnLists).requestFocus()
+        pill(from.pillId).requestFocus()
         then?.invoke()
     }
 
     private fun setBehindFocusable(on: Boolean) {
         for (filter in Filter.values()) pill(filter.pillId).isFocusable = on
-        findViewById<View>(R.id.btnLists).isFocusable = on
         btnReset.isFocusable = on
         gridView.descendantFocusability = if (on) ViewGroup.FOCUS_AFTER_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
     }

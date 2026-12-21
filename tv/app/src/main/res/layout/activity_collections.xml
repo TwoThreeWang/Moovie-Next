@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:orientation="vertical"
+    android:clipChildren="false"
+    android:paddingTop="@dimen/safe_y">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="36dp"
+        android:layout_marginStart="@dimen/safe_x"
+        android:layout_marginEnd="@dimen/safe_x"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+        <TextView style="@style/Text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="片单广场" android:textSize="24sp" android:textStyle="bold" />
+        <TextView android:id="@+id/sortNew" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="32dp" android:layout_marginStart="24dp" android:minHeight="32dp" android:nextFocusLeft="@id/sortNew" android:nextFocusRight="@id/sortHot" android:text="最新发布" />
+        <TextView android:id="@+id/sortHot" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="32dp" android:layout_marginStart="8dp" android:minHeight="32dp" android:nextFocusLeft="@id/sortNew" android:nextFocusRight="@id/sortHot" android:text="近 7 天热门" />
+        <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+        <TextView android:id="@+id/clock" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="14sp" />
+    </LinearLayout>
+
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="12dp" android:clipChildren="false">
+        <androidx.leanback.widget.VerticalGridView
+            android:id="@+id/grid"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:clipChildren="false"
+            android:paddingStart="@dimen/safe_x"
+            android:paddingEnd="@dimen/safe_x"
+            android:paddingTop="8dp"
+            android:paddingBottom="@dimen/safe_y"
+            app:focusOutFront="true"
+            app:focusOutEnd="false" />
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:orientation="vertical" android:gravity="center">
+            <TextView android:id="@+id/status" style="@style/Text.Dim" android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center" android:visibility="gone" />
+            <TextView android:id="@+id/btnRetry" style="@style/Pill" android:layout_width="wrap_content" android:layout_height="36dp" android:layout_marginTop="12dp" android:text="重试" android:visibility="gone" />
+        </LinearLayout>
+        <ProgressBar android:id="@+id/loading" android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center" android:indeterminateTint="#FFFFFFFF" android:visibility="gone" />
+    </FrameLayout>
+</LinearLayout>

@@ -19,8 +19,18 @@
 <div class="rail rail-banner">{{range .Collections}}{{template "collection_card" .}}{{end}}</div></section>{{end}}
 
 {{define "collection_card"}}<a class="card card-banner" href="/list/{{.Slug}}">
-<div class="card-art"><div class="covers">{{with .CoverImage}}<img class="cover-composite" src="{{.}}" data-cover="1" width="840" height="400" loading="lazy" decoding="async" alt=""><template>{{template "cover_tiles" $.Covers}}</template>{{else}}{{template "cover_tiles" .Covers}}{{end}}</div>
+<div class="card-art">{{template "collection_covers" .}}
 <div class="card-over"><span class="card-title">{{.Title}}</span><span class="card-meta">{{.Count}} 部 · {{.AuthorName}}{{if .Description}} · {{truncate .Description 28}}{{end}}</span></div></div></a>{{end}}
+
+{{define "collection_gallery_card"}}<a class="card collection-gallery-card" href="/list/{{.Slug}}">
+<div class="card-art">{{template "collection_covers" .}}</div>
+<div class="collection-gallery-info">
+<span class="card-title">{{.Title}}</span>
+<span class="card-meta">{{.Count}} 部 · {{.AuthorName}}</span>
+{{if .Description}}<p class="collection-gallery-description">{{.Description}}</p>{{end}}
+</div></a>{{end}}
+
+{{define "collection_covers"}}<div class="covers">{{with .CoverImage}}<img class="cover-composite" src="{{.}}" data-cover="1" width="840" height="400" loading="lazy" decoding="async" alt=""><template>{{template "cover_tiles" $.Covers}}</template>{{else}}{{template "cover_tiles" .Covers}}{{end}}</div>{{end}}
 
 {{define "grid_cards"}}{{range .Cards}}{{template "card" .}}{{end}}{{if .More}}<nav class="pager grid-more" aria-label="作品分页" data-lazy hx-get="{{.More}}" hx-trigger="near once" hx-swap="outerHTML"><a class="btn btn-glass" href="{{.Next}}" rel="next" data-no-prerender>下一页</a></nav>{{end}}{{end}}
 
