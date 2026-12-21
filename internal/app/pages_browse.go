@@ -31,6 +31,10 @@ func (a *App) publicRoutes(r gin.IRouter) {
 			"SEO": seo})
 	})
 	r.GET("/changelog", a.changelogPage)
+	r.GET("/support-site", allowExoclickAds, func(c *gin.Context) {
+		a.render.Page(c, http.StatusOK, "support_site.html", gin.H{"Title": "支持本站", "Nav": "me", "Bare": auth.Current(c) == nil,
+			"Scripts": []string{"pages/support-site.js"}, "SEO": a.pageSEO("/support-site", "将本站加入广告屏蔽工具的白名单，支持影牛继续免费运营。")})
+	})
 	for slug := range docs {
 		r.GET("/"+slug, a.docPage(slug))
 	}

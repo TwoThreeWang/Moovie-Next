@@ -6,6 +6,7 @@ import { flushPositions } from './core/history.js';
 import * as install from './core/install.js';
 import { detectPlatform, isStandalone } from './lib/platform.js';
 import { collapseEpisodes } from './core/episodes.js';
+import { AD_PROVIDER_URL, initSupportNotice, isAdProviderStub } from './core/site-support.js';
 
 const d = document;
 const fine = matchMedia('(hover: hover) and (pointer: fine)');
@@ -490,6 +491,7 @@ for (const img of $$('.side-pick img')) if (img.complete && !img.naturalWidth) h
 // ExoClick 的官方异步标签：页面真正打开且广告位可见时请求一次。
 const banner = $('.side-pick-exoclick');
 if (banner) {
+  try { initSupportNotice(banner); } catch { /* 运营提醒失败不影响广告及页面功能 */ }
   const content = $('.side-pick-banner', banner);
   const fitBanner = () => {
     content.style.transform = `scale(${Math.min(1, banner.clientWidth / 300)})`;
@@ -503,7 +505,13 @@ if (banner) {
     fitBanner();
     const script = d.createElement('script');
     script.async = true;
-    script.src = 'https://a.magsrv.com/ad-provider.js';
+    script.src = AD_PROVIDER_URL;
+    script.addEventListener('load', () => {
+      if (isAdProviderStub()) banner.dataset.adState = 'stub';
+    }, { once: true });
+    script.addEventListener('error', () => {
+      banner.dataset.adState = 'error';
+    }, { once: true });
     (window.AdProvider = window.AdProvider || []).push({ serve: {} });
     d.head.append(script);
     return true;

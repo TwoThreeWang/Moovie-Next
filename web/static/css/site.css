@@ -804,6 +804,25 @@ main:not(.narrow, .detail) .comments { max-width: none; }
 .side-pick > a .side-pick-text { color: var(--text); }
 .side-pick-mark { position: absolute; top: 4px; right: 4px; padding: 1px 5px; border-radius: 4px; font-size: 10px; line-height: 1.4; background: rgba(0, 0, 0, .55); color: rgba(255, 255, 255, .78); pointer-events: none; }
 @media (hover: hover) and (pointer: fine) { .side-pick > a:hover .side-pick-text { color: var(--text); background: var(--surface-2); } }
+
+/* 支持本站的轻量提示，和导航、详情页播放按钮保持安全间距。 */
+.support-float {
+  position: fixed; z-index: 60; right: max(14px, env(safe-area-inset-right)); bottom: calc(var(--nav-bottom) + 14px);
+  width: min(350px, calc(100vw - max(14px, env(safe-area-inset-left)) - max(14px, env(safe-area-inset-right)))); padding: 16px; border: 1px solid var(--line); border-radius: var(--r-m);
+  background: var(--surface); box-shadow: 0 12px 40px rgba(0, 0, 0, .45); display: grid; gap: 12px;
+}
+.support-float h2 { font-size: 16px; font-weight: 700; }
+.support-float p { margin-top: 6px; color: var(--text-2); font-size: 13px; line-height: 1.6; }
+.support-float-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.support-float-actions .btn { height: 34px; padding: 0 12px; font-size: 13px; }
+.support-never { color: var(--text-2); font-size: 12px; margin-left: auto; }
+body:has(.d-bar.show) .support-float { bottom: calc(var(--nav-bottom) + 80px); }
+body:has(.support-float:not([hidden])) .to-top { visibility: hidden; }
+.support-guide .support-domain { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.support-guide .support-domain input { flex: 1; min-width: 0; color: var(--text); }
+.support-guide .support-tools { display: grid; gap: 12px; list-style: none; margin: 0; }
+.support-guide .support-tools li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.support-guide .support-tools p { margin: 3px 0; }
 /* 电视版下载区的 SHA-256 很长：允许在任意位置换行，手机上不撑出横向滚动 */
 .tv-download .key { display: inline; white-space: normal; word-break: break-all; }
 

@@ -1,0 +1,16 @@
+{{define "content"}}<main class="doc support-guide">
+{{if .Bare}}<a class="nav-brand" href="/"><img class="brand-icon" src="/static/img/apple-touch-icon.png" width="40" height="40" alt=""><span class="brand-t">{{.Site}}</span></a>{{end}}
+<header><h1 class="page-title">支持影牛</h1><p class="lead">感谢你愿意支持本站继续免费运营。影牛仅放置少量图片、文字及横幅广告，用于分担服务器和带宽费用。</p></header>
+<section><h2>将本站加入白名单</h2><p>打开常用的广告屏蔽工具，只对当前网站设置白名单即可。其他网站仍按原来的规则进行过滤。</p>
+<div class="support-domain form"><input id="support-host" type="text" readonly aria-label="当前站点域名"><button class="btn btn-glass" id="support-copy" type="button">复制域名</button></div>
+<ul class="support-tools">
+<li><b>uBlock Origin</b><p>打开浏览器工具栏的扩展，点击大电源按钮，为当前站点停用过滤，再刷新页面。</p><a class="link" href="https://github.com/gorhill/uBlock/wiki/quick-guide%3A-popup-user-interface" target="_blank" rel="noopener noreferrer">官方说明</a></li>
+<li><b>uBlock Origin Lite</b><p>点击扩展图标，将当前网站的过滤模式切换为「无过滤（No filtering）」。</p><a class="link" href="https://github.com/uBlockOrigin/uBOL-home/wiki/Dashboard%3A-Develop" target="_blank" rel="noopener noreferrer">官方说明</a></li>
+<li><b>AdBlock</b><p>打开扩展菜单，选择在此站点暂停拦截；如需长期允许，可在设置中将本站添加到允许列表。</p><a class="link" href="https://helpcenter.getadblock.com/adblock-help-center/what-do-i-do-if-a-site-forces-me-to-disable-adblock" target="_blank" rel="noopener noreferrer">官方说明</a></li>
+<li><b>Adblock Plus</b><p>点击扩展图标，打开设置里的允许列表（Allowlisted websites），添加当前站点域名。</p><a class="link" href="https://help.adblockplus.org/adblock-plus-help-center/add-a-website-to-the-allowlist" target="_blank" rel="noopener noreferrer">官方说明</a></li>
+<li><b>AdGuard</b><p>打开 AdGuard 扩展设置，在允许列表（Allowlist）中添加当前站点域名。</p><a class="link" href="https://kb.adguard.com/kb/adguard-browser-extension/features/filters/#allowlist" target="_blank" rel="noopener noreferrer">官方说明</a></li>
+<li><b>Safari 内容拦截器</b><p>在 Mac 的 Safari 中打开当前网站的设置，关闭此网站的内容拦截器。</p><a class="link" href="https://support.apple.com/en-ie/guide/safari/ibrw7f78f7fe/mac" target="_blank" rel="noopener noreferrer">官方说明</a></li>
+</ul></section>
+<section><h2>设置好了吗？</h2><p>完成设置后可以重新检测，也可以直接返回影牛继续使用。</p><div class="form-actions"><button class="btn btn-primary" id="support-check" type="button">我已设置，重新检测</button><a class="btn btn-glass" href="/about">了解本站广告</a></div><p id="support-result" class="hint" role="status" aria-live="polite"></p></section>
+{{template "footer" .}}
+</main>{{end}}

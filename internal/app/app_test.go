@@ -351,6 +351,7 @@ func TestAllPagesRender(t *testing.T) {
 		"/play/" + itoa(show) + "?s=2&e=2":    {"雾港 第二季", `data-episode="2"`, "来源", "弹幕"},
 		"/play/local":                         {`data-local="1"`, "这部作品不在作品库里"},
 		"/changelog":                          {"更新记录", "热搜榜"},
+		"/support-site":                       {"支持影牛", "白名单", "我已设置，重新检测", "AdGuard"},
 		"/me":                                 {"evan", "观看历史", "想看", "看过", "管理后台", "观影报告"},
 		"/me/wish":                            {"雾港 第二季"},
 		"/me/watched":                         {"回声", "★★★★★"},
@@ -915,6 +916,7 @@ func TestPublicPages(t *testing.T) {
 		"/discover":                              {"雾港 第二季", `rel="canonical"`},
 		"/discover/tv":                           {"雾港 第二季"},
 		"/search":                                {"大家都在看"},
+		"/support-site":                          {"支持影牛", "白名单", "我已设置，重新检测", "uBlock Origin"},
 		"/trends":                                {"热搜榜", "还没有足够的搜索"},
 		"/list":                                  {"片单"},
 		"/cinema":                                {"影院"},
@@ -1770,6 +1772,9 @@ func TestSideAds(t *testing.T) {
 		if csp := page.header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self' https://a.magsrv.com") || !strings.Contains(csp, "frame-src 'self' https:") || strings.Contains(csp, "unsafe-eval") {
 			t.Errorf("%s 的 CSP 应允许广告脚本和素材且保持站内脚本限制: %s", path, csp)
 		}
+	}
+	if csp := s.get("/support-site").header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self' https://a.magsrv.com") {
+		t.Errorf("/support-site 的 CSP 应允许加载广告脚本用于重新检测: %s", csp)
 	}
 	for _, path := range []string{"/", "/settings", "/m3u8"} {
 		page := s.get(path)
