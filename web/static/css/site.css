@@ -158,6 +158,15 @@ body:not(:has(main.detail, main.pl, .hero)) { background-image: var(--glow); bac
 .auth .brand-t, .message .brand-t, .doc .brand-t, .landing-top .brand-t { display: inline; }
 .auth-card { width: min(400px, calc(100vw - 32px)); padding: 28px; border-radius: var(--r-l); background: var(--surface); text-align: left; }
 .auth-card h1 { font-size: 26px; letter-spacing: -.02em; }
+.auth-methods { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.auth-methods .active { background:var(--surface-2); color:var(--text); }
+.wechat-panel { text-align:center; }
+.wechat-qr { width:196px; height:196px; border-radius:12px; background:#fff; padding:8px; margin:0 auto; }
+.wechat-qr img { width:180px; height:180px; object-fit:contain; }
+.wechat-code { font-size:32px; font-weight:700; letter-spacing:.22em; font-variant-numeric:tabular-nums; }
+.wechat-success { display:flex; align-items:center; justify-content:center; gap:7px; color:var(--ok); font-weight:600; padding:8px 0; }
+.wechat-success .i { width:20px; height:20px; }
+[data-wechat] [hidden] { display:none !important; }
 .auth-card .flash { margin: 0; }
 .auth-card .hint { overflow-wrap: anywhere; }
 .password-label { display: flex; justify-content: space-between; align-items: center; margin-bottom: -8px; }

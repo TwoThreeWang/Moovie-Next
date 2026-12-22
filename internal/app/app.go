@@ -451,6 +451,7 @@ func (a *App) Router() http.Handler {
 	accounts := auth.NewHandler(a.Users, a.Sessions, a.render)
 	accounts.PoW, accounts.Mail = a.pow, a.Mail
 	accounts.Secret, accounts.SiteURL, accounts.SiteName = []byte(a.Config.AppSecret), a.Config.SiteURL, a.Config.SiteName
+	accounts.ConfigureWechat(a.Config.WechatURL, a.Config.WechatAPIKey)
 	accounts.Register(site)
 	a.accounts = accounts
 	site.GET("/media-img/:id", a.sidePickImage)

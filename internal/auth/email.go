@@ -318,10 +318,12 @@ func (h *Handler) confirmEmail(c *gin.Context) {
 		return
 	}
 	// 通知旧邮箱，万一不是本人操作还能发现。发不出去不影响结果。
-	_ = h.Mail.Send(ctx, mail.Message{To: old, Kind: "email-changed", Security: true, Subject: h.SiteName + "：登录邮箱已修改",
-		Title:  "登录邮箱已修改",
-		Text:   "你在" + h.SiteName + "的账号「" + user.Username + "」的登录邮箱已经改为 " + maskEmail(email) + "。\n\n如果不是你本人操作，请尽快联系我们。",
-		Button: mail.Button{Label: "联系我们", URL: h.SiteURL + "/feedback"}})
+	if old != "" {
+		_ = h.Mail.Send(ctx, mail.Message{To: old, Kind: "email-changed", Security: true, Subject: h.SiteName + "：登录邮箱已修改",
+			Title:  "登录邮箱已修改",
+			Text:   "你在" + h.SiteName + "的账号「" + user.Username + "」的登录邮箱已经改为 " + maskEmail(email) + "。\n\n如果不是你本人操作，请尽快联系我们。",
+			Button: mail.Button{Label: "联系我们", URL: h.SiteURL + "/feedback"}})
+	}
 	h.message(c, http.StatusOK, "邮箱已修改", "以后请用 "+email+" 登录。", "/settings#account", "回到设置")
 }
 

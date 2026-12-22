@@ -31,6 +31,7 @@ type Handler struct {
 	login    *httpx.Limiter
 	signup   *httpx.Limiter
 	mailIP   *httpx.Limiter
+	wechat   *wechatLogin
 	// PoW 是登录、注册表单的人机校验；为 nil 时不校验（测试用）。
 	PoW *pow.Issuer
 	// Mail 发注册验证码、重置链接和确认新邮箱的邮件；为 nil 时这些功能不可用。
@@ -66,6 +67,7 @@ func NewHandler(users *Store, sessions *Sessions, render PageRenderer) *Handler 
 
 // Register 挂载路由。
 func (h *Handler) Register(router gin.IRouter) {
+	h.registerWechat(router)
 	router.GET("/auth/login", h.loginPage)
 	router.POST("/auth/login", httpx.RateLimit(h.login), h.loginSubmit)
 	router.GET("/auth/register", h.registerPage)
@@ -139,6 +141,7 @@ func (h *Handler) loginSubmit(c *gin.Context) {
 		return
 	}
 	h.sessions.SignIn(c, user)
+	h.trustWechatBrowser(c, user)
 	c.Redirect(http.StatusSeeOther, redirect)
 }
 
@@ -164,6 +167,7 @@ func (h *Handler) loginJSON(c *gin.Context, email, password, redirect string) {
 		return
 	}
 	h.sessions.SignIn(c, user)
+	h.trustWechatBrowser(c, user)
 	c.JSON(http.StatusOK, gin.H{"redirect": redirect, "user_id": user.ID})
 }
 
@@ -273,6 +277,7 @@ func (h *Handler) updatePassword(c *gin.Context) {
 	// 其他设备的登录已经失效，当前设备换一张新凭证继续用。
 	user.SessionEpoch = epoch
 	h.sessions.SignIn(c, user)
+	h.trustWechatBrowser(c, user)
 	if wantsJSON(c) {
 		c.JSON(http.StatusOK, gin.H{"redirect": "/settings?saved=account#account", "keyring_version": version})
 		return
@@ -368,6 +373,7 @@ func (h *Handler) updateAdSkip(c *gin.Context) {
 // page 渲染登录、注册这类页面：不显示导航栏，专心完成一件事。
 func (h *Handler) page(c *gin.Context, status int, name string, data gin.H) {
 	data["Bare"] = true
+	data["Wechat"] = h.WechatEnabled()
 	h.render.Page(c, status, name, data)
 }
 

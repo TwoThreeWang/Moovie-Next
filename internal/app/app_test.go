@@ -1562,6 +1562,7 @@ func TestCopyrightContact(t *testing.T) {
 			}
 		}
 	}
+	mustContain(t, changelog, "v5.8.0", "微信扫码登录与注册", "已有账号绑定微信", "微信找回密码", "新设备密码验证")
 	mustContain(t, changelog, "v5.7.1", "电视版独立片单广场", "网页片单广场改版", "返回片单恢复焦点", "片单翻页失败后继续浏览")
 	mustContain(t, changelog, "v5.7.0", "2026-12-21", "按地区和年代找片", "电视上的个人片库", "电视首页直接续播", "断网时保留观看进度", "广告图片素材库")
 	mustContain(t, changelog, "v5.6.6", "播放流畅时不打扰", "换线提示保留 15 秒", "电视搜索结果显示片名", "长剧保留备用线路")

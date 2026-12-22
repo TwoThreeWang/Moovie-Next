@@ -3,7 +3,7 @@ import * as idb from './idb.js';
 import { api, userKey } from './api.js';
 import { getMasterKey, setMasterKey, ensureMasterKey } from './keys.js';
 import * as sources from './sources.js';
-import { requireCrypto, deriveWrapKey, wrapKeyring, unwrapKeyring, toBase64, fromBase64, KEYRING_ITERATIONS } from '../lib/vault.js';
+import { requireCrypto, deriveWrapKey, wrapKeyring, unwrapKeyring, toBase64, fromBase64, validMasterKey, KEYRING_ITERATIONS } from '../lib/vault.js';
 
 const LOCAL = () => userKey('keyring');
 
@@ -105,17 +105,22 @@ async function adoptKey(key) {
   }
 }
 
-async function adoptSubscription(url, explicit) {
-  const current = (await sources.getSubscription())?.url ?? '';
+async function adoptSubscription(url, explicit, keyOf = userKey, deferFetch = false) {
+  const current = (await sources.getSubscription(keyOf))?.url ?? '';
   if (url === current) return;
   // 旧版本可能只保存过本地订阅；远端从未配置的空值不能抹掉这份数据。
   if (!url && !explicit && current) return true;
-  if (!url) { await sources.clearSubscription(); return; }
+  if (!url) { await sources.clearSubscription(keyOf); return; }
+  if (deferFetch) {
+    // 此时还没有正式会话，先保存已解密的订阅地址，登录后的后台刷新会读取订阅。
+    await sources.saveSubscription({ url, sources: [], errors: ['订阅地址已同步，登录后将自动读取。'], fetchedAt: 0 }, keyOf);
+    return;
+  }
   try {
-    await sources.setSubscription(url);
+    await sources.setSubscription(url, keyOf);
   } catch {
     // 账号地址已经同步；源站暂时打不开时也保存地址，并在设置页显示读取失败。
-    await sources.saveSubscription({ url, sources: [], errors: ['订阅地址已同步，但暂时读取失败，请点击“重新读取”。'], fetchedAt: 0 });
+    await sources.saveSubscription({ url, sources: [], errors: ['订阅地址已同步，但暂时读取失败，请点击“重新读取”。'], fetchedAt: 0 }, keyOf);
   }
 }
 
@@ -245,3 +250,44 @@ export const syncKeyring = () => serial(async () => {
   await idb.set('kv', checkedKey, Date.now());
   return remote.version !== local.version;
 });
+
+/** 微信验证后，确认这一个浏览器曾保存有效的解密密钥。 */
+export async function hasWechatKey(userID, salt) {
+  const local = await idb.get('kv', `u${userID}:keyring`);
+  return !!(salt && local?.wrapKey && local.salt === salt);
+}
+
+/** 正式登录前，用微信授权返回的密文恢复指定账号的本机数据。 */
+export const restoreWechatKeyring = (userID, remote) => serial(async () => {
+  requireCrypto();
+  const keyOf = (name) => `u${userID}:${name}`;
+  const local = await idb.get('kv', keyOf('keyring'));
+  if (!remote || !Number.isSafeInteger(remote.version) || remote.version < 1 ||
+      !local?.wrapKey || local.salt !== remote.salt || local.version > remote.version) throw new Error('账号加密密钥已变化，请重新输入密码。');
+  let payload;
+  try { payload = await unwrapKeyring(local.wrapKey, fromBase64(remote.blob)); }
+  catch { throw new Error('本机密钥无法解密账号数据，请重新输入密码。'); }
+  const master = await idb.get('kv', keyOf('masterKey'));
+  // 主密钥真正发生变化时，需要登录后迁移旧观看记录，交给原来的密码登录流程。
+  if (!validMasterKey(payload.key) || (validMasterKey(master) && master !== payload.key)) throw new Error('账号加密密钥已变化，请重新输入密码。');
+  const keptLocal = !!(await adoptSubscription(payload.sub ?? '', payload.subSet, keyOf, true));
+  await idb.updateKV([keyOf('keyring'), keyOf('masterKey')], (current, currentMaster) => {
+    if (!current?.wrapKey || current.salt !== remote.salt || current.version > remote.version || (validMasterKey(currentMaster) && currentMaster !== payload.key)) {
+      throw new Error('账号本机配置已变化，请重新输入密码。');
+    }
+    return {
+      [keyOf('masterKey')]: payload.key,
+      [keyOf('keyring')]: { ...local, version: remote.version, subscriptionPending: keptLocal },
+    };
+  });
+  return keptLocal ? 'local-only' : 'synced';
+});
+
+/** 在原设备重置密码时，由原来保存的密钥重新加密，服务端原子更新密码和密文。 */
+export async function prepareWechatReset(userID, remote, password) {
+  const cached = await idb.get('kv', `u${userID}:keyring`);
+  if (!cached?.wrapKey || cached.salt !== remote.salt) throw new Error('请在原设备上恢复加密数据。');
+  const payload = await unwrapKeyring(cached.wrapKey, fromBase64(remote.blob));
+  const local = await newWrapping(password);
+  return { salt: local.salt, iterations: local.iterations, blob: toBase64(await wrapKeyring(local.wrapKey, payload)), base: remote.version };
+}

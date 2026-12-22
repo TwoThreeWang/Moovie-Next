@@ -27,7 +27,7 @@ func (m *migrator) migrateUsers() error {
 	stats := m.report.table("users")
 	// 先记下新库里已有的账号：ID 归谁、邮箱和用户名被谁占了。这些冲突都在排进批次之前判断掉。
 	idEmail, emailOwner, nameOwner := map[int64]string{}, map[string]int64{}, map[string]int64{}
-	rows, err := m.tx.Query(m.ctx, `SELECT id, email, username FROM users`)
+	rows, err := m.tx.Query(m.ctx, `SELECT id, COALESCE(email, ''), username FROM users`)
 	if err != nil {
 		return err
 	}
@@ -39,7 +39,10 @@ func (m *migrator) migrateUsers() error {
 			return err
 		}
 		email = strings.ToLower(email)
-		idEmail[id], emailOwner[email], nameOwner[username] = email, id, id
+		idEmail[id], nameOwner[username] = email, id
+		if email != "" {
+			emailOwner[email] = id
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

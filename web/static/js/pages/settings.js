@@ -227,3 +227,15 @@ customAvatar?.addEventListener('focus', () => { if (customAvatar.value) customRa
 if (document.documentElement?.dataset?.moovieExt) {
   for (const hint of document.querySelectorAll('[data-ext-installed]')) hint.hidden = false;
 }
+
+document.querySelector('[data-wechat-unbind]')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const error = form.querySelector('[data-wechat-unbind-error]');
+  try {
+    const response = await fetch(form.action, { method: 'POST', body: new FormData(form), credentials: 'same-origin', headers: { Accept: 'application/json' } });
+    if (response.redirected) { location.href = response.url; return; }
+    const result = await response.json();
+    error.textContent = result.error || '解除绑定失败，请重试。';
+  } catch { error.textContent = '网络连接失败，请重试。'; }
+});

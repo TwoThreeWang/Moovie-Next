@@ -3,7 +3,7 @@
 <form class="form auth-card" method="post" action="/auth/forgot" data-pow>
 {{if .PoW}}<input type="hidden" name="pow_token" value="{{.PoW}}" autocomplete="off"><input type="hidden" name="pow_nonce" value="" autocomplete="off">
 <noscript><p class="flash error">需要开启 JavaScript（用于安全校验）。</p></noscript>{{end}}
-<h1>找回密码</h1>
+<h1>找回密码</h1>{{if .Wechat}}<a class="btn btn-glass" href="/auth/wechat?purpose=reset">通过已绑定的微信重置密码</a>{{end}}
 {{if .Error}}<p class="flash error" role="alert">{{.Error}}</p>{{end}}
 <input type="hidden" name="_csrf" value="{{.CSRF}}">
 <label>注册时用的邮箱<input type="email" name="email" value="{{.Email}}" autocomplete="email" inputmode="email" required autofocus><small>我们会发一个链接，点开后设置新密码。</small></label>

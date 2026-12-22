@@ -79,7 +79,7 @@ async function direct(url, { signal, timeout, fresh = false }) {
 // ---------- 订阅 ----------
 
 /** 读取本地保存的订阅：{ url, sources, errors, fetchedAt } 或 null。 */
-export const getSubscription = () => idb.get('kv', userKey('subscription'));
+export const getSubscription = (keyOf = userKey) => idb.get('kv', keyOf('subscription'));
 
 function subscriptionSig(list) {
   const text = list.map((s) => `${s.key}\0${s.api}`).sort().join('\n');
@@ -121,8 +121,8 @@ export async function getSources({ bypassCooldown = false } = {}) {
 /**
  * 保存订阅地址并读取一次。返回订阅状态；地址不对或读取失败时抛错（error.message 可以直接给用户看）。
  */
-export async function setSubscription(url) {
-  return saveSubscription(await readSubscription(url));
+export async function setSubscription(url, keyOf = userKey) {
+  return saveSubscription(await readSubscription(url), keyOf);
 }
 
 /** 读取并校验候选订阅，不改动本机已经生效的配置。 */
@@ -145,8 +145,8 @@ async function readCheckedSubscription(url, { fresh = false } = {}) {
 }
 
 /** 账号保存确认后，或同步账号配置时，才让候选配置在本机生效。 */
-export async function saveSubscription(subscription) {
-  const subKey = userKey('subscription'), healthStoreKey = userKey('health');
+export async function saveSubscription(subscription, keyOf = userKey) {
+  const subKey = keyOf('subscription'), healthStoreKey = keyOf('health');
   let previous;
   await idb.updateKV([subKey, healthStoreKey], (saved, health) => {
     previous = saved;
@@ -162,7 +162,7 @@ export async function saveSubscription(subscription) {
   globalThis.dispatchEvent?.(new CustomEvent('moovie:subscription-change'));
   const alive = new Set(subscription.sources.map((s) => s.key));
   if (previous?.sources.some((s) => !alive.has(s.key))) {
-    for (const { key, value } of await idb.entries('kv', userKey('last:'))) {
+    for (const { key, value } of await idb.entries('kv', keyOf('last:'))) {
       if (!alive.has(value?.source)) await idb.del('kv', key);
     }
   }
@@ -181,11 +181,11 @@ export async function refreshSubscription({ force = false } = {}) {
 }
 
 /** 清除订阅和所有相关的本地缓存。 */
-export async function clearSubscription() {
-  const changes = { [userKey('subscription')]: undefined, [userKey('health')]: undefined, [userKey('probeOffset')]: undefined };
+export async function clearSubscription(keyOf = userKey) {
+  const changes = { [keyOf('subscription')]: undefined, [keyOf('health')]: undefined, [keyOf('probeOffset')]: undefined };
   await idb.updateKV([], () => changes);
-  for (const { key } of await idb.entries('kv', userKey('last:'))) await idb.del('kv', key);
-  for (const prefix of ['m:', 'm2:']) for (const { key } of await idb.entries('cache', userKey(prefix))) await idb.del('cache', key);
+  for (const { key } of await idb.entries('kv', keyOf('last:'))) await idb.del('kv', key);
+  for (const prefix of ['m:', 'm2:']) for (const { key } of await idb.entries('cache', keyOf(prefix))) await idb.del('cache', key);
   globalThis.dispatchEvent?.(new CustomEvent('moovie:subscription-change'));
 }
 

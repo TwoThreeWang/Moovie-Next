@@ -75,14 +75,18 @@
 
 <section class="card-panel" id="account">
 <h2>账号</h2>
+{{if .WechatNotice}}<p class="wechat-success" role="status"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>{{.WechatNotice}}</p>{{end}}
 <form class="form" method="post" action="/settings/avatar"><input type="hidden" name="_csrf" value="{{.CSRF}}">
 <fieldset class="avatars"><legend>头像</legend>{{range .Avatars}}<label><input type="radio" name="avatar" value="{{.}}"{{if eq $.User.Avatar .}} checked{{end}}><span class="avatar avatar-emoji">{{.}}</span></label>{{end}}<label class="avatar-custom"><input type="radio" name="avatar" value="{{.CustomAvatar}}" id="avatar-custom-radio"{{if .CustomAvatar}} checked{{end}}><input class="avatar avatar-emoji" id="avatar-custom" value="{{.CustomAvatar}}" placeholder="+" maxlength="16" autocomplete="off" aria-label="自定义头像：输入一个 emoji"></label></fieldset>
 <p class="hint">最后一格可以输入任意一个 emoji。</p>
 <div class="form-actions"><button class="btn btn-glass">更换头像</button></div></form>
 <form class="form" method="post" action="/settings/username"><input type="hidden" name="_csrf" value="{{.CSRF}}">
 <label>用户名<input name="username" value="{{.User.Username}}" minlength="2" maxlength="20" required></label><div class="form-actions"><button class="btn btn-glass">修改用户名</button></div></form>
+{{if .Wechat}}<div class="form"><h3>微信账号 {{if .User.OpenID}}<span class="hint">已绑定</span>{{end}}</h3>
+{{if .User.OpenID}}<p class="hint">可以使用微信登录当前账号。</p>{{if .User.Email}}<form class="form" method="post" action="/settings/wechat/unbind" data-wechat-unbind><input type="hidden" name="_csrf" value="{{.CSRF}}"><label>确认账号密码<input name="password" type="password" autocomplete="current-password" required></label><div class="form-actions"><button class="btn btn-glass">解除微信绑定</button></div><p class="hint" data-wechat-unbind-error role="alert"></p></form>{{else}}<p class="hint">补充并验证邮箱后，可以解除微信绑定。</p>{{end}}
+{{else}}<p class="hint">绑定微信后，即可通过微信快速登录当前账号。</p><div class="form-actions"><a class="btn btn-glass" href="/auth/wechat?purpose=bind">绑定微信</a></div>{{end}}</div>{{end}}
 <form class="form" method="post" action="/settings/email"><input type="hidden" name="_csrf" value="{{.CSRF}}">
-<label>邮箱<input type="email" name="email" value="{{.User.Email}}" inputmode="email" required></label><p class="hint">会给新邮箱发一封确认邮件，点开链接后才生效。</p><div class="form-actions"><button class="btn btn-glass">修改邮箱</button></div></form>
+<label>邮箱<input type="email" name="email" value="{{.User.Email}}" inputmode="email" required></label><p class="hint">会给新邮箱发一封确认邮件，点开链接后才生效。</p><div class="form-actions"><button class="btn btn-glass">{{if .User.Email}}修改邮箱{{else}}绑定邮箱{{end}}</button></div></form>
 <form class="form" method="post" action="/settings/password"><input type="hidden" name="_csrf" value="{{.CSRF}}">
 <label>当前密码<input type="password" name="current" autocomplete="current-password" required><small>忘了可以<a href="/auth/forgot?email={{.User.Email}}">重置</a>。</small></label>
 <label>新密码<input type="password" name="password" minlength="8" autocomplete="new-password" required></label>

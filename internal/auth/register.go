@@ -180,6 +180,7 @@ func (h *Handler) registerVerify(c *gin.Context) {
 		return
 	}
 	h.sessions.SignIn(c, user)
+	h.trustWechatBrowser(c, user)
 	if wantsJSON(c) {
 		c.JSON(http.StatusOK, gin.H{"redirect": redirect, "user_id": user.ID})
 		return

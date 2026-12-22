@@ -205,3 +205,37 @@ test('本机已有订阅时不用示例订阅覆盖', async () => {
   await keyring.afterLogin(password);
   assert.equal((await body()).sub, second);
 });
+
+test('微信免密恢复必须有匹配本机密钥，实际解密服务器密文', async () => {
+  await freshLogin(); await keyring.saveSubscriptionToAccount(first);
+  assert.equal(await keyring.hasWechatKey(1, remote.salt), true);
+  assert.equal(await keyring.hasWechatKey(2, remote.salt), false);
+  // 微信授权完成时浏览器尚未登录，恢复也不能访问登录后的钥匙圈接口。
+  document.body.dataset.user = '';
+  getFailure = true;
+  assert.equal(await keyring.restoreWechatKeyring(1, remote), 'synced');
+  assert.equal(document.body.dataset.user, '');
+  assert.equal(await sources.getSubscription(), undefined);
+  document.body.dataset.user = '1';
+  getFailure = false;
+  assert.equal((await sources.getSubscription()).url, first);
+  await resetLocal();
+  assert.equal(await keyring.hasWechatKey(1, remote.salt), false);
+  await assert.rejects(keyring.restoreWechatKeyring(1, remote), /输入密码/);
+  await keyring.afterLogin(password);
+  assert.equal((await sources.getSubscription()).url, first);
+});
+
+test('微信重置密码用原设备密钥重新加密，新的密码仍能还原所有数据', async () => {
+  await freshLogin(); await keyring.saveSubscriptionToAccount(first);
+  const original = await body(), priorRemote = { ...remote };
+  const next = await keyring.prepareWechatReset(1, priorRemote, 'new-password-123');
+  assert.equal(next.base, priorRemote.version);
+  assert.deepEqual(remote, priorRemote);
+  assert.deepEqual(await unwrapKeyring(await deriveWrapKey('new-password-123', fromBase64(next.salt), next.iterations), fromBase64(next.blob)), original);
+  await assert.rejects(keyring.prepareWechatReset(2, priorRemote, 'new-password-123'), /原设备/);
+  remote = { salt: next.salt, iterations: next.iterations, blob: next.blob, version: priorRemote.version + 1 };
+  await resetLocal();
+  assert.equal(await keyring.afterLogin('new-password-123'), 'synced');
+  assert.equal((await sources.getSubscription()).url, first);
+});

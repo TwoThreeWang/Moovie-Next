@@ -16,6 +16,7 @@ import (
 type User struct {
 	ID            int64
 	Email         string
+	OpenID        string `json:"-"`
 	Username      string
 	PasswordHash  string
 	Role          string
@@ -79,12 +80,12 @@ type Store struct{ db db.Querier }
 // NewStore 创建 Store。
 func NewStore(q db.Querier) *Store { return &Store{db: q} }
 
-const userColumns = `id, email, username, password_hash, role, avatar, is_public, douban_user_id, ad_skip_enabled, session_epoch, created_at,
+const userColumns = `id, COALESCE(email, ''), COALESCE(openid, ''), username, password_hash, role, avatar, is_public, douban_user_id, ad_skip_enabled, session_epoch, created_at,
 restriction, restricted_until, restriction_reason`
 
 func scanUser(row pgx.Row) (*User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Email, &u.Username, &u.PasswordHash, &u.Role, &u.Avatar, &u.IsPublic,
+	err := row.Scan(&u.ID, &u.Email, &u.OpenID, &u.Username, &u.PasswordHash, &u.Role, &u.Avatar, &u.IsPublic,
 		&u.DoubanUserID, &u.AdSkipEnabled, &u.SessionEpoch, &u.CreatedAt, &u.Restriction, &u.RestrictedUntil, &u.RestrictionReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound

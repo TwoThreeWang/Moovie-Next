@@ -4,6 +4,7 @@
 {{if .PoW}}<input type="hidden" name="pow_token" value="{{.PoW}}" autocomplete="off"><input type="hidden" name="pow_nonce" value="" autocomplete="off">
 <noscript><p class="flash error">登录需要开启 JavaScript（用于安全校验）。</p></noscript>{{end}}
 <h1>登录</h1>
+{{if .Wechat}}<div class="auth-methods"><span class="btn btn-glass active">邮箱登录</span><a class="btn btn-glass" href="/auth/wechat?redirect={{.Redirect}}">微信登录</a></div>{{end}}
 {{if .Error}}<p class="flash error" role="alert">{{.Error}}</p>{{end}}
 <input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="redirect" value="{{.Redirect}}">
 <label>邮箱<input type="email" name="email" value="{{.Email}}" autocomplete="email" inputmode="email" required{{if not .Email}} autofocus{{end}}></label>

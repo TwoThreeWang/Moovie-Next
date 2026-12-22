@@ -257,6 +257,7 @@ func (a *App) settingsPage(c *gin.Context) {
 		"Title": "设置", "Nav": "me", "Avatars": auth.Avatars, "Welcome": c.Query("welcome") == "1",
 		"Saved": c.Query("saved") != "", "Scripts": []string{"pages/settings.js"}, "SiteURL": a.Config.SiteURL,
 		"ExampleSubscription": exampleSubscriptionURL,
+		"Wechat":              a.accounts.WechatEnabled(),
 	}
 	if user := auth.Current(c); user != nil && !slices.Contains(auth.Avatars, user.Avatar) {
 		data["CustomAvatar"] = user.Avatar
@@ -280,6 +281,13 @@ func (a *App) settingsPage(c *gin.Context) {
 	}
 	if c.Query("notice") == "email_sent" {
 		data["Notice"] = "确认邮件已经发到新邮箱，点邮件里的链接后才会生效（24 小时内有效）。"
+	}
+	if c.Query("saved") == "wechat" || c.Query("saved") == "wechat_unbound" {
+		data["Saved"] = false
+		data["WechatNotice"] = "微信绑定成功"
+		if c.Query("saved") == "wechat_unbound" {
+			data["WechatNotice"] = "已解除微信绑定"
+		}
 	}
 	a.render.Page(c, http.StatusOK, "settings.html", data)
 }

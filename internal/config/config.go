@@ -27,7 +27,9 @@ type Config struct {
 	DBMaxConns int
 
 	// PoWBits 是登录、注册人机校验的难度（1–28），默认 20。
-	PoWBits int
+	PoWBits      int
+	WechatURL    string
+	WechatAPIKey string
 
 	// SMTP 发信。SMTPHost 为空时：开发环境把邮件写进日志，生产环境不能注册和找回密码。
 	SMTPHost     string
@@ -118,6 +120,8 @@ func Load() (Config, error) {
 		DBSchema:          get("DB_SCHEMA", ""),
 		DBMaxConns:        getInt("DB_MAX_CONNS", 10),
 		PoWBits:           getInt("POW_BITS", 20),
+		WechatURL:         strings.TrimRight(get("WECHAT_LOGIN_URL", ""), "/"),
+		WechatAPIKey:      get("WECHAT_LOGIN_API_KEY", ""),
 		SMTPHost:          get("SMTP_HOST", ""),
 		SMTPPort:          getInt("SMTP_PORT", 465),
 		SMTPUsername:      get("SMTP_USER", ""),
