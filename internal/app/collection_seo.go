@@ -80,7 +80,7 @@ func (a *App) collectionDetailSEO(collection collections.Collection, cards []Car
 	author := map[string]any{"@type": "Person", "name": collection.AuthorName,
 		"url": a.absolute("/user/" + strconv.FormatInt(collection.OwnerID, 10))}
 	crumbs := [][2]string{{"首页", a.absolute("/")}, {"片单广场", a.absolute("/list")}, {collection.Title, seo.Canonical}}
-	page := map[string]any{"author": author, "dateModified": collection.UpdatedAt.UTC().Format(time.RFC3339)}
+	page := map[string]any{"author": author, "dateModified": collection.PublicUpdatedAt.UTC().Format(time.RFC3339)}
 	if collection.PublishedAt != nil {
 		page["datePublished"] = collection.PublishedAt.UTC().Format(time.RFC3339)
 	}

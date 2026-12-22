@@ -16,23 +16,24 @@ import (
 
 // Collection 是一个片单。
 type Collection struct {
-	ID           int64
-	OwnerID      int64
-	Slug         string
-	Title        string
-	Description  string
-	AuthorName   string
-	AuthorAvatar string
-	Status       string
-	Revision     string // 已发布片单的修改稿状态：""、RevisionPending、RevisionReturned
-	ReviewReason string
-	LinkVisible  bool
-	Views        int64
-	PublishedAt  *time.Time
-	UpdatedAt    time.Time
-	Count        int
-	Covers       []media.Picture // 前几部作品的海报及片名，用作片单封面
-	CoverKey     string
+	ID              int64
+	OwnerID         int64
+	Slug            string
+	Title           string
+	Description     string
+	AuthorName      string
+	AuthorAvatar    string
+	Status          string
+	Revision        string // 已发布片单的修改稿状态：""、RevisionPending、RevisionReturned
+	ReviewReason    string
+	LinkVisible     bool
+	Views           int64
+	PublishedAt     *time.Time
+	UpdatedAt       time.Time
+	PublicUpdatedAt time.Time
+	Count           int
+	Covers          []media.Picture // 前几部作品的海报及片名，用作片单封面
+	CoverKey        string
 }
 
 const (
@@ -95,7 +96,7 @@ func NewStore(pool *db.Pool) *Store { return &Store{pool: pool} }
 
 const collectionColumns = `c.id, c.owner_user_id, c.slug, c.title, c.description, u.username, u.avatar, c.status,
 CASE WHEN c.revision_submitted_at IS NOT NULL THEN 'pending' WHEN c.revision IS NOT NULL THEN 'returned' ELSE '' END,
-c.review_reason, c.link_visible, c.views, c.published_at, c.updated_at, c.cover_key,
+c.review_reason, c.link_visible, c.views, c.published_at, c.updated_at, COALESCE(c.public_updated_at, c.published_at, c.updated_at), c.cover_key,
 (SELECT count(*) FROM collection_items i JOIN media m ON m.id = i.media_id WHERE i.collection_id = c.id AND NOT m.hidden),
 ` + collectionCovers
 
@@ -109,7 +110,7 @@ const recentViews = `day >= (now() AT TIME ZONE 'UTC')::date - 6`
 func scanCollection(row pgx.Row) (Collection, error) {
 	var c Collection
 	err := row.Scan(&c.ID, &c.OwnerID, &c.Slug, &c.Title, &c.Description, &c.AuthorName, &c.AuthorAvatar,
-		&c.Status, &c.Revision, &c.ReviewReason, &c.LinkVisible, &c.Views, &c.PublishedAt, &c.UpdatedAt, &c.CoverKey, &c.Count, &c.Covers)
+		&c.Status, &c.Revision, &c.ReviewReason, &c.LinkVisible, &c.Views, &c.PublishedAt, &c.UpdatedAt, &c.PublicUpdatedAt, &c.CoverKey, &c.Count, &c.Covers)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -513,8 +514,9 @@ WHERE id = $1 AND updated_at = $2 FOR UPDATE`, id, base).Scan(&status, &revision
 		}
 		var ownerID int64
 		var title string
-		if err := tx.QueryRow(ctx, `UPDATE collections SET `+changes+`review_reason = $2, updated_at = clock_timestamp()
-WHERE id = $1 RETURNING owner_user_id, title`, id, reason).Scan(&ownerID, &title); err != nil {
+		if err := tx.QueryRow(ctx, `UPDATE collections SET `+changes+`review_reason = $2, updated_at = clock_timestamp(),
+public_updated_at = CASE WHEN $3 THEN clock_timestamp() ELSE public_updated_at END
+WHERE id = $1 RETURNING owner_user_id, title`, id, reason, action == "approve").Scan(&ownerID, &title); err != nil {
 			return err
 		}
 		if action == "approve" {

@@ -39,7 +39,7 @@ func (a *App) deleteAccount(ctx context.Context, userID int64) error {
 		case errors.Is(err, pgx.ErrNoRows) && role == "admin":
 			return errLastAdmin
 		case err == nil:
-			if _, err := tx.Exec(ctx, `UPDATE collections SET owner_user_id = $2, link_visible = false, updated_at = clock_timestamp()
+			if _, err := tx.Exec(ctx, `UPDATE collections SET owner_user_id = $2, link_visible = false, updated_at = clock_timestamp(), public_updated_at = clock_timestamp()
 WHERE owner_user_id = $1 AND legacy_editorial AND status = 'published'`, userID, heir); err != nil {
 				return err
 			}

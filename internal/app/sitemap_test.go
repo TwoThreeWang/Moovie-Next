@@ -6,6 +6,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"moovie/internal/collections"
+	"moovie/internal/media"
 )
 
 func TestSitemapIndexShardsAndCollectionSEO(t *testing.T) {
@@ -29,6 +33,8 @@ INSERT INTO collections (id, owner_user_id, slug, title, status, published_at, s
 (20001, 1, 'under-review', '待审片单', 'pending', NULL, now(), false, now()),
 (20002, 1, 'taken-down', '下架片单', 'returned', now(), NULL, false, now()),
 (20003, 1, 'hidden-content', '只含隐藏作品', 'published', now(), NULL, false, now());
+
+UPDATE collections SET public_updated_at = updated_at WHERE id = 10000;
 
 INSERT INTO collections (id, owner_user_id, slug, title, status, published_at)
 SELECT id, 1, 'public-' || id, '公开片单 ' || id, 'published', now() FROM generate_series(1, 501) AS id;
@@ -111,4 +117,103 @@ INSERT INTO collection_items (collection_id, media_id, position) VALUES (20003, 
 	mustContain(t, s.get("/list?sort=hot"), `name="robots" content="noindex,follow"`)
 	mustContain(t, s.get("/list/empty-published"), `name="robots" content="noindex,follow"`)
 	mustContain(t, s.get("/list/range-one"), "公路电影 - 片单", "边界电影", `"datePublished":"2025-01-01T10:00:00Z"`)
+}
+
+func TestCollectionSitemapLastMod(t *testing.T) {
+	s := newSite(t)
+	s.register("editor")
+	s.client = s.browser()
+	s.register("author")
+	ctx := context.Background()
+	store := s.app.Collections
+	film := s.seedMedia("36000031", "雨夜谜案", media.TypeMovie, nil)
+	draft := collections.Draft{OwnerID: 2, Slug: "lastmod", Title: "原版", MediaIDs: []int64{film}, Submit: true}
+	id, err := store.Save(ctx, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft.ID = id
+	current := func() collections.Collection {
+		t.Helper()
+		c, err := store.ByID(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	review := func(action, reason string) {
+		t.Helper()
+		if err := store.Review(ctx, id, 1, current().UpdatedAt, action, reason); err != nil {
+			t.Fatal(err)
+		}
+	}
+	submit := func(title string) {
+		t.Helper()
+		draft.Base, draft.Title = current().UpdatedAt, title
+		if _, err := store.Save(ctx, draft); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertLastMod := func(want time.Time) {
+		t.Helper()
+		stamp := want.UTC().Format(time.RFC3339)
+		response := s.get("/sitemap-collections-1.xml")
+		var doc struct {
+			URLs []struct {
+				Loc     string `xml:"loc"`
+				LastMod string `xml:"lastmod"`
+			} `xml:"url"`
+		}
+		if response.status != http.StatusOK || xml.Unmarshal([]byte(response.body), &doc) != nil || len(doc.URLs) != 1 ||
+			doc.URLs[0].Loc != "http://moovie.test/list/lastmod" || doc.URLs[0].LastMod != stamp {
+			t.Fatalf("片单 sitemap 应使用 %s，实际 %d %s", stamp, response.status, response.body)
+		}
+		mustContain(t, s.get("/list/lastmod"), `"dateModified":"`+stamp+`"`)
+	}
+	if r := s.get("/sitemap-collections-1.xml"); r.status != http.StatusNotFound {
+		t.Fatalf("待审片单不应进入 sitemap: %d", r.status)
+	}
+	review("approve", "")
+	assertLastMod(current().PublicUpdatedAt)
+
+	// 模拟已有历史的片单，避免连续操作发生在同一秒时掩盖 lastmod 回归。
+	baseline := time.Date(2025, 1, 2, 10, 0, 0, 0, time.UTC)
+	if _, err := s.app.Pool.Exec(ctx, `UPDATE collections SET published_at = $2, public_updated_at = $2 WHERE id = $1`, id, baseline); err != nil {
+		t.Fatal(err)
+	}
+	assertLastMod(baseline)
+	if err := store.RecordView(ctx, draft.Slug, 1, time.Now(), []byte("visitor")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetFavorite(ctx, id, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	assertLastMod(baseline)
+	submit("修改稿")
+	assertLastMod(baseline)
+	review("return", "请完善")
+	assertLastMod(baseline)
+	if err := store.DiscardRevision(ctx, id, draft.OwnerID, current().UpdatedAt); err != nil {
+		t.Fatal(err)
+	}
+	assertLastMod(baseline)
+	submit("修改完成")
+	review("approve", "")
+	approved := current()
+	if !approved.PublicUpdatedAt.After(baseline) || !approved.PublishedAt.Equal(baseline) {
+		t.Fatalf("通过修改应更新 lastmod 并保留首次发布时间: %+v", approved)
+	}
+	assertLastMod(approved.PublicUpdatedAt)
+	if err := store.Withdraw(ctx, id, draft.OwnerID, approved.UpdatedAt, true); err != nil {
+		t.Fatal(err)
+	}
+	if r := s.get("/sitemap-collections-1.xml"); r.status != http.StatusNotFound {
+		t.Fatalf("撤下的片单应移出 sitemap: %d", r.status)
+	}
+	submit("重新发布")
+	review("approve", "")
+	if republished := current(); !republished.PublicUpdatedAt.After(approved.PublicUpdatedAt) {
+		t.Fatalf("重新发布应更新时间: %+v", republished)
+	}
+	assertLastMod(current().PublicUpdatedAt)
 }

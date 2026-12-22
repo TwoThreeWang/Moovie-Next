@@ -20,15 +20,15 @@ const (
 
 // sitemapSource 是一类可收录的页面：表、筛选条件和页面地址。
 type sitemapSource struct {
-	from, where, key, prefix string
+	from, where, key, prefix, lastmod string
 }
 
 var sitemapSources = map[string]sitemapSource{
-	"collections": {from: "collections c", key: "slug", prefix: "/list/", where: `c.status = 'published' AND EXISTS (
+	"collections": {from: "collections c", key: "slug", prefix: "/list/", lastmod: "COALESCE(public_updated_at, published_at)", where: `c.status = 'published' AND EXISTS (
 		SELECT 1 FROM collection_items i JOIN media m ON m.id = i.media_id
 		WHERE i.collection_id = c.id AND NOT m.hidden)`},
 	// 短剧不进站点地图（页面也是 noindex，见 mediaSEO）。
-	"media": {from: "media", key: "id::text", prefix: "/m/",
+	"media": {from: "media", key: "id::text", prefix: "/m/", lastmod: "updated_at",
 		where: `media_type <> 'short' AND NOT hidden AND title <> '' AND metadata_status = 'complete'`},
 }
 
@@ -103,7 +103,7 @@ func (a *App) sitemapFile(c *gin.Context) {
 	}
 	first := (shard - 1) * sitemapShardSize
 	last := first + min(sitemapShardSize, math.MaxInt64-first)
-	rows, err := a.Pool.Query(c.Request.Context(), "SELECT "+source.key+", updated_at FROM "+source.from+" WHERE "+source.where+
+	rows, err := a.Pool.Query(c.Request.Context(), "SELECT "+source.key+", "+source.lastmod+" FROM "+source.from+" WHERE "+source.where+
 		" AND id > $1 AND id <= $2 ORDER BY id", first, last)
 	if err != nil {
 		a.fail(c, err)
