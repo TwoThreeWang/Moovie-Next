@@ -177,6 +177,7 @@ body:not(:has(main.detail, main.pl, .hero)) { background-image: var(--glow); bac
 body:not(.bare) .message { min-height: 60svh; }
 .doc { max-width: 760px; padding: calc(var(--nav-top) + 32px) var(--gutter) 24px; display: grid; gap: 22px; }
 body.bare .doc { margin: 0 auto; }
+.doc section[id] { scroll-margin-top: calc(var(--nav-top) + 16px); }
 .doc h2 { font-size: var(--fs-h2); margin-bottom: 8px; }
 .doc p { color: var(--text-2); margin-bottom: 8px; }
 .doc-items { list-style: none; display: grid; gap: 10px; color: var(--text-2); }
@@ -184,6 +185,12 @@ body.bare .doc { margin: 0 auto; }
 .doc-items b { color: var(--text); min-width: 5.5em; }
 .doc-items .hint { flex-basis: 100%; padding-left: calc(5.5em + 10px); }
 @media (max-width: 520px) { .doc-items .hint { padding-left: 0; } }
+#business .doc-items li { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); }
+#business .doc-items .hint { grid-column: 2; padding-left: 0; }
+@media (max-width: 520px) {
+  #business .doc-items li { grid-template-columns: minmax(0, 1fr); }
+  #business .doc-items .hint { grid-column: 1; }
+}
 .doc .footer { padding-left: 0; }
 
 /* 介绍页 */

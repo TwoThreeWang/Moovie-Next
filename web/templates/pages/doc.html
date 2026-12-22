@@ -1,7 +1,7 @@
 {{define "content"}}<main class="doc">
 {{if .Bare}}<a class="nav-brand" href="/"><img class="brand-icon" src="/static/img/apple-touch-icon.png" width="40" height="40" alt=""><span class="brand-t">{{.Site}}</span></a>{{end}}
 <h1 class="page-title">{{.Doc.Title}}</h1>
-{{range .Doc.Sections}}<section><h2>{{.Heading}}</h2>{{range .Body}}<p>{{.}}</p>{{end}}
+{{range .Doc.Sections}}<section{{with .ID}} id="{{.}}"{{end}}><h2>{{.Heading}}</h2>{{range .Body}}<p>{{.}}</p>{{end}}
 {{with .Items}}<ul class="doc-items">{{range .}}<li><b>{{.Label}}</b>
 {{- if not .URL}}<span>{{.Text}}</span>{{else if hasPrefix .URL "http"}}<a href="{{.URL}}" target="_blank" rel="noopener">{{.Text}}</a>{{else}}<a href="{{.URL}}">{{.Text}}</a>{{end}}
 {{- with .Note}}<span class="hint">{{.}}</span>{{end}}</li>{{end}}</ul>{{end}}</section>{{end}}

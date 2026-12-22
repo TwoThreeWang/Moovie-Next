@@ -1541,10 +1541,13 @@ func TestKeyringSync(t *testing.T) {
 func TestCopyrightContact(t *testing.T) {
 	s := newSite(t)
 	mustContain(t, s.get("/dmca"), "版权投诉", `href="/feedback?kind=dmca"`, `mailto:hello@moovie.test`, "不需要注册账号")
-	// 关于页：广告说明、广告合作和联系方式（邮箱是能直接复制的文字，外链在新标签页打开）
+	// 关于页：商务合作锚点、广告说明和联系方式（邮箱是能直接复制的文字，外链在新标签页打开）
 	about := s.get("/about")
+	mustContain(t, s.get("/"), `<a href="/about#business">商务合作</a>`)
 	mustContain(t, about, "关于广告", "每一条都标有“广告”", "ExoClick 提供的横幅广告", "核实后会立刻下架",
-		"广告合作", "USDT 和 Stripe", "联系我们", "support[at]c2v2.com", `<a href="/feedback">`,
+		`<section id="business"><h2>商务合作</h2>`, `<a href="/about#business">商务合作</a>`,
+		"作品信息下方", "弹幕输入区下方", "电脑、平板和手机", "360×60 px", "高清素材可使用 720×120 px", "4 MB", "60 个字", "商务邮箱",
+		"USDT 和 Stripe", "联系我们", "support[at]c2v2.com", `<a href="/feedback">`,
 		`<a href="https://github.com/TwoThreeWang/Moovie-Next" target="_blank" rel="noopener">`, "t.me/&#43;gkAu28AMZS1lOGY1", "https://x.com/0xEvanDev",
 		"我的其他项目", `href="https://zhulink.vip/"`, "去算法推荐社区")
 	if strings.Contains(about.body, "mailto:") {
