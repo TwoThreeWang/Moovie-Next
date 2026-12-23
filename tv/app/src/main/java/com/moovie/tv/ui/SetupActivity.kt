@@ -56,17 +56,22 @@ class SetupActivity : BaseActivity() {
             reload.visibility = android.view.View.VISIBLE
             reload.text = "立即同步"
             reload.setOnClickListener {
+                reload.isEnabled = false
+                val status = findViewById<TextView>(R.id.problem)
+                status.text = "正在同步账号播放源…"
                 lifecycleScope.launch {
-                    Account.refreshSubscription(this@SetupActivity, force = true)
-                    val problem = Config.load(this@SetupActivity)
-                    if (problem == null) {
-                        startActivity(Intent(this@SetupActivity, HomeActivity::class.java))
-                        finish()
-                    } else findViewById<TextView>(R.id.problem).text = problem
+                    try {
+                        Account.refreshSubscription(this@SetupActivity, force = true)
+                        val problem = Config.load(this@SetupActivity)
+                        if (problem == null) {
+                            startActivity(Intent(this@SetupActivity, HomeActivity::class.java))
+                            finish()
+                        } else status.text = problem
+                    } finally { reload.isEnabled = true }
                 }
             }
-            findViewById<TextView>(R.id.title).text = "账号里还没有播放源"
-            findViewById<TextView>(R.id.how).text = "在手机浏览器打开影牛，到「设置 → 播放源」添加订阅，然后在电视上选择「立即同步」。"
+            findViewById<TextView>(R.id.title).text = "同步账号播放源"
+            findViewById<TextView>(R.id.how).text = "请在网页「设置 → 播放源」确认订阅已保存。如果网页可以播放但电视没有播放源，请选择「修复播放源同步」，然后在电视上点击「立即同步」。"
             reload.requestFocus()
             return
         }

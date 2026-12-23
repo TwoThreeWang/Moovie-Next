@@ -23,6 +23,9 @@ object Account {
     @Volatile var sources: List<Source> = emptyList()
         private set
 
+    @Volatile var subscriptionProblem: String? = null
+        private set
+
     val signedIn get() = token.isNotEmpty()
 
     fun load(context: Context) {
@@ -30,6 +33,7 @@ object Account {
         val previous = token
         token = prefs.getString("token", "") ?: ""
         if (previous != token || !signedIn) {
+            subscriptionProblem = null
             com.moovie.tv.net.PageCache.reset(context, token)
             Sync.reset(context, token)
             Repo.clear()
@@ -64,11 +68,23 @@ object Account {
         val owner = token
         if (!signedIn) return false
         // The server explicitly distinguishes a legacy account from a cleared subscription.
-        val remote = runCatching { com.moovie.tv.net.TvApi.me() }.getOrNull()
+        val remote = try {
+            com.moovie.tv.net.TvApi.me()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (owner == token) subscriptionProblem = "账号配置读取失败：${com.moovie.tv.net.NetError.describe(e).text}，请重试。"
+            return false
+        }
         if (owner != token) return false
-        val managed = remote?.optBoolean("subscription_migrated", false) == true
-        val url = if (managed) remote?.optString("subscription").orEmpty() else subscription
+        val managed = remote.optBoolean("subscription_migrated", false)
+        val url = if (managed) remote.optString("subscription").orEmpty() else subscription
+        if (!managed && url.isEmpty()) {
+            subscriptionProblem = "播放源尚未同步到服务器，请在网页「设置 → 播放源」点击「修复播放源同步」，然后在电视上点击「立即同步」。"
+            return false
+        }
         if (managed && url.isEmpty()) {
+            subscriptionProblem = "账号尚未设置订阅地址，请在网页「设置 → 播放源」保存订阅后立即同步。"
             val changed = subscription.isNotEmpty() || sources.isNotEmpty()
             prefs.edit().putString("subscription", "").putString("sources", "[]").remove("refreshed_at").apply()
             subscription = ""
@@ -83,12 +99,17 @@ object Account {
             com.moovie.tv.net.TvApi.readSubscription(url, force, owner)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (owner == token) subscriptionProblem = "账号已有订阅，但读取失败：${com.moovie.tv.net.NetError.describe(e).text}，请重试。"
             return false
         }
         if (owner != token) return false
         val list = parseSources(response.optJSONArray("sources")?.toString().orEmpty())
-        if (list.isEmpty()) return false
+        if (list.isEmpty()) {
+            subscriptionProblem = "账号已有订阅，但没有解析到可用的播放源。"
+            return false
+        }
+        subscriptionProblem = null
         val json = JSONArray()
         list.forEach { json.put(JSONObject().put("key", it.key).put("name", it.name).put("api", it.api)) }
         prefs.edit().putString("subscription", url).putString("sources", json.toString()).putLong("refreshed_at", System.currentTimeMillis()).apply()

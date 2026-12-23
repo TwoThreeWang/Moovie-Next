@@ -48,7 +48,7 @@ class CheckActivity : BaseActivity() {
     private fun device(): String {
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         val clock = if (NetError.clockIsWrong()) "  ⚠ 盒子时间早于这个安装包的构建时间（${fmt.format(Date(BuildConfig.BUILD_TIME))}），时间一定不对" else ""
-        return "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）· ${Build.HARDWARE}\n" +
+        return "Moovie TV ${BuildConfig.VERSION_NAME} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）· ${Build.HARDWARE}\n" +
             "TLS：${Net.tlsProvider} · 内置根证书 ISRG Root X1 / X2 · 盒子时间 ${fmt.format(Date())}$clock"
     }
 
@@ -63,7 +63,7 @@ class CheckActivity : BaseActivity() {
         lifecycleScope.launch {
             val config = Config.current
             val targets = mutableListOf<Pair<String, String>>()
-            if (!config?.site.isNullOrEmpty()) targets += "Moovie 站点" to "${config!!.site}/healthz"
+            targets += "Moovie 站点" to "${config?.site ?: BuildConfig.SITE_URL}/healthz"
             targets += "Let's Encrypt 测试页（只认 ISRG Root X1）" to "https://valid-isrgrootx1.letsencrypt.org/"
             config?.sources?.forEach { targets += "资源站 · ${it.name}" to (Cms.latestUrl(it.api)?.toString() ?: it.api) }
             targets += "豆瓣移动版" to "https://m.douban.com/"

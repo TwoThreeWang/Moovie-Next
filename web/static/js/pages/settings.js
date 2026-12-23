@@ -143,6 +143,30 @@ $('sub-clear').addEventListener('click', async () => {
   finally { busy(false); }
 });
 
+const recoveryForm = $('account-recovery-form');
+recoveryForm?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (saving) return;
+  const button = recoveryForm.querySelector('button');
+  const password = recoveryForm.querySelector('[name="password"]');
+  const notice = $('account-recovery-status');
+  busy(true); button.disabled = true;
+  notice.classList.remove('error'); notice.setAttribute('role', 'status');
+  notice.textContent = '正在修复播放源同步…';
+  try {
+    const { syncAccountData } = await import('../core/account-data.js');
+    await syncAccountData(password.value);
+    password.value = '';
+    await render();
+    $('account-sync-error')?.remove();
+    recoveryForm.hidden = true;
+    toast('播放源同步已修复，可以在电视上立即同步');
+  } catch (error) {
+    notice.classList.add('error'); notice.setAttribute('role', 'alert');
+    notice.textContent = error.message || '修复失败，请重试。';
+  } finally { busy(false); button.disabled = false; }
+});
+
 render().catch(failure);
 
 // ---------- 账号同步 ----------

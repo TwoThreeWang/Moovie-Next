@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import com.moovie.tv.R
 import com.moovie.tv.data.Config
+import com.moovie.tv.data.Account
 import com.moovie.tv.data.Episode
 import com.moovie.tv.data.Finder
 import com.moovie.tv.data.Found
@@ -303,7 +304,7 @@ class MediaActivity : BaseActivity() {
 
     private fun startFinding(m: MediaDetail) {
         val sources = Config.current?.sources.orEmpty()
-        if (sources.isEmpty()) { status.text = "还没有播放源：在手机网页的「设置 → 播放源」添加后重新扫码"; return }
+        if (sources.isEmpty()) { status.text = Account.subscriptionProblem ?: "还没有同步播放源，请在「我的 → 播放源」立即更新。"; return }
         found = emptyList()
         findDone = false
         lastList = emptyList()

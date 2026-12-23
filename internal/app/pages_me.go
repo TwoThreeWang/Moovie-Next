@@ -275,6 +275,12 @@ func (a *App) settingsPage(c *gin.Context) {
 			return
 		}
 		data["TVDevices"] = devices
+		subscription, err := a.Vault.Subscription(c.Request.Context(), user.ID)
+		if err != nil {
+			a.fail(c, err)
+			return
+		}
+		data["LegacyAccountData"] = subscription == nil
 	}
 	if message, ok := settingsMessages[c.Query("error")]; ok {
 		data["Error"] = message

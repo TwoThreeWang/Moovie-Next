@@ -33,7 +33,7 @@ object Config {
     fun load(context: Context): String? {
         Account.load(context)
         if (Account.signedIn) {
-            if (Account.sources.isEmpty()) { current = null; return "账号里还没有播放源：在手机网页的「设置 → 播放源」添加订阅" }
+            if (Account.sources.isEmpty()) { current = null; return Account.subscriptionProblem ?: "账号的播放源还未同步，请点击立即同步。" }
             current = P0Config(BuildConfig.SITE_URL, Account.sources)
             return null
         }

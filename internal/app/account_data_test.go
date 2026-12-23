@@ -23,6 +23,7 @@ func TestAccountDataMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustContain(t, s.get("/api/account-data"), `"migrated":false`, `"subscription":null`)
+	mustContain(t, s.get("/settings"), `id="account-recovery-form"`, "修复播放源同步")
 	// Existing TV can remain authenticated while the web migration is pending.
 	start := s.json(http.MethodPost, "/api/tv/pair", map[string]any{"device": "电视"})
 	if start.status != 200 {
@@ -69,6 +70,9 @@ func TestAccountDataMigration(t *testing.T) {
 	// Migrating restores the account's original subscription and TV can read it.
 	mustContain(t, s.get("/api/account-data"), `"migrated":true`, oldURL)
 	mustContain(t, tvMe(), `"subscription_migrated":true`, oldURL)
+	if strings.Contains(s.get("/settings").body, `id="account-recovery-form"`) {
+		t.Fatal("迁移完成后隐藏旧账号恢复入口")
+	}
 	mustContain(t, s.get("/api/account-data/history"), "未收录电影", `"vodId":"123"`)
 	mustContain(t, s.get("/api/account-data/history/legacy-ids"), oldRID, newRID)
 	// Both clients read and write the same account history, including tombstones.

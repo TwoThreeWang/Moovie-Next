@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as idb from '../static/js/core/idb.js';
 import * as sources from '../static/js/core/sources.js';
 import { saveAccountSubscription } from '../static/js/core/account-data.js';
+import { deriveWrapKey, generateMasterKey, toBase64, wrapKeyring } from '../static/js/lib/vault.js';
 
 // 只模拟本次操作用到的 DOM 接口，运行真实的设置页事件处理代码。
 class Element {
@@ -22,6 +23,9 @@ test.beforeEach(async t=>{
   await idb.clearPrefix('u1:'); remote={migrated:true,subscription:""}; mode='ok'; started=false; release=null;passwordPosts=0;
   delete globalThis.isSecureContext;
   nodes=Object.fromEntries(['sub-form','sub-url','sub-status','src-table','sub-refresh','sub-clear'].map(k=>[k,new Element()]));
+  nodes['account-recovery-form']=new Element(); nodes['account-recovery-status']=new Element();
+  nodes['recovery-button']=new Element();nodes['recovery-password']=new Element();
+  nodes['account-recovery-form'].querySelector=selector=>selector==='button'?nodes['recovery-button']:nodes['recovery-password'];
   nodes['sub-form'].buttons=[new Element(),nodes['sub-refresh'],nodes['sub-clear']];
   nodes['sub-form'].querySelectorAll=()=>nodes['sub-form'].buttons;
   nodes['password-form']=new Element(); nodes['password-button']=new Element();
@@ -119,4 +123,35 @@ test('改密码不再更新订阅配置，成功后跳转',async()=>{
   assert.equal(remote.subscription,oldURL);
   assert.equal((await sources.getSubscription()).url,oldURL);
   assert.match(location.href,/saved=account/);
+});
+
+
+test('已绑定微信但仍未迁移的旧账号可以在设置页用原密码恢复订阅', async()=>{
+  const password = 'password-123';
+  const salt = new Uint8Array(16);
+  const wrapKey = await deriveWrapKey(password, salt);
+  const blob = toBase64(await wrapKeyring(wrapKey,{v:1,key:generateMasterKey(),sub:oldURL}));
+  const originalFetch = globalThis.fetch;
+  remote = {migrated:false,subscription:null};
+  globalThis.fetch=async(path,options={})=>{
+    const u=new URL(path,location.href);
+    if(u.pathname==='/api/keyring')return Response.json({salt:toBase64(salt),iterations:310000,version:3,blob});
+    if(u.pathname==='/api/private-history')return Response.json({items:[],version:0});
+    if(u.pathname==='/api/account-data/migrate'){
+      assert.equal(JSON.parse(options.body).subscription,oldURL);
+      remote={migrated:true,subscription:oldURL};
+      return Response.json(remote);
+    }
+    return originalFetch(path,options);
+  };
+  nodes['recovery-password'].value='wrong-password';
+  await nodes['account-recovery-form'].events.submit({preventDefault(){}});
+  assert.equal(remote.migrated,false);
+  assert.equal(nodes['account-recovery-status'].classList.contains('error'),true);
+  nodes['recovery-password'].value=password;
+  await nodes['account-recovery-form'].events.submit({preventDefault(){}});
+  assert.equal(remote.subscription,oldURL);
+  assert.equal(remote.migrated,true);
+  assert.equal(nodes['account-recovery-form'].hidden,true);
+  assert.equal(nodes['recovery-password'].value,'');
 });

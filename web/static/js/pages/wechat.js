@@ -113,7 +113,6 @@ async function finish(body) {
     if (result.recovery_required) { form.reset(); view(find('reset-done')); return; }
     document.body.dataset.user = String(result.user_id);
     if (body.action === 'bind') find('verified-text').textContent = '微信绑定成功';
-    if (purpose === 'bind') { location.href = result.redirect; return; }
     if (body.action === 'trusted' || body.action === 'login') {
       location.href = result.redirect || '/';
     } else {
@@ -123,6 +122,7 @@ async function finish(body) {
   } finally { busy = false; button.disabled = false; }
 }
 async function syncAndEnter() {
+  find('submit').textContent = '正在同步账号数据…';
   try { await syncAccountData(pendingSync.password); }
   catch (error) { find('submit').textContent = '重试恢复数据'; throw error; }
   const destination = pendingSync.redirect || '/';
@@ -132,6 +132,7 @@ form.addEventListener('submit', async (event) => {
   event.preventDefault(); if (busy) return; error();
   if (pendingSync) {
     busy = true; find('submit').disabled = true;
+    pendingSync.password = form.elements.password.value || pendingSync.password;
     try { await syncAndEnter(); } catch (e) { error(e.message); }
     finally { busy = false; find('submit').disabled = false; }
     return;

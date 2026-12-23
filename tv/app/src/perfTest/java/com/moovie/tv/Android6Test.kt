@@ -79,6 +79,41 @@ class Android6Test : NetworkFixture() {
         assertEquals(listOf("/api/tv/me", "/api/tv/subscription/read", "/api/tv/relay"), paths)
     }
 
+    @Test fun subscriptionSyncDistinguishesMigrationMissingAndReadFailure() = runBlocking {
+        login("older-wechat-account")
+        var migrated = false
+        var url = ""
+        var readFails = false
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val code = if (request.url.encodedPath == "/api/tv/subscription/read" && readFails) 503 else 200
+            val body = when (request.url.encodedPath) {
+                "/api/tv/me" -> org.json.JSONObject().put("subscription_migrated", migrated)
+                    .put("subscription", if (migrated) url else org.json.JSONObject.NULL).toString()
+                "/api/tv/subscription/read" -> """{"sources":[{"key":"one","name":"源","api":"https://source.example/api"}]}"""
+                else -> error("unexpected request")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("test")
+                .body(body.toResponseBody()).build()
+        }.build()
+        installClient(client)
+        assertFalse(Account.refreshSubscription(app, force = true))
+        assertTrue(Account.subscriptionProblem.orEmpty().contains("尚未同步到服务器"))
+        migrated = true
+        assertFalse(Account.refreshSubscription(app, force = true))
+        assertTrue(Account.subscriptionProblem.orEmpty().contains("尚未设置"))
+        url = "https://config.example/sub.json"
+        readFails = true
+        assertFalse(Account.refreshSubscription(app, force = true))
+        assertTrue(Account.subscriptionProblem.orEmpty().contains("账号已有订阅"))
+        assertTrue(Account.subscriptionProblem.orEmpty().contains("503"))
+        readFails = false
+        assertTrue(Account.refreshSubscription(app, force = true))
+        assertNull(Account.subscriptionProblem)
+        assertEquals(1, Account.sources.size)
+        assertEquals(url, Account.subscription)
+    }
+
     @Test fun privateHistorySharesWebIdentityAndEpisodeNumbers() = runBlocking {
         login("private-history-owner")
         val source = Source("one", "源", "https://source.example/api")

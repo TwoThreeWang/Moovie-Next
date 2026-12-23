@@ -33,6 +33,12 @@ class PairActivity : BaseActivity() {
     private lateinit var status: TextView
     private lateinit var qr: ImageView
     private lateinit var scanned: TextView
+    private lateinit var title: TextView
+    private lateinit var modeGroup: View
+    private lateinit var btnWeb: TextView
+    private lateinit var btnWechat: TextView
+    private lateinit var btnRefresh: View
+    private lateinit var btnCheck: View
     private var job: Job? = null
     private var wechat = false
 
@@ -43,18 +49,36 @@ class PairActivity : BaseActivity() {
         status = findViewById(R.id.status)
         qr = findViewById(R.id.qr)
         scanned = findViewById(R.id.scanned)
+        title = findViewById(R.id.title)
+        modeGroup = findViewById(R.id.modeGroup)
+        btnWeb = findViewById(R.id.btnWeb)
+        btnWechat = findViewById(R.id.btnWechat)
+        btnRefresh = findViewById(R.id.btnRefresh)
+        btnCheck = findViewById(R.id.btnCheck)
         findViewById<TextView>(R.id.manual).text =
             "扫不了码？在手机浏览器打开 ${BuildConfig.SITE_URL.removePrefix("https://")}/tv ，输入："
-        findViewById<View>(R.id.btnRefresh).setOnClickListener { restart() }
-        findViewById<View>(R.id.btnCheck).setOnClickListener { startActivity(Intent(this, CheckActivity::class.java)) }
-        val mode = findViewById<TextView>(R.id.btnWechat)
-        mode.setOnClickListener {
-            wechat = !wechat
-            mode.text = if (wechat) "网页扫码登录" else "微信登录"
-            restart()
+        btnRefresh.setOnClickListener { restart() }
+        btnCheck.setOnClickListener { startActivity(Intent(this, CheckActivity::class.java)) }
+        btnWeb.isSelected = true
+        btnWechat.isSelected = false
+        btnWeb.setOnClickListener { if (wechat) setMode(false) }
+        btnWechat.setOnClickListener { if (!wechat) setMode(true) }
+        lifecycleScope.launch {
+            val available = PairApi.wechatAvailable()
+            modeGroup.visibility = if (available) View.VISIBLE else View.GONE
+            if (available && (currentFocus == null || currentFocus == btnRefresh)) {
+                btnWeb.requestFocus()
+            }
         }
-        lifecycleScope.launch { mode.visibility = if (PairApi.wechatAvailable()) View.VISIBLE else View.GONE }
-        findViewById<View>(R.id.btnRefresh).requestFocus()
+        btnRefresh.requestFocus()
+    }
+
+    private fun setMode(useWechat: Boolean) {
+        wechat = useWechat
+        btnWeb.isSelected = !useWechat
+        btnWechat.isSelected = useWechat
+        title.text = if (useWechat) "用微信扫码\n登录这台电视" else "用手机扫码\n登录这台电视"
+        restart()
     }
 
     override fun onStart() {
@@ -130,9 +154,10 @@ class PairActivity : BaseActivity() {
     /** 配对成功：先显示「正在同步」逐项打勾（设计稿 pair.html?step=syncing），再欢迎、进首页。 */
     private suspend fun finishPairing(done: PairApi.Claim.Done, pairCode: String, keys: KeyPair?) {
         scanned.visibility = View.GONE
-        for (id in listOf(R.id.btnRefresh, R.id.btnWechat, R.id.btnCheck)) findViewById<View>(id).isEnabled = false
-        findViewById<View>(R.id.qrWrap).visibility = View.GONE
-        val title = findViewById<TextView>(R.id.title)
+        modeGroup.visibility = View.GONE
+        for (v in listOf(btnRefresh, btnWeb, btnWechat, btnCheck)) v.isEnabled = false
+        btnCheck.visibility = View.GONE
+        findViewById<View>(R.id.qrPanel).visibility = View.GONE
         val steps = findViewById<TextView>(R.id.steps)
         title.text = "正在同步"
         code.text = ""
@@ -144,7 +169,7 @@ class PairActivity : BaseActivity() {
         Account.save(this, done.token, done.userName, payload)
         Account.refreshSubscription(this, force = true)
         val problem = Config.load(this)
-        lines += if (Account.sources.isNotEmpty()) "✓  播放源　${Account.sources.size} 个资源站" else "–  播放源　手机上还没有订阅"
+        lines += if (Account.sources.isNotEmpty()) "✓  播放源　${Account.sources.size} 个资源站" else "–  播放源　暂未同步"
         steps.text = lines.joinToString("\n")
         delay(350)
         // 第一次登录：自动跳广告跟着账号在网页上的设置走

@@ -302,22 +302,23 @@ class MeActivity : BaseActivity() {
     private fun sources() {
         title("播放源")
         val list = Account.sources
-        if (list.isEmpty()) {
-            line("还没有播放源：在手机网页的「设置 → 播放源」添加订阅后，点击立即更新。", dim = false)
-        }
-        line("共 ${list.size} 个资源站：", dim = false)
-        line(list.take(12).joinToString("、") { it.name } + if (list.size > 12) " 等" else "")
+        val count = line("共 ${list.size} 个资源站：", dim = false)
+        val names = line(list.take(12).joinToString("、") { it.name } + if (list.size > 12) " 等" else "")
         val at = Account.refreshedAt(this)
-        val status = line(if (at > 0) "上次从订阅地址更新：" + SimpleDateFormat("M 月 d 日 HH:mm", Locale.CHINA).format(Date(at)) else "扫码时从手机同步过来的。")
+        val status = line(if (at > 0) "上次从订阅地址更新：" + SimpleDateFormat("M 月 d 日 HH:mm", Locale.CHINA).format(Date(at)) else Account.subscriptionProblem ?: "尚未读取账号订阅，点击立即更新。")
         line("电视自动同步账号订阅地址，并定期重新读取订阅内容。")
         button("立即更新") { b ->
             b.isEnabled = false
             status.text = "正在读取订阅…"
             lifecycleScope.launch {
-                val ok = Account.refreshSubscription(this@MeActivity, force = true)
-                if (ok) Config.load(this@MeActivity)
-                status.text = if (ok) "已更新：现在有 ${Account.sources.size} 个资源站" else "没更新成功：订阅地址打不开，或者不是标准 JSON 格式。继续用原来的。"
-                b.isEnabled = true
+                try {
+                    Account.refreshSubscription(this@MeActivity, force = true)
+                    Config.load(this@MeActivity)
+                    val updated = Account.sources
+                    count.text = "共 ${updated.size} 个资源站："
+                    names.text = updated.take(12).joinToString("、") { it.name } + if (updated.size > 12) " 等" else ""
+                    status.text = Account.subscriptionProblem ?: "已更新：现在有 ${updated.size} 个资源站"
+                } finally { b.isEnabled = true }
             }
         }
     }

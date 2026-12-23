@@ -276,7 +276,7 @@ func TestTVWechatLoginExistingOnly(t *testing.T) {
 	defer upstream.Close()
 	s := newSiteWith(t, nil, func(c *config.Config) { c.WechatURL = upstream.URL; c.WechatAPIKey = "test-key" })
 	s.register("evan")
-	if _, err := s.app.Pool.Exec(t.Context(), `UPDATE users SET openid='bound', subscription_url='https://example.com/sub.json' WHERE id=1`); err != nil {
+	if _, err := s.app.Pool.Exec(t.Context(), `UPDATE users SET openid='bound', subscription_url=NULL WHERE id=1`); err != nil {
 		t.Fatal(err)
 	}
 	start := func() string {
@@ -315,7 +315,15 @@ func TestTVWechatLoginExistingOnly(t *testing.T) {
 	var result map[string]any
 	json.Unmarshal([]byte(r.body), &result)
 	token := result["token"].(string)
-	mustContain(t, s.do(s.browser(), "GET", "/api/tv/me", nil, map[string]string{"Authorization": "Bearer " + token}), "https://example.com/sub.json")
+	tvMe := func() reply {
+		return s.do(s.browser(), "GET", "/api/tv/me", nil, map[string]string{"Authorization": "Bearer " + token})
+	}
+	mustContain(t, tvMe(), `"subscription_migrated":false`, `"subscription":null`)
+	// The web account finishes migration after its TV is already signed in.
+	if r := s.json("POST", "/api/account-data/migrate", map[string]any{"subscription": "https://example.com/sub.json", "keyring_version": 0, "records": []any{}, "local": []any{}}); r.status != 200 {
+		t.Fatal(r.status, r.body)
+	}
+	mustContain(t, tvMe(), `"subscription_migrated":true`, "https://example.com/sub.json")
 	if r := claim(secret); r.status != 410 {
 		t.Fatalf("登录授权不能重复领取: %d", r.status)
 	}
