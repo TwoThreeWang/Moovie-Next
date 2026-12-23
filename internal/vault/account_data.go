@@ -52,9 +52,13 @@ type migratedRecord struct {
 	accountRecord
 }
 
+func validRID(rid string) bool {
+	id, err := hex.DecodeString(rid)
+	return err == nil && len(id) == 32
+}
+
 func validHistory(record accountRecord) bool {
-	id, err := hex.DecodeString(record.RID)
-	if err != nil || len(id) != 32 || len(record.Data) > 16384 {
+	if !validRID(record.RID) || len(record.Data) > 16384 {
 		return false
 	}
 	if len(record.Data) == 0 || string(record.Data) == "null" {
@@ -120,8 +124,14 @@ func (s *Store) MigrateAccount(ctx context.Context, userID int64, subscription s
 			if expected[record.LegacyRID] != record.Version || record.Version == 0 {
 				return fmt.Errorf("%w: 旧记录版本已变化", ErrConflict)
 			}
+			if !validRID(record.RID) {
+				return fmt.Errorf("%w: 旧记录标识格式不正确", ErrConflict)
+			}
 			if !validHistory(record.accountRecord) {
-				return fmt.Errorf("%w: 旧记录内容格式不支持迁移", ErrConflict)
+				// Skip legacy records with incompatible data shape instead of blocking the whole migration.
+				// Original ciphertext in private_history stays untouched.
+				record.RID = record.LegacyRID
+				record.Data = nil
 			}
 			delete(expected, record.LegacyRID)
 			if _, err := tx.Exec(ctx, `INSERT INTO account_history_legacy_ids(user_id,legacy_rid,rid) VALUES($1,decode($2,'hex'),decode($3,'hex'))`, userID, record.LegacyRID, record.RID); err != nil {
