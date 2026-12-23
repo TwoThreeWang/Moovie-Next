@@ -32,6 +32,9 @@ class PairActivity : BaseActivity() {
     private lateinit var code: TextView
     private lateinit var status: TextView
     private lateinit var qr: ImageView
+    private lateinit var qrLoading: View
+    private lateinit var qrSpinner: View
+    private lateinit var qrLoadingText: TextView
     private lateinit var scanned: TextView
     private lateinit var title: TextView
     private lateinit var modeGroup: View
@@ -41,6 +44,7 @@ class PairActivity : BaseActivity() {
     private lateinit var btnCheck: View
     private var job: Job? = null
     private var wechat = false
+    private var qrLoadToken = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,6 +52,9 @@ class PairActivity : BaseActivity() {
         code = findViewById(R.id.code)
         status = findViewById(R.id.status)
         qr = findViewById(R.id.qr)
+        qrLoading = findViewById(R.id.qrLoading)
+        qrSpinner = findViewById(R.id.qrSpinner)
+        qrLoadingText = findViewById(R.id.qrLoadingText)
         scanned = findViewById(R.id.scanned)
         title = findViewById(R.id.title)
         modeGroup = findViewById(R.id.modeGroup)
@@ -61,6 +68,9 @@ class PairActivity : BaseActivity() {
         btnCheck.setOnClickListener { startActivity(Intent(this, CheckActivity::class.java)) }
         btnWeb.isSelected = true
         btnWechat.isSelected = false
+        btnRefresh.nextFocusLeftId = btnWeb.id
+        btnWeb.setOnFocusChangeListener { _, hasFocus -> if (hasFocus && wechat) setMode(false) }
+        btnWechat.setOnFocusChangeListener { _, hasFocus -> if (hasFocus && !wechat) setMode(true) }
         btnWeb.setOnClickListener { if (wechat) setMode(false) }
         btnWechat.setOnClickListener { if (!wechat) setMode(true) }
         lifecycleScope.launch {
@@ -77,6 +87,7 @@ class PairActivity : BaseActivity() {
         wechat = useWechat
         btnWeb.isSelected = !useWechat
         btnWechat.isSelected = useWechat
+        btnRefresh.nextFocusLeftId = if (useWechat) btnWechat.id else btnWeb.id
         title.text = if (useWechat) "用微信扫码\n登录这台电视" else "用手机扫码\n登录这台电视"
         restart()
     }
@@ -91,6 +102,12 @@ class PairActivity : BaseActivity() {
         super.onStop()
     }
 
+    private fun showQrLoading(text: String, showSpinner: Boolean = true) {
+        qrSpinner.visibility = if (showSpinner) View.VISIBLE else View.GONE
+        qrLoadingText.text = text
+        qrLoading.visibility = View.VISIBLE
+    }
+
     private fun restart() {
         job?.cancel()
         job = lifecycleScope.launch { run() }
@@ -99,9 +116,13 @@ class PairActivity : BaseActivity() {
     private suspend fun run() {
         while (true) {
             val usingWechat = wechat
+            val loadToken = ++qrLoadToken
             findViewById<TextView>(R.id.steps).text = if (usingWechat) "使用微信扫一扫，关注公众号后发送下方登录码。请使用已经绑定账号的微信。" else "用手机扫码，登录网页账号后允许连接电视。"
             findViewById<TextView>(R.id.manual).text = if (usingWechat) "微信登录码：" else "扫不了码？在手机浏览器打开 ${BuildConfig.SITE_URL.removePrefix("https://")}/tv ，输入："
             scanned.visibility = View.GONE
+            com.bumptech.glide.Glide.with(qr).clear(qr)
+            qr.setImageDrawable(null)
+            showQrLoading("正在加载二维码…", true)
             status.text = "正在生成二维码…"
             var keys: KeyPair? = null
             val started: PairApi.Started
@@ -116,14 +137,52 @@ class PairActivity : BaseActivity() {
                 }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                showQrLoading("暂时无法获取二维码", false)
                 status.text = "连不上影牛：${NetError.describe(e).text}，5 秒后重试"
                 delay(5000)
                 continue
             }
             code.text = started.code.substring(0, 3) + " " + started.code.substring(3)
-            if (usingWechat) com.bumptech.glide.Glide.with(qr).load(started.url).skipMemoryCache(true).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.NONE).into(qr)
-            else { com.bumptech.glide.Glide.with(qr).clear(qr); qr.setImageBitmap(Qr.bitmap(started.url, 512)) }
-            status.text = "等待手机扫码…"
+            if (usingWechat) {
+                status.text = "正在加载微信二维码…"
+                showQrLoading("正在加载微信二维码…", true)
+                com.bumptech.glide.Glide.with(qr)
+                    .load(started.url)
+                    .listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
+                        override fun onLoadFailed(
+                            e: com.bumptech.glide.load.engine.GlideException?,
+                            model: Any?,
+                            target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>,
+                            isFirstResource: Boolean
+                        ): Boolean {
+                            if (loadToken == qrLoadToken) {
+                                showQrLoading("二维码加载失败\n可按「换一个二维码」重试", false)
+                                status.text = "二维码加载失败，可重试"
+                            }
+                            return false
+                        }
+
+                        override fun onResourceReady(
+                            resource: android.graphics.drawable.Drawable,
+                            model: Any,
+                            target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?,
+                            dataSource: com.bumptech.glide.load.DataSource,
+                            isFirstResource: Boolean
+                        ): Boolean {
+                            if (loadToken == qrLoadToken) {
+                                qrLoading.visibility = View.GONE
+                                status.text = "等待微信扫码…"
+                            }
+                            return false
+                        }
+                    })
+                    .into(qr)
+            } else {
+                com.bumptech.glide.Glide.with(qr).clear(qr)
+                qr.setImageBitmap(Qr.bitmap(started.url, 512))
+                qrLoading.visibility = View.GONE
+                status.text = "等待手机扫码…"
+            }
             if (poll(started, keys)) return
         }
     }

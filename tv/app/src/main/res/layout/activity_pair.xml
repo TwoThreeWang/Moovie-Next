@@ -94,6 +94,29 @@
             android:background="@drawable/bg_qr"
             android:padding="14dp">
             <ImageView android:id="@+id/qr" android:layout_width="match_parent" android:layout_height="match_parent" android:contentDescription="配对二维码" android:scaleType="fitCenter" />
+            <LinearLayout
+                android:id="@+id/qrLoading"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:visibility="gone">
+                <ProgressBar
+                    android:id="@+id/qrSpinner"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:indeterminateTint="#FF333338" />
+                <TextView
+                    android:id="@+id/qrLoadingText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center"
+                    android:lineSpacingExtra="4dp"
+                    android:text="正在加载二维码…"
+                    android:textColor="#FF4A4A52"
+                    android:textSize="13sp" />
+            </LinearLayout>
             <TextView android:id="@+id/scanned" style="@style/Text" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/bg_scanned" android:gravity="center" android:lineSpacingExtra="6dp"
                 android:text="已扫码\n请在手机上点「允许连接」" android:textSize="15sp" android:textStyle="bold" android:visibility="gone" />
         </FrameLayout>

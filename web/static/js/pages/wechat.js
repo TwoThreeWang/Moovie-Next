@@ -6,7 +6,7 @@ const root = document.querySelector('[data-wechat]');
 const find = (name) => root.querySelector(`[data-${name}]`);
 const scan = find('scan'), choice = find('choice'), form = find('complete');
 const { purpose, redirect } = root.dataset;
-let info, action, timer, pendingSync, generation = 0, expires = 0, busy = false;
+let info, action, timer, pendingSync, currentQrUrl = '', generation = 0, expires = 0, busy = false;
 
 function error(message = '') { find('error').textContent = message; find('error').hidden = !message; }
 function view(panel) { for (const element of [scan, choice, form, find('reset-done')]) element.hidden = element !== panel; }
@@ -29,6 +29,18 @@ function expired() {
   find('refresh').hidden = false;
   find('copy').hidden = true;
 }
+function setQrState(message) {
+  const qr = find('qr'), img = qr.querySelector('img'), state = find('qr-state');
+  qr.hidden = false;
+  if (message) {
+    img.hidden = true;
+    state.textContent = message;
+    state.hidden = false;
+  } else {
+    state.hidden = true;
+    img.hidden = false;
+  }
+}
 function retryScan(message) {
   view(scan); error(message);
   find('qr').hidden = true; find('code').textContent = ''; find('copy').hidden = true;
@@ -36,16 +48,36 @@ function retryScan(message) {
 }
 async function start() {
   clearTimeout(timer); const id = ++generation;
-  view(scan); error(); find('qr').hidden = true; find('code').textContent = ''; find('copy').hidden = true; find('copy').textContent = '复制登录码'; find('refresh').hidden = true;
+  view(scan); error(); find('code').textContent = ''; find('copy').hidden = true; find('copy').textContent = '复制登录码'; find('refresh').hidden = true;
+  if (!currentQrUrl) setQrState('正在加载二维码…');
   find('status').textContent = '正在获取登录码…';
   try {
     const result = await post('create', { purpose, redirect });
     if (id !== generation) return;
-    find('qr').querySelector('img').src = result.qr_url;
-    find('qr').hidden = false; find('code').textContent = result.code; find('copy').hidden = false;
+    const img = find('qr').querySelector('img');
+    if (currentQrUrl === result.qr_url && img.complete && img.naturalWidth > 0) {
+      setQrState('');
+    } else {
+      setQrState('正在加载二维码…');
+      img.onload = () => { if (id === generation) setQrState(''); };
+      img.onerror = () => {
+        if (id !== generation) return;
+        currentQrUrl = '';
+        setQrState('二维码加载失败，请点击下方重新获取');
+        find('refresh').hidden = false;
+      };
+      currentQrUrl = result.qr_url;
+      img.src = result.qr_url;
+    }
+    find('code').textContent = result.code; find('copy').hidden = false;
     expires = Date.now() + result.expires_in * 1000;
     await poll(id);
-  } catch (e) { error(e.message); find('refresh').hidden = false; find('status').textContent = ''; }
+  } catch (e) {
+    error(e.message);
+    if (!currentQrUrl) setQrState('二维码获取失败');
+    find('refresh').hidden = false;
+    find('status').textContent = '';
+  }
 }
 async function poll(id) {
   if (id !== generation) return;

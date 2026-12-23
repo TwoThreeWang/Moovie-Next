@@ -161,8 +161,9 @@ body:not(:has(main.detail, main.pl, .hero)) { background-image: var(--glow); bac
 .auth-methods { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
 .auth-methods .active { background:var(--surface-2); color:var(--text); }
 .wechat-panel { text-align:center; }
-.wechat-qr { width:196px; height:196px; border-radius:12px; background:#fff; padding:8px; margin:0 auto; }
+.wechat-qr { width:196px; height:196px; border-radius:12px; background:#fff; padding:8px; margin:0 auto; position:relative; display:flex; align-items:center; justify-content:center; }
 .wechat-qr img { width:180px; height:180px; object-fit:contain; }
+.wechat-qr-state { color:#4a4a52; font-size:13px; line-height:1.5; text-align:center; padding:0 10px; }
 .wechat-code { font-size:32px; font-weight:700; letter-spacing:.22em; font-variant-numeric:tabular-nums; }
 .wechat-success { display:flex; align-items:center; justify-content:center; gap:7px; color:var(--ok); font-weight:600; padding:8px 0; }
 .wechat-success .i { width:20px; height:20px; }
