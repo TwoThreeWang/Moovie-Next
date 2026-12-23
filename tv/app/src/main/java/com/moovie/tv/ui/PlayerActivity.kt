@@ -159,6 +159,7 @@ class PlayerActivity : BaseActivity() {
 
     // 登录后的播放：影牛作品编号、季、类型（没有时为 0 / 空，只记在本机）
     private var mediaId = 0L
+    private var playbackOwner = ""
     private var season = 1
     private var mediaType = ""
 
@@ -294,6 +295,7 @@ class PlayerActivity : BaseActivity() {
         if (source == null) { finish(); return }
         startedAt = intent.getLongExtra(EXTRA_T0, SystemClock.uptimeMillis())
         mediaId = intent.getLongExtra(EXTRA_MEDIA, 0L)
+        playbackOwner = Account.token
         playbackSession = com.moovie.tv.data.Sync.beginPlayback(mediaId)
         season = intent.getIntExtra(EXTRA_SEASON, 1).coerceAtLeast(1)
         mediaType = intent.getStringExtra(EXTRA_TYPE) ?: ""
@@ -311,7 +313,7 @@ class PlayerActivity : BaseActivity() {
                 }
             }
             val start = intent.getLongExtra(EXTRA_START_MS, -1L)
-            val saved = if (intent.getBooleanExtra(EXTRA_RESUME, false)) Progress.get(this@PlayerActivity, v.key) else null
+            val saved = if (intent.getBooleanExtra(EXTRA_RESUME, false)) Progress.get(this@PlayerActivity, v) else null
             play(when {
                 start >= 0 -> start
                 saved != null && saved.line == routes[route].line && saved.episode == episode -> saved.positionMs
@@ -1477,10 +1479,11 @@ class PlayerActivity : BaseActivity() {
             }
             return
         }
+        if (playbackOwner != Account.token) return
         Progress.save(this, Resume(
             vod.source.key, vod.id, vod.name, vod.pic, routes[route].line, episode,
             if (vod.isSeries) current().label else "电影", p.currentPosition, p.duration, System.currentTimeMillis(),
-        ))
+        ), vod)
     }
 
     // ---------------- 广告 ----------------

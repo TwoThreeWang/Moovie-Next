@@ -251,9 +251,6 @@ func (h *Handler) updatePassword(c *gin.Context) {
 			return
 		}
 		keyring = &candidate
-	} else if wantsJSON(c) {
-		fail(http.StatusBadRequest, "keyring_required", "缺少重新加密的账号配置，密码尚未修改。请刷新页面后重试。")
-		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {

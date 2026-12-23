@@ -461,14 +461,16 @@ func (a *App) Router() http.Handler {
 	member := site.Group("", auth.Require())
 	a.memberRoutes(member)
 	a.extensionRoutes(router, site, member)
-	a.tvRoutes(router, site, member)
+	sourceRelay := relay.New()
+	sourceRelay.Register(site)
+	a.tvRoutes(router, site, member, sourceRelay)
 	playback.NewHandler(a.Positions).Register(site)
 	vaultHandler := vault.NewHandler(a.Vault)
 	vaultHandler.Register(site)
 	vaultHandler.RegisterKeyring(site)
+	vaultHandler.RegisterAccountData(site)
 	site.GET("/api/example-subscription", auth.Require(), a.pendingExampleSubscription) // 临时，见 example_subscription.go
 	adskip.NewHandler(a.AdSkip).Register(site)
-	relay.New().Register(site)
 	danmaku.NewHandler(a.Danmaku).Register(site)
 
 	admin := member.Group("/admin", auth.RequireAdmin())

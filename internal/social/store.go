@@ -97,6 +97,16 @@ VALUES ($1, $2, $3, NULLIF($4, 0), NULLIF($5, 0), $6, $7)`, n.UserID, n.ActorID,
 // Notify 发一条通知。发给自己的不发。
 func (s *Store) Notify(ctx context.Context, n Notice) error { return notify(ctx, s.pool, n) }
 
+// Broadcast 发给当前所有账号（含发送者）。复用没有关联反馈的反馈通知，reason 存标题。
+func (s *Store) Broadcast(ctx context.Context, adminID int64, title, body string) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `INSERT INTO notifications (user_id, actor_id, kind, body, reason)
+SELECT id, $1, 'feedback', $2, $3 FROM users`, adminID, body, title)
+	return tag.RowsAffected(), err
+}
+
+// IsAnnouncement 区分系统通知和关联到具体反馈的管理员回复。
+func (n Notification) IsAnnouncement() bool { return n.Kind == "feedback" && n.FeedbackID == 0 }
+
 // RemoveComment 由管理员删除一条短评：清空短评文字（评分和看过记录保留），删掉它的回复、点赞和相关通知，再通知作者。
 func (s *Store) RemoveComment(ctx context.Context, adminID, commentID int64, reason string) error {
 	if strings.TrimSpace(reason) == "" {
@@ -351,7 +361,7 @@ func (n Notification) Target() string {
 	switch {
 	case n.Kind == "follow":
 		return "/user/" + id(n.ActorID)
-	case n.Kind == "feedback":
+	case n.Kind == "feedback" && n.FeedbackID > 0:
 		return "/feedback/" + id(n.FeedbackID)
 	case n.CollectionID > 0:
 		return "/me/collections/" + id(n.CollectionID)

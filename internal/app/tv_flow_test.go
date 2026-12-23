@@ -87,6 +87,16 @@ func TestTVPairingAndData(t *testing.T) {
 	if r := call(http.MethodGet, "/api/tv/me", nil); r.status != http.StatusOK || !strings.Contains(r.body, "alice") {
 		t.Fatalf("/api/tv/me: %d %s", r.status, r.body)
 	}
+	// 电视的订阅读取和查询中转都要求有效的电视凭证，并沿用内网拦截。
+	for _, endpoint := range []string{"/api/tv/relay", "/api/tv/subscription/read"} {
+		path := endpoint + "?url=" + url.QueryEscape(s.server.URL+"/healthz")
+		if r := s.do(tv, http.MethodGet, path, nil, nil); r.status != http.StatusUnauthorized {
+			t.Fatalf("%s 无凭证: %d", endpoint, r.status)
+		}
+		if r := call(http.MethodGet, path, nil); r.status != http.StatusForbidden {
+			t.Fatalf("%s 内网地址: %d %s", endpoint, r.status, r.body)
+		}
+	}
 	position := []byte(fmt.Sprintf(`{"items":[{"media_id":%d,"season":1,"episode":3,"position":600,"duration":2700,"at":%d}]}`, id, time.Now().UnixMilli()))
 	if r := call(http.MethodPost, "/api/tv/positions", position); r.status != http.StatusOK {
 		t.Fatalf("存进度: %d %s", r.status, r.body)

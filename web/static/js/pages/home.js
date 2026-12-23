@@ -37,6 +37,10 @@ function insertByTime(container, card) {
 
 async function render() {
   const records = await listPrivate();
+  const ids = new Set(records.map(record => record.rid));
+  for (const card of document.querySelectorAll('[data-continue] [data-rid], [data-continue-list] [data-rid]')) {
+    if (!ids.has(card.dataset.rid)) card.remove();
+  }
   const row = document.querySelector('[data-continue]'), list = document.querySelector('[data-continue-list]');
   if (list || (!row && document.querySelector('[data-empty]') && location.pathname === '/me/history')) {
     let grid = list;

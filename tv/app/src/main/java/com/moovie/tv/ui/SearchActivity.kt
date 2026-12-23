@@ -252,7 +252,7 @@ class SearchActivity : BaseActivity() {
             launch {
                 val results = try {
                     withContext(Dispatchers.Default) {
-                        Repo.search(source, q, 6_000).filter { Match.incompleteKind(it).isEmpty() }
+                        Repo.search(source, q, 10_000).filter { Match.incompleteKind(it).isEmpty() }
                             .map { (Match.normalizeTitle(it.name) + "|" + it.year) to it }
                     }
                 } catch (e: Exception) {

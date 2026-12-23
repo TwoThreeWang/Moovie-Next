@@ -21,7 +21,7 @@ data class Found(val source: Source, val vod: Vod?, val ms: Long, val error: Str
  * 电视直接访问资源站（没有浏览器的跨域限制），不经过影牛服务器。
  */
 object Finder {
-    private const val TIMEOUT_MS = 8_000L
+    private const val TIMEOUT_MS = 10_000L
     private const val MAX_RESULTS_CACHE = 8
 
     data class Snapshot(val found: List<Found>, val done: Boolean)

@@ -16,11 +16,11 @@ import (
 
 const exampleSubscriptionPath = "/sub/example.json"
 
-// exampleSubscriptionURL 是给用户填的示例订阅地址。不在本站，浏览器读取时走 /api/relay 转发。
+// exampleSubscriptionURL 是给用户填的示例订阅地址。不在本站，网页和电视通过后端订阅读取接口访问。
 const exampleSubscriptionURL = "https://static.error.workers.dev/moovie/examplesub.json"
 
 // exampleSubscription 把本站以前提供的 /sub/example.json 跳到外部地址，之前填了这个地址的用户不用改也能继续用。
-// 本站地址由浏览器直接读取（不走转发），跟着跳过去就是跨域请求，外部地址的响应要带 Access-Control-Allow-Origin。
+// 旧地址的重定向也由后端订阅读取接口跟随。
 func (a *App) exampleSubscription(c *gin.Context) {
 	c.Header("Cache-Control", "public, max-age=3600")
 	c.Redirect(http.StatusFound, exampleSubscriptionURL)
@@ -33,6 +33,7 @@ func (a *App) pendingExampleSubscription(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	var pending bool
 	err := a.Pool.QueryRow(c.Request.Context(), `SELECT EXISTS (SELECT 1 FROM example_subscription_users WHERE user_id = $1)
+AND EXISTS (SELECT 1 FROM users WHERE id=$1 AND subscription_url IS NULL)
 AND NOT EXISTS (SELECT 1 FROM keyrings WHERE user_id = $1)`, auth.Current(c).ID).Scan(&pending)
 	if err != nil {
 		c.Error(err)

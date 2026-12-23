@@ -4,12 +4,15 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.FileProvider
 import com.moovie.tv.BuildConfig
 import com.moovie.tv.net.HttpStatusException
 import com.moovie.tv.net.Net
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
@@ -21,27 +24,52 @@ import java.security.MessageDigest
  * 检查新版本 → 下载安装包 → 核对 SHA-256 → 调起系统安装器。版本号低于 min_version_code 时必须升级才能继续用。
  */
 object Updater {
-    /** 这次打开 App 查过没有（每次打开只查一次）。 */
-    @Volatile var checked = false
+    private const val CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
+    private val checkLock = Mutex()
+    @Volatile private var lastCheckedAt: Long? = null
+
+    fun nextCheckDelay(): Long = lastCheckedAt?.let {
+        (CHECK_INTERVAL_MS - (SystemClock.elapsedRealtime() - it)).coerceAtLeast(0L)
+    } ?: 0L
+
     /** 最近一次查到的版本信息，用来在菜单栏提示有更新。 */
     @Volatile var latest: Release? = null
+    @Volatile private var pendingPrompt: Release? = null
+
+    /** 播放中先记住普通更新，返回其他页面再提示；强制更新始终有效。 */
+    fun takeUpdatePrompt(allowOptional: Boolean): Release? {
+        val release = latest?.takeIf { it.required && it.newer } ?: pendingPrompt?.takeIf { allowOptional } ?: return null
+        pendingPrompt = null
+        return release
+    }
 
     data class Release(val versionCode: Int, val versionName: String, val apkUrl: String, val sha256: String, val minVersionCode: Int, val notes: String) {
         val newer get() = versionCode > BuildConfig.VERSION_CODE
         val required get() = BuildConfig.VERSION_CODE < minVersionCode
     }
 
-    /** 问服务器最新版本；没有配置、网络不通都返回 null。 */
-    suspend fun check(): Release? = withContext(Dispatchers.IO) {
-        runCatching {
-            Net.client.newCall(Request.Builder().url(BuildConfig.SITE_URL + "/api/tv/version").build()).execute().use { r ->
-                if (!r.isSuccessful) return@use null
-                val o = JSONObject(r.body?.string().orEmpty())
-                if (o.optInt("version_code") <= 0) return@use null
-                Release(o.optInt("version_code"), o.optString("version_name"), o.optString("apk_url"), o.optString("sha256").lowercase(),
-                    o.optInt("min_version_code"), o.optString("notes")).also { latest = it }
-            }
-        }.getOrNull()
+    /** 自动检查每六小时一次（连接失败也计入）；手动检查不受间隔限制。 */
+    suspend fun check(automatic: Boolean = false): Release? = checkLock.withLock {
+        if (automatic && nextCheckDelay() > 0) return@withLock null
+        lastCheckedAt = SystemClock.elapsedRealtime()
+        withContext(Dispatchers.IO) {
+            runCatching {
+                Net.client.newCall(Request.Builder().url(BuildConfig.SITE_URL + "/api/tv/version").build()).execute().use { r ->
+                    if (!r.isSuccessful) return@use null
+                    val o = JSONObject(r.body?.string().orEmpty())
+                    if (o.optInt("version_code") <= 0) {
+                        latest = null
+                        pendingPrompt = null
+                        return@use null
+                    }
+                    Release(o.optInt("version_code"), o.optString("version_name"), o.optString("apk_url"), o.optString("sha256").lowercase(),
+                        o.optInt("min_version_code"), o.optString("notes")).also {
+                        latest = it
+                        pendingPrompt = it.takeIf { release -> automatic && release.newer }
+                    }
+                }
+            }.getOrNull()
+        }
     }
 
     /** 下载并核对安装包，onProgress 报百分比（0～100，不知道总大小时为 -1）。核对不上抛异常。 */

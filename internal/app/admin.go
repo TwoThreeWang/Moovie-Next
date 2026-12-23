@@ -49,6 +49,8 @@ func (a *App) adminRoutes(r gin.IRouter) {
 	r.POST("/filters/:id/delete", a.adminFilterDelete)
 	r.GET("/feedback", a.adminFeedback)
 	r.POST("/feedback/:id", a.adminFeedbackRespond)
+	r.GET("/notifications", a.adminNotifications)
+	r.POST("/notifications", a.adminNotificationSend)
 	r.GET("/collections", a.adminCollections)
 	r.GET("/collections/:id", a.adminCollectionReview)
 	r.POST("/collections/:id", a.adminCollectionDecision)
@@ -535,6 +537,30 @@ func (a *App) adminFeedback(c *gin.Context) {
 		data["Next"] = "/admin/feedback?state=" + url.QueryEscape(state) + "&page=" + strconv.Itoa(page+1)
 	}
 	a.adminPage(c, "admin_feedback.html", "反馈", "feedback", data)
+}
+
+func (a *App) adminNotifications(c *gin.Context) {
+	_, total, err := a.Users.List(c.Request.Context(), "", 1, 0)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	a.adminPage(c, "admin_notifications.html", "系统通知", "notifications", gin.H{"Total": total})
+}
+
+func (a *App) adminNotificationSend(c *gin.Context) {
+	title := strings.TrimSpace(c.PostForm("title"))
+	body := strings.TrimSpace(c.PostForm("body"))
+	if title == "" || len([]rune(title)) > 100 || body == "" || len([]rune(body)) > 5000 {
+		httpx.Error(c, http.StatusBadRequest, "请填写标题（最多 100 字）和正文（最多 5000 字）")
+		return
+	}
+	count, err := a.Social.Broadcast(c.Request.Context(), auth.Current(c).ID, title, body)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	adminBack(c, "/admin/notifications", fmt.Sprintf("已向 %d 位用户发送系统通知", count))
 }
 
 // adminFeedbackRespond 回复一条反馈；action 为 close 时同时关闭并标上结果（这时回复可以不写）。每次都通知提交人。

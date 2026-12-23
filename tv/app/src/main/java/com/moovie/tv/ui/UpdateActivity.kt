@@ -25,11 +25,10 @@ class UpdateActivity : BaseActivity() {
             r.versionCode.toString(), r.versionName, r.apkUrl, r.sha256, r.minVersionCode.toString(), r.notes,
         ))
 
-        /** 每次打开 App 查一次；有新版本就弹这一页。 */
+        /** 到期才自动联网检查，有新版时显示更新页。 */
         suspend fun checkAndShow(context: Context): Boolean {
-            if (Updater.checked) return false
-            Updater.checked = true
-            val release = Updater.check() ?: return false
+            Updater.check(automatic = true)
+            val release = Updater.takeUpdatePrompt(allowOptional = context !is PlayerActivity) ?: return false
             if (!release.newer) return false
             context.startActivity(intent(context, release))
             return true

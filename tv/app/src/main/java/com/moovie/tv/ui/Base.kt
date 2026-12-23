@@ -24,6 +24,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.isActive
+import com.moovie.tv.data.Updater
 
 /** 所有页面的基类：记录遥控器响应时间。 */
 abstract class BaseActivity : ComponentActivity() {
@@ -61,6 +63,30 @@ abstract class BaseActivity : ComponentActivity() {
             preloads.forEach { glide.clear(it) }
             preloads = emptyList()
         }
+    }
+
+    private var updateJob: Job? = null
+
+    override fun onResume() {
+        super.onResume()
+        if (this is UpdateActivity) return
+        updateJob?.cancel()
+        updateJob = lifecycleScope.launch {
+            while (isActive) {
+                val shown = UpdateActivity.checkAndShow(this@BaseActivity)
+                onUpdateChecked()
+                if (shown) break
+                delay(Updater.nextCheckDelay().coerceAtLeast(1000L))
+            }
+        }
+    }
+
+    protected open fun onUpdateChecked() {}
+
+    override fun onPause() {
+        updateJob?.cancel()
+        updateJob = null
+        super.onPause()
     }
 
     override fun onStop() {

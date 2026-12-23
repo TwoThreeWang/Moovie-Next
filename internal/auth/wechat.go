@@ -134,6 +134,50 @@ func (h *Handler) wechatPage(c *gin.Context) {
 
 func wechatError(c *gin.Context, status int, message string) { c.JSON(status, gin.H{"error": message}) }
 
+// createWechatTicket is shared by browser and television login. It accepts a QR
+// response only from the configured, pinned WeChat identity service.
+func (h *Handler) createWechatTicket(ctx context.Context) (wechatResponse, error) {
+	result, err := h.wechat.call(ctx, "create", "")
+	qr, qrErr := url.Parse(result.QRURL)
+	if err != nil || qrErr != nil || qr.Host == "" || (qr.Scheme != "https" && !(qr.Scheme == "http" && (qr.Hostname() == "localhost" || qr.Hostname() == "127.0.0.1"))) || len(result.Code) != 6 || strings.Trim(result.Code, "0123456789") != "" || len(result.Ticket) != 64 || result.Expires < 1 || result.Expires > 600 || h.pinWechatApp(ctx, result.AppID) != nil {
+		return wechatResponse{}, errors.New("微信服务暂时不可用")
+	}
+	return result, nil
+}
+
+// verifyWechatFlow polls the upstream once while the caller owns the flow lock.
+func (h *Handler) verifyWechatFlow(ctx context.Context, flow *wechatFlow) (string, error) {
+	if flow.openid != "" {
+		return "verified", nil
+	}
+	if time.Now().Before(flow.nextPoll) {
+		return "pending", nil
+	}
+	flow.nextPoll = time.Now().Add(2 * time.Second)
+	result, err := h.wechat.call(ctx, "check", flow.ticket)
+	if err != nil {
+		return "", errors.New("微信服务连接失败，请稍后重试")
+	}
+	switch result.Status {
+	case "pending":
+		return "pending", nil
+	case "expired":
+		flow.expires = time.Time{}
+		return "expired", nil
+	case "success":
+		if result.AppID != flow.appid || result.OpenID == "" || len(result.OpenID) > 256 {
+			flow.expires = time.Time{}
+			return "", errors.New("微信身份验证失败")
+		}
+		flow.openid = result.OpenID
+		flow.ticket = ""
+		flow.expires = time.Now().Add(wechatFinishTTL)
+		return "verified", nil
+	default:
+		return "", errors.New("微信服务响应异常")
+	}
+}
+
 func (h *Handler) wechatCreate(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
@@ -154,9 +198,8 @@ func (h *Handler) wechatCreate(c *gin.Context) {
 		}
 		owner = Current(c).ID
 	}
-	result, err := h.wechat.call(c.Request.Context(), "create", "")
-	qr, qrErr := url.Parse(result.QRURL)
-	if err != nil || qrErr != nil || qr.Host == "" || (qr.Scheme != "https" && !(qr.Scheme == "http" && (qr.Hostname() == "localhost" || qr.Hostname() == "127.0.0.1"))) || len(result.Code) != 6 || strings.Trim(result.Code, "0123456789") != "" || len(result.Ticket) != 64 || result.Expires < 1 || result.Expires > 600 || h.pinWechatApp(c.Request.Context(), result.AppID) != nil {
+	result, err := h.createWechatTicket(c.Request.Context())
+	if err != nil {
 		wechatError(c, 503, "微信服务暂时不可用，请稍后重试")
 		return
 	}
@@ -203,7 +246,7 @@ func (h *Handler) getWechatFlow(c *gin.Context) (*wechatFlow, bool) {
 		return nil, false
 	}
 	flow.mu.Lock()
-	if !time.Now().Before(flow.expires) || (flow.owner != 0 && (Current(c) == nil || Current(c).ID != flow.owner)) {
+	if flow.purpose == "tv" || !time.Now().Before(flow.expires) || (flow.owner != 0 && (Current(c) == nil || Current(c).ID != flow.owner)) {
 		flow.mu.Unlock()
 		return nil, false
 	}
@@ -218,38 +261,14 @@ func (h *Handler) wechatCheck(c *gin.Context) {
 		return
 	}
 	defer flow.mu.Unlock()
-	if flow.openid == "" {
-		if time.Now().Before(flow.nextPoll) {
-			c.JSON(200, gin.H{"status": "pending"})
-			return
-		}
-		flow.nextPoll = time.Now().Add(2 * time.Second)
-		result, err := h.wechat.call(c.Request.Context(), "check", flow.ticket)
-		if err != nil {
-			wechatError(c, 503, "微信服务连接失败，请稍后重试")
-			return
-		}
-		switch result.Status {
-		case "pending":
-			c.JSON(200, gin.H{"status": "pending"})
-			return
-		case "expired":
-			flow.expires = time.Time{}
-			c.JSON(200, gin.H{"status": "expired"})
-			return
-		case "success":
-			if result.AppID != flow.appid || result.OpenID == "" || len(result.OpenID) > 256 {
-				flow.expires = time.Time{}
-				wechatError(c, 503, "微信身份验证失败")
-				return
-			}
-		default:
-			wechatError(c, 503, "微信服务响应异常")
-			return
-		}
-		flow.openid = result.OpenID
-		flow.ticket = ""
-		flow.expires = time.Now().Add(wechatFinishTTL)
+	status, err := h.verifyWechatFlow(c.Request.Context(), flow)
+	if err != nil {
+		wechatError(c, 503, err.Error())
+		return
+	}
+	if status != "verified" {
+		c.JSON(200, gin.H{"status": status})
+		return
 	}
 	user, err := h.users.ByOpenID(c.Request.Context(), flow.openid)
 	if err != nil && !errors.Is(err, ErrNotFound) {
@@ -273,6 +292,16 @@ func (h *Handler) wechatCheck(c *gin.Context) {
 	response := gin.H{"status": "verified", "purpose": flow.purpose, "linked": user != nil}
 	if user != nil {
 		response["user_id"] = user.ID
+		var migrated bool
+		if err := h.users.db.QueryRow(c.Request.Context(), `SELECT subscription_url IS NOT NULL FROM users WHERE id=$1`, user.ID).Scan(&migrated); err != nil {
+			wechatError(c, 503, "账号配置查询失败")
+			return
+		}
+		response["migrated"] = migrated
+		if migrated {
+			c.JSON(200, response)
+			return
+		}
 		trusted := flow.purpose == "login" && h.wechatTrusted(c, user)
 		response["trusted"] = trusted
 		var salt, blob []byte
@@ -439,6 +468,17 @@ func (h *Handler) wechatFinish(c *gin.Context) {
 			return
 		}
 		err = nil
+	case "login":
+		if flow.purpose != "login" || user == nil {
+			fail("微信尚未绑定账号")
+			return
+		}
+		var migrated bool
+		err = h.users.db.QueryRow(ctx, `SELECT subscription_url IS NOT NULL FROM users WHERE id=$1`, user.ID).Scan(&migrated)
+		if err != nil || !migrated {
+			fail("请先恢复旧账号数据")
+			return
+		}
 	case "trusted":
 		if flow.purpose != "login" || user == nil || !h.wechatTrusted(c, user) ||
 			flow.trustedUser != user.ID || flow.trustedVersion != body.Version || flow.trustedSalt != body.Salt {
@@ -473,7 +513,7 @@ func (h *Handler) wechatFinish(c *gin.Context) {
 			user.SessionEpoch, err = h.users.resetWechatKeyring(ctx, user, string(hash))
 		} else {
 			err = h.users.db.QueryRow(ctx, `UPDATE users SET password_hash=$2,session_epoch=session_epoch+1 WHERE id=$1 AND session_epoch=$3 AND openid=$4
-RETURNING session_epoch, EXISTS(SELECT 1 FROM keyrings WHERE user_id=$1)`, user.ID, string(hash), user.SessionEpoch, user.OpenID).Scan(&user.SessionEpoch, &recoveryRequired)
+RETURNING session_epoch, subscription_url IS NULL AND EXISTS(SELECT 1 FROM keyrings WHERE user_id=$1)`, user.ID, string(hash), user.SessionEpoch, user.OpenID).Scan(&user.SessionEpoch, &recoveryRequired)
 		}
 	default:
 		fail("请求格式不正确")
@@ -522,7 +562,7 @@ func (s *Store) resetWechatKeyring(ctx context.Context, u *User, hash string) (i
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx))
 	var epoch int
-	err = tx.QueryRow(ctx, `UPDATE users SET password_hash=$2,session_epoch=session_epoch+1 WHERE id=$1 AND session_epoch=$3 RETURNING session_epoch`, u.ID, hash, u.SessionEpoch).Scan(&epoch)
+	err = tx.QueryRow(ctx, `UPDATE users SET password_hash=$2,session_epoch=session_epoch+1,subscription_url=COALESCE(subscription_url,'') WHERE id=$1 AND session_epoch=$3 RETURNING session_epoch`, u.ID, hash, u.SessionEpoch).Scan(&epoch)
 	if err != nil {
 		return 0, err
 	}

@@ -10,13 +10,14 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"moovie/internal/relay"
 )
 
 func TestTVRoutesRegister(t *testing.T) {
 	// 路由冲突（比如 /api/tv/pair/claim 和 /api/tv/pair/:code）在注册时就会 panic
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	(&App{}).tvRoutes(router, router.Group(""), router.Group(""))
+	(&App{}).tvRoutes(router, router.Group(""), router.Group(""), relay.New())
 }
 
 func TestValidTVKey(t *testing.T) {

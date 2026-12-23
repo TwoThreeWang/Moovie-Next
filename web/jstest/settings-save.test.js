@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as idb from '../static/js/core/idb.js';
 import * as sources from '../static/js/core/sources.js';
-import { afterLogin, saveSubscriptionToAccount } from '../static/js/core/keyring.js';
+import { saveAccountSubscription } from '../static/js/core/account-data.js';
 
 // 只模拟本次操作用到的 DOM 接口，运行真实的设置页事件处理代码。
 class Element {
@@ -19,7 +19,7 @@ const OriginalFormData=globalThis.FormData;
 const oldURL='https://moovie.test/old.json',newURL='https://moovie.test/new.json';
 
 test.beforeEach(async t=>{
-  await idb.clearPrefix('u1:'); remote=null; mode='ok'; started=false; release=null;passwordPosts=0;
+  await idb.clearPrefix('u1:'); remote={migrated:true,subscription:""}; mode='ok'; started=false; release=null;passwordPosts=0;
   delete globalThis.isSecureContext;
   nodes=Object.fromEntries(['sub-form','sub-url','sub-status','src-table','sub-refresh','sub-clear'].map(k=>[k,new Element()]));
   nodes['sub-form'].buttons=[new Element(),nodes['sub-refresh'],nodes['sub-clear']];
@@ -37,30 +37,27 @@ test.beforeEach(async t=>{
   globalThis.CSS={escape:value=>value};
   globalThis.fetch=async(path,options={})=>{
     const u=new URL(path,location.href);
-    if(u.pathname==='/api/keyring'){
+    if(u.pathname==='/api/account-data'||u.pathname==='/api/account-data/subscription'){
       if(options.method==='PUT'){
         if(mode==='hold'){started=true;await new Promise(resolve=>release=resolve)}
         if(mode==='fail')return Response.json({error:'failure'},{status:500});
         const body=JSON.parse(options.body);
-        remote={...body,version:(remote?.version??0)+1};
-        return Response.json({version:remote.version});
+        remote={migrated:true,subscription:body.url};
+        return Response.json({ok:true});
       }
       return remote?Response.json(remote):Response.json({error:'none'},{status:404});
     }
     if(u.pathname==='/settings/password'){
       passwordPosts++;
       if(mode==='fail')return Response.json({error:'密码修改失败，请重试。'},{status:500});
-      const wire=JSON.parse(options.body.get('keyring'));
-      assert.equal(wire.base,remote.version);
-      remote={...wire,version:remote.version+1};
-      return Response.json({keyring_version:remote.version,redirect:'https://moovie.test/settings?saved=account#account'});
+      assert.equal(options.body.get('keyring'),undefined);
+      return Response.json({redirect:'https://moovie.test/settings?saved=account#account'});
     }
-    if(u.pathname.endsWith('.json'))return Response.json({sources:[{key:'test',name:'测试源',api:'https://source.example/api.php/provide/vod/'}]});
+    if(u.pathname==='/api/subscription/read')return Response.json({sources:[{key:'test',name:'测试源',api:'https://source.example/api.php/provide/vod/'}]});
     if(u.pathname==='/api/relay')return Response.json({list:[]});
     throw new Error('unexpected request');
   };
-  await afterLogin('password-123');
-  await saveSubscriptionToAccount(oldURL);
+  await saveAccountSubscription(oldURL);
   await import('../static/js/pages/settings.js?case='+t.name);
   await new Promise(resolve=>setTimeout(resolve,0));
 });
@@ -84,7 +81,7 @@ test('设置页上传失败有持续可见的失败提示，并保留旧配置�
   await nodes['sub-form'].events.submit({preventDefault(){}});
   assert.equal(nodes['sub-status'].classList.contains('error'),true);
   assert.equal(nodes['sub-status'].attributes.role,'alert');
-  assert.match(nodes['sub-status'].textContent,/服务器/);
+  assert.match(nodes['sub-status'].textContent,/保存订阅失败/);
   assert.equal(nodes['sub-url'].value,newURL);
   assert.equal((await sources.getSubscription()).url,oldURL);
   assert.equal(nodes['sub-form'].buttons[0].disabled,false);
@@ -93,38 +90,33 @@ test('设置页上传失败有持续可见的失败提示，并保留旧配置�
 test('清除失败时保留旧订阅并显示错误',async()=>{
   mode='fail';
   await nodes['sub-clear'].events.click();
-  assert.match(nodes['sub-status'].textContent,/服务器/);
+  assert.match(nodes['sub-status'].textContent,/保存订阅失败/);
   assert.equal(nodes['sub-status'].attributes.role,'alert');
   assert.equal((await sources.getSubscription()).url,oldURL);
 });
 
 
-test('HTTP 加密不可用时不发送改密码请求，并在密码表单显示失败原因',async()=>{
+test('已迁移的账号改密码不依赖浏览器加密',async()=>{
   globalThis.isSecureContext=false;
   await nodes['password-form'].events.submit({preventDefault(){},currentTarget:nodes['password-form']});
-  assert.equal(passwordPosts,0);
-  const notice=nodes['password-form'].children[0];
-  assert.match(notice.textContent,/HTTPS/);
-  assert.equal(notice.attributes.role,'alert');
+  assert.equal(passwordPosts,1);
+  assert.equal(remote.subscription,oldURL);
   assert.equal(nodes['password-button'].disabled,false);
 });
 
 test('改密码服务端失败会显示错误并保留原账号配置',async()=>{
-  const originalBlob=remote.blob;mode='fail';
+  const originalBlob=remote.subscription;mode='fail';
   await nodes['password-form'].events.submit({preventDefault(){},currentTarget:nodes['password-form']});
   assert.equal(passwordPosts,1);
-  assert.equal(remote.blob,originalBlob);
+  assert.equal(remote.subscription,originalBlob);
   assert.match(nodes['password-form'].children[0].textContent,/密码修改失败/);
   assert.equal(nodes['password-form'].children[0].attributes.role,'alert');
 });
 
-test('改密码提交包含预先加密的配置，确认后才切换本机密钥并跳转',async()=>{
-  const previous=await idb.get('kv','u1:keyring');
+test('改密码不再更新订阅配置，成功后跳转',async()=>{
   await nodes['password-form'].events.submit({preventDefault(){},currentTarget:nodes['password-form']});
   assert.equal(passwordPosts,1);
-  const local=await idb.get('kv','u1:keyring');
-  assert.notEqual(local.salt,previous.salt);
-  assert.equal(local.version,remote.version);
-  assert.equal(location.search,'?saved=account');
+  assert.equal(remote.subscription,oldURL);
   assert.equal((await sources.getSubscription()).url,oldURL);
+  assert.match(location.href,/saved=account/);
 });

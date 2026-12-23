@@ -1,0 +1,9 @@
+{{define "content"}}<main class="admin">{{template "admin_nav" .}}
+<section class="card-panel"><h2>发送系统通知</h2>
+<p class="hint">预计接收人数 {{.Total}} 人。发送后，所有当前注册账号（含管理员）都会收到一条未读站内通知。</p>
+<form class="form" method="post" action="/admin/notifications">{{template "csrf" .CSRF}}
+<label>标题<input name="title" maxlength="100" required></label>
+<label>正文<textarea name="body" rows="6" maxlength="5000" required></textarea></label>
+<div class="form-actions"><button class="btn btn-primary" type="submit" data-confirm-click="确认向所有注册用户发送这条系统通知？">全员发送</button></div>
+</form></section>
+</main>{{end}}

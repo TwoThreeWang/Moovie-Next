@@ -16,7 +16,7 @@ internal suspend fun Call.readText(authenticated: Boolean = false): String = sus
             result.resumeWith(runCatching {
                 response.use {
                     if (authenticated && it.code == 401) throw SignedOutException()
-                    if (!it.isSuccessful) throw HttpStatusException(it.code)
+                    if (!it.isSuccessful) throw HttpStatusException(it.code, if (it.code == 409) it.body?.string() else null)
                     it.body?.string().orEmpty()
                 }
             })

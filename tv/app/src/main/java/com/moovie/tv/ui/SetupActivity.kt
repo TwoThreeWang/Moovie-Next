@@ -37,7 +37,7 @@ class SetupActivity : BaseActivity() {
             }
         } else {
             reload.visibility = android.view.View.GONE
-            findViewById<TextView>(R.id.how).text = "请先在手机浏览器打开影牛，到「设置 → 播放源」添加订阅，再回到电视扫码登录。"
+            findViewById<TextView>(R.id.how).text = "请先在手机浏览器打开影牛，到「设置 → 播放源」添加订阅，再回到电视登录。"
         }
         findViewById<TextView>(R.id.btnCheck).setOnClickListener { startActivity(Intent(this, CheckActivity::class.java)) }
         // 扫码登录（正式用法）。登录着但账号里没有播放源时，先退出再扫，手机那边加好订阅后重新同步过来
@@ -53,10 +53,21 @@ class SetupActivity : BaseActivity() {
             }
         }
         if (Account.signedIn) {
-            reload.visibility = android.view.View.GONE
+            reload.visibility = android.view.View.VISIBLE
+            reload.text = "立即同步"
+            reload.setOnClickListener {
+                lifecycleScope.launch {
+                    Account.refreshSubscription(this@SetupActivity, force = true)
+                    val problem = Config.load(this@SetupActivity)
+                    if (problem == null) {
+                        startActivity(Intent(this@SetupActivity, HomeActivity::class.java))
+                        finish()
+                    } else findViewById<TextView>(R.id.problem).text = problem
+                }
+            }
             findViewById<TextView>(R.id.title).text = "账号里还没有播放源"
-            findViewById<TextView>(R.id.how).text = "在手机浏览器打开影牛，到「设置 → 播放源」添加订阅，然后在电视上选「退出并重新扫码」，播放源会随扫码一起同步过来。"
-            findViewById<TextView>(R.id.btnPair).requestFocus()
+            findViewById<TextView>(R.id.how).text = "在手机浏览器打开影牛，到「设置 → 播放源」添加订阅，然后在电视上选择「立即同步」。"
+            reload.requestFocus()
             return
         }
         if (BuildConfig.DEV_TOOLS) reload.requestFocus() else findViewById<TextView>(R.id.btnPair).requestFocus()

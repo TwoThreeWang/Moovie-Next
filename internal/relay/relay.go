@@ -153,7 +153,13 @@ func newRelay(allowPrivate bool) *Relay {
 
 // Register 挂载路由。要登录：游客用不到播放源，也免得被人当成公共代理。
 func (r *Relay) Register(router gin.IRouter) {
-	router.GET("/api/relay", auth.Require(), r.serve)
+	r.RegisterAuthenticated(router.Group("/api", auth.Require()))
+}
+
+// RegisterAuthenticated shares the same limiter, cache and upstream connection pool with TV.
+func (r *Relay) RegisterAuthenticated(router gin.IRouter) {
+	router.GET("/relay", r.serve)
+	router.GET("/subscription/read", r.serveSubscription)
 }
 
 func hashURL(raw string) string {
@@ -322,7 +328,12 @@ func (r *Relay) finishFlight(f *relayFlight, fk flightKey, cacheTTL time.Duratio
 	}
 }
 
-func (r *Relay) serve(c *gin.Context) {
+func (r *Relay) serve(c *gin.Context) { r.serveRequest(c, false) }
+
+func (r *Relay) serveSubscription(c *gin.Context) { r.serveRequest(c, true) }
+
+func (r *Relay) serveRequest(c *gin.Context, parse bool) {
+	c.Header("Cache-Control", "no-store")
 	user := auth.Current(c)
 	if !r.limiter.Allow(strconv.FormatInt(user.ID, 10)) {
 		httpx.Error(c, http.StatusTooManyRequests, "查询太频繁，请稍后再试")
@@ -353,6 +364,28 @@ func (r *Relay) serve(c *gin.Context) {
 		return
 	case res.err != nil:
 		httpx.Error(c, http.StatusBadGateway, "连不上对方")
+		return
+	}
+	// 上游的 401 是播放源认证失败，不能让电视误判本站登录失效。
+	if res.status == http.StatusUnauthorized {
+		httpx.Error(c, http.StatusBadGateway, "播放源需要认证")
+		return
+	}
+	if parse {
+		if res.status < 200 || res.status >= 300 {
+			httpx.Error(c, res.status, "读取订阅失败（HTTP "+strconv.Itoa(res.status)+"）")
+			return
+		}
+		result := parseSubscription(res.body, target)
+		if len(result.Sources) == 0 {
+			message := "订阅里没有可用的源"
+			if len(result.Errors) > 0 {
+				message = result.Errors[0]
+			}
+			httpx.Error(c, http.StatusUnprocessableEntity, message)
+			return
+		}
+		c.JSON(http.StatusOK, result)
 		return
 	}
 	// 一律当纯文本交回：内容是别人网站的，不能让它以本站的身份被当成网页打开。

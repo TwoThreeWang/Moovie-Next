@@ -24,7 +24,7 @@ type moduleMap struct {
 	hash string        // 这几段内联脚本的哈希（空格分隔），加进 CSP 才能执行
 	// pages 是每个页面脚本（如 "pages/home.js"）还需要预加载的模块（带版本号的地址），已经在 head 里的不重复。
 	pages map[string][]string
-	// signedIn 是登录后每个页面都要用的模块：app.js 打开页面就在后台同步账号（import('./core/keyring.js')），
+	// signedIn 是登录后每个页面都要用的模块：app.js 打开页面就在后台同步账号（import('./core/account-data.js')），
 	// 预加载以后网络不好时也多半已经下载好了，不会因为"同步用的代码没下载下来"而失败。
 	signedIn []string
 }
@@ -185,7 +185,7 @@ func buildModuleMapFrom(files fs.FS, version string) (moduleMap, error) {
 		}
 	}
 	var signedIn []string
-	for _, module := range append([]string{"core/keyring.js"}, dependencies(graph, "core/keyring.js")...) {
+	for _, module := range append([]string{"core/account-data.js"}, dependencies(graph, "core/account-data.js")...) {
 		if url := versioned(module); url != "" && !common[module] {
 			signedIn = append(signedIn, url)
 		}

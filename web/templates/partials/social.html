@@ -63,7 +63,9 @@
 
 {{define "notification"}}{{with .N}}<li class="note{{if not .Read}} unread{{end}}" id="note-{{.ID}}">
 <a class="note-main" href="/notifications/{{.ID}}/open" data-no-prerender>
-{{if or (eq .Kind "feedback") (eq .Kind "removed") (eq .Kind "muted") .CollectionID}}<span class="avatar avatar-emoji sm admin-badge" aria-hidden="true"><svg class="i"><use href="#i-shield"/></svg></span>
+{{if .IsAnnouncement}}<span class="avatar avatar-emoji sm admin-badge" aria-hidden="true"><svg class="i"><use href="#i-shield"/></svg></span>
+<div class="announcement"><p><b>系统通知</b></p><p><strong>{{.Reason}}</strong></p><p class="dim announcement-body">{{.Excerpt}}</p><time>{{timeago .CreatedAt}}</time></div>
+{{else if or (eq .Kind "feedback") (eq .Kind "removed") (eq .Kind "muted") .CollectionID}}<span class="avatar avatar-emoji sm admin-badge" aria-hidden="true"><svg class="i"><use href="#i-shield"/></svg></span>
 <div><p><b>管理员</b>
 {{if eq .Kind "feedback"}}回复了你的反馈{{else if eq .Kind "muted"}}限制了你的发言{{else if eq .Kind "collection_approved"}}通过了你的片单投稿{{else if eq .Kind "collection_returned"}}退回了你的片单投稿{{else if eq .Kind "collection_removed"}}下架了你的片单{{else}}删除了你{{if .MediaTitle}}在《{{.MediaTitle}}》下{{end}}的一条内容{{end}}</p>
 {{if eq .Kind "muted"}}<p class="dim">你{{.Excerpt}}。这段时间里不能发短评、回复和弹幕，其他功能照常。有疑问可以在反馈里申诉。</p>

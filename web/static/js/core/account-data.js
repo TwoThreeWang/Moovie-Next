@@ -1,0 +1,140 @@
+// The only remaining use of the legacy encryption keys is reading old data.
+import { api, userKey } from './api.js';
+import * as idb from './idb.js';
+import * as sources from './sources.js';
+import { normalizeTitle } from '../lib/title.js';
+import { sha256 } from '../lib/pow.js';
+import { deriveWrapKey, unwrapKeyring, fromBase64, deriveKeys, open, toHex } from '../lib/vault.js';
+
+function responseError(response, message, { conflict = false } = {}) {
+  const status = response.status;
+  return Object.assign(new Error(message), { temporary: status >= 500 || status === 408 || status === 429 || (conflict && status === 409) });
+}
+
+export async function accountData() {
+  const response = await api('/api/account-data', { cache: 'no-store' });
+  if (!response.ok) throw responseError(response, '账号配置读取失败，请重试。');
+  return response.json();
+}
+
+export async function historyId({ title, year, type }) {
+  const text = `${normalizeTitle(title)}|${year || 0}|${type || ''}`;
+  // SHA-256 is only a deterministic identifier here; it does not depend on a password.
+  return toHex(sha256(new TextEncoder().encode(text)));
+}
+
+async function applySubscription(url) {
+  const current = await sources.getSubscription();
+  if ((current?.url ?? '') === url) return false;
+  if (!url) await sources.clearSubscription();
+  else {
+    try { await sources.setSubscription(url); }
+    catch { await sources.saveSubscription({ url, sources: [], errors: ['订阅地址已同步，但暂时读取失败。'], fetchedAt: 0 }); }
+  }
+  return true;
+}
+
+async function legacyPayload(password) {
+  const response = await api('/api/keyring', { cache: 'no-store' });
+  if (response.status === 404) return { payload: {}, version: 0 };
+  if (!response.ok) throw responseError(response, '旧账号配置暂时不可用，请稍后重试。');
+  const remote = await response.json();
+  const local = await idb.get('kv', userKey('keyring'));
+  let key = local?.salt === remote.salt ? local.wrapKey : null;
+  let payload;
+  if (key) {
+    try { payload = await unwrapKeyring(key, fromBase64(remote.blob)); } catch { key = null; }
+  }
+  if (!payload && password) {
+    key = await deriveWrapKey(password, fromBase64(remote.salt), remote.iterations);
+    try { payload = await unwrapKeyring(key, fromBase64(remote.blob)); } catch { /* retain legacy data */ }
+  }
+  if (!payload) throw new Error('旧账号数据尚未迁移，请在原设备上登录，或使用原密码登录一次。');
+  return { payload, version: remote.version, key, remote };
+}
+
+async function legacyRecords(payload) {
+  const master = payload.key || await idb.get('kv', userKey('masterKey'));
+  let encKey;
+  const records = [];
+  let since = 0;
+  for (;;) {
+    const response = await api('/api/private-history?since=' + since, { cache: 'no-store' });
+    if (!response.ok) throw responseError(response, '旧观看记录读取失败。');
+    const page = await response.json();
+    for (const item of page.items) {
+      let data = null;
+      if (item.blob) {
+        if (!master) throw new Error('缺少旧观看记录的密钥，请在原设备迁移。');
+        encKey ??= (await deriveKeys(master)).encKey;
+        data = await open(encKey, fromBase64(item.blob));
+      }
+      records.push({ legacy_rid: item.rid, version: item.version, rid: data ? await historyId(data) : item.rid, data });
+    }
+    if (page.items.length < 500) break;
+    if (page.version <= since) throw new Error('旧观看记录版本异常。');
+    since = page.version;
+  }
+  return records;
+}
+
+async function migrateLegacy(password) {
+  const { payload, version } = await legacyPayload(password);
+  const records = await legacyRecords(payload);
+  const local = [];
+  const legacyIDs = new Set(records.map(r => r.legacy_rid));
+  const logged = await idb.entries('private', userKey('p:'));
+  for (const { value } of logged) {
+    const legacyID = value.legacyRID || value.rid;
+    const original = records.find(r => r.legacy_rid === legacyID);
+    if (original && !original.data) {
+      // A server-side legacy deletion may still have readable identity on this device.
+      if (value.data) original.rid = await historyId(value.data);
+      else if (value.managed || value.legacyRID) original.rid = value.rid;
+      continue;
+    }
+    if (value.dirty && !value.data) {
+      if (original) original.data = null;
+      else if (value.managed || value.legacyRID) local.push({ rid: value.rid, data: null });
+      continue;
+    }
+    if (value.data && (!legacyIDs.has(value.rid) || (value.dirty && (value.data.at ?? 0) >= (original?.data?.at ?? 0)))) {
+      local.push({ rid: await historyId(value.data), data: value.data });
+    }
+  }
+  let subscription = payload.sub || (!payload.subSet ? (await sources.getSubscription())?.url : '') || '';
+  if (!version && !subscription) {
+    const response = await api('/api/example-subscription', { cache: 'no-store' });
+    if (response.ok) subscription = (await response.json()).url || '';
+    else if (response.status !== 404) throw responseError(response, '示例订阅暂时不可用，请稍后重试。');
+  }
+  const response = await api('/api/account-data/migrate', { method: 'POST', json: { subscription, keyring_version: version, records, local } });
+  if (!response.ok) throw responseError(response, '账号迁移暂未完成，旧数据已保留，请稍后重试。', { conflict: true });
+  return response.json();
+}
+
+let pending = Promise.resolve();
+function serial(work) {
+  const result = pending.then(work);
+  pending = result.catch(() => {});
+  return result;
+}
+
+async function sync(password) {
+  let data = await accountData();
+  if (!data.migrated) data = await migrateLegacy(password);
+  if (!data.migrated) throw new Error('账号迁移暂未完成。');
+  await applySubscription(data.subscription ?? '');
+  return 'synced';
+}
+
+export const syncAccountData = (password) => serial(() => sync(password));
+
+export const saveAccountSubscription = (url) => serial(async () => {
+  await sync();
+  const candidate = url ? await sources.readSubscription(url) : null;
+  const response = await api('/api/account-data/subscription', { method: 'PUT', json: { url: candidate?.url ?? '' } });
+  if (!response.ok) throw new Error('保存订阅失败，请稍后重试。');
+  if (candidate) await sources.saveSubscription(candidate);
+  else await sources.clearSubscription();
+});

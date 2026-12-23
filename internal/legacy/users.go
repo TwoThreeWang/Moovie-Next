@@ -111,7 +111,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING`,
 // markExampleSubscription 记下这是从旧版迁移过来的账号：第一次在新站登录时，浏览器自动填入示例订阅
 // （临时功能，见 internal/app/example_subscription.go）。
 func (m *migrator) markExampleSubscription(userID int64) error {
-	return m.write(nil, "", `INSERT INTO example_subscription_users (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, userID)
+	return m.write(nil, "", `WITH marked AS (INSERT INTO example_subscription_users (user_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING user_id) UPDATE users SET subscription_url=NULL WHERE id IN (SELECT user_id FROM marked)`, userID)
 }
 
 func (m *migrator) migrateFollows() error {

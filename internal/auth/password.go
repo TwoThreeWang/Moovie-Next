@@ -37,14 +37,17 @@ func (s *Store) SetPasswordAndKeyring(ctx context.Context, id int64, expectedEpo
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx))
 	var epoch int
-	if err = tx.QueryRow(ctx, `SELECT session_epoch FROM users WHERE id=$1 FOR NO KEY UPDATE`, id).Scan(&epoch); err != nil {
+	var subscription *string
+	if err = tx.QueryRow(ctx, `SELECT session_epoch,subscription_url FROM users WHERE id=$1 FOR UPDATE`, id).Scan(&epoch, &subscription); err != nil {
 		return 0, 0, err
 	}
 	if epoch != expectedEpoch {
 		return 0, 0, ErrPasswordConflict
 	}
 	var version int64
-	if k == nil {
+	if subscription != nil {
+		// migrated account has no password-dependent configuration
+	} else if k == nil {
 		var exists bool
 		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM keyrings WHERE user_id=$1)`, id).Scan(&exists); err != nil {
 			return 0, 0, err

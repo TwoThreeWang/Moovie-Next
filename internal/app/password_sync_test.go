@@ -16,6 +16,9 @@ import (
 func TestPasswordChangeRequiresAndCommitsEncryptedConfiguration(t *testing.T) {
 	s := newSite(t)
 	s.register("evan")
+	if _, err := s.app.Pool.Exec(t.Context(), `UPDATE users SET subscription_url=NULL`); err != nil {
+		t.Fatal(err)
+	}
 	salt := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 16))
 	blob := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{8}, 64))
 	if r := s.json(http.MethodPut, "/api/keyring", map[string]any{"salt": salt, "blob": blob, "iterations": 310000, "base": 0}); r.status != 200 {

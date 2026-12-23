@@ -15,6 +15,9 @@ func rid(b byte) []byte { return bytes.Repeat([]byte{b}, 32) }
 func TestPutDetectsConflicts(t *testing.T) {
 	pool := testdb.Pool(t)
 	testdb.User(t, pool, 1, 2)
+	if _, err := pool.Exec(context.Background(), `UPDATE users SET subscription_url=NULL`); err != nil {
+		t.Fatal(err)
+	}
 	store := vault.NewStore(pool)
 	ctx := context.Background()
 
@@ -52,6 +55,9 @@ func TestPutDetectsConflicts(t *testing.T) {
 func TestPutLimits(t *testing.T) {
 	pool := testdb.Pool(t)
 	testdb.User(t, pool, 1)
+	if _, err := pool.Exec(context.Background(), `UPDATE users SET subscription_url=NULL`); err != nil {
+		t.Fatal(err)
+	}
 	store := vault.NewStore(pool)
 	ctx := context.Background()
 	if _, _, err := store.Put(ctx, 1, []byte("short"), []byte("x"), 0); err == nil {

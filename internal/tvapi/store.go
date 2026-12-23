@@ -253,6 +253,11 @@ func issue(ctx context.Context, tx execer, userID int64, epoch int, device strin
 	return token, err
 }
 
+// Issue signs in a TV after an existing account has been verified by WeChat.
+func (s *Store) Issue(ctx context.Context, userID int64, epoch int, device string) (string, error) {
+	return issue(ctx, s.pool, userID, epoch, device)
+}
+
 // Authenticate 校验电视凭证，返回用户 ID 和签发时的密码版本，顺便记下最近使用时间（一小时内只记一次）
 // 和电视报的版本（version 为空时不改，2026-12 之前的版本不报）。
 func (s *Store) Authenticate(ctx context.Context, token, version string) (userID int64, epoch int, err error) {

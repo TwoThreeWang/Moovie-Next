@@ -1629,3 +1629,26 @@ test('首选源返回 503 后本轮只请求和计数 1 次', async () => {
   assert.equal(s1Stats.fail, 1);
   assert.equal(s1Stats.streak, 1);
 });
+
+test('外部订阅使用后端解析结果，强制刷新绕过中转缓存，失败保留旧列表', async () => {
+  const url = 'https://config.example/sub.json';
+  const requests = [];
+  let fail = false;
+  globalThis.fetch = async (path) => {
+    const request = new URL(path, location.href);
+    assert.equal(request.pathname, '/api/subscription/read');
+    assert.equal(request.searchParams.get('url'), url);
+    requests.push(request.searchParams.get('fresh'));
+    if (fail) return Response.json({ error: 'TVBox 多仓配置暂不支持' }, { status: 422 });
+    return Response.json({ sources: SUB.sources, errors: ['跳过一个爬虫站点'] });
+  };
+  await sources.setSubscription(url);
+  assert.deepEqual((await sources.getSubscription()).sources, SUB.sources);
+  assert.equal((await sources.getSubscription()).errors[0], '跳过一个爬虫站点');
+  await sources.refreshSubscription();
+  assert.deepEqual(requests, [null]);
+  fail = true;
+  await assert.rejects(sources.refreshSubscription({ force: true }), /多仓配置/);
+  assert.deepEqual(requests, [null, '1']);
+  assert.deepEqual((await sources.getSubscription()).sources, SUB.sources);
+});

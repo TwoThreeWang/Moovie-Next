@@ -10,7 +10,7 @@ import java.security.cert.CertificateExpiredException
 import java.security.cert.CertificateNotYetValidException
 import javax.net.ssl.SSLException
 
-class HttpStatusException(val code: Int) : Exception("HTTP $code")
+class HttpStatusException(val code: Int, val responseBody: String? = null) : Exception("HTTP $code")
 
 /** 把网络异常翻译成用户看得懂的一句话，对应设计稿里的几种出错页。 */
 object NetError {

@@ -20,8 +20,8 @@ export async function syncThenEnter({ form, button, password, redirect, failedPr
   const target = redirect || '/';
   if (button) button.textContent = '正在同步播放源…';
   try {
-    const { afterLogin, LOCAL_ONLY_MESSAGE } = await import('./keyring.js');
-    if (await afterLogin(password) === 'local-only') throw new Error(LOCAL_ONLY_MESSAGE);
+    const { syncAccountData } = await import('./account-data.js');
+    await syncAccountData(password);
   } catch (error) {
     showFormError(form, failedPrefix + (error.message || '请稍后重试。'));
     form.querySelector('[name="password"]').value = '';

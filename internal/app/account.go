@@ -146,7 +146,9 @@ type exportData struct {
 	Feedback            []exportFeedback `json:"feedback"`
 	Collections         json.RawMessage  `json:"collections"`
 	CollectionFavorites json.RawMessage  `json:"collection_favorites"`
-	Note                string           `json:"private_history_note"`
+	PrivateHistory      json.RawMessage  `json:"private_history"`
+	Subscription        *string          `json:"subscription_url"`
+	Note                string           `json:"private_history_note,omitempty"`
 }
 
 // collectExport 读出一个账号在服务器上的所有数据。
@@ -154,7 +156,13 @@ func (a *App) collectExport(ctx context.Context, user *auth.User) (*exportData, 
 	data := &exportData{ExportedAt: time.Now(), Site: a.Config.SiteURL,
 		Library: []exportEntry{}, Progress: []exportProgress{}, Replies: []exportText{}, Danmaku: []exportText{},
 		Following: []string{}, Feedback: []exportFeedback{},
-		Note: "没有元数据的作品的观看历史在服务器上是加密保存的，服务器解不开。在网页上点导出时，浏览器会把它解密后附在 private_history 里。"}
+		PrivateHistory: json.RawMessage("[]")}
+	if err := a.Pool.QueryRow(ctx, `SELECT subscription_url, COALESCE((SELECT jsonb_agg(data || jsonb_build_object('episode',data->'ep','position_seconds',data->'pos','duration_seconds',data->'dur','completed',COALESCE(data->'done','false'::jsonb),'watched_at',CASE WHEN (data->>'at')::bigint BETWEEN 0 AND 253402300799999 THEN to_timestamp((data->>'at')::bigint / 1000.0) END) ORDER BY server_version DESC) FROM account_history WHERE user_id=$1 AND data IS NOT NULL),'[]'::jsonb) FROM users WHERE id=$1`, user.ID).Scan(&data.Subscription, &data.PrivateHistory); err != nil {
+		return nil, err
+	}
+	if data.Subscription == nil {
+		data.Note = "旧账号的历史数据尚未迁移，可在原设备登录后再导出。"
+	}
 	data.Account.Email, data.Account.Username, data.Account.Public = user.Email, user.Username, user.IsPublic
 	data.Account.DoubanID, data.Account.CreatedAt = user.DoubanUserID, user.CreatedAt
 

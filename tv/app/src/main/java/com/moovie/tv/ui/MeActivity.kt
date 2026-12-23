@@ -16,6 +16,8 @@ import com.moovie.tv.data.Account
 import com.moovie.tv.data.Collector
 import com.moovie.tv.data.Config
 import com.moovie.tv.data.Prefs
+import com.moovie.tv.data.PrivateHistory
+import com.moovie.tv.data.Progress
 import com.moovie.tv.data.SpeedStore
 import com.moovie.tv.data.Updater
 import com.moovie.tv.net.NetError
@@ -184,18 +186,38 @@ class MeActivity : BaseActivity() {
             nextButton.isEnabled = false
             loadJob = lifecycleScope.launch {
                 try {
-                    val page = TvApi.library(kind, target, pageSize)
+                    val privateRecords = if (kind == "history") {
+                        PrivateHistory.sync(this@MeActivity)
+                        PrivateHistory.recent(this@MeActivity, includeCompleted = true)
+                    } else emptyList()
+                    val privatePage = privateRecords.drop(target).take(pageSize)
+                    val remoteOffset = (target - privateRecords.size).coerceAtLeast(0)
+                    val remoteLimit = pageSize - privatePage.size
+                    val page = if (remoteLimit > 0) TvApi.library(kind, remoteOffset, remoteLimit) else null
+                    val morePrivate = target + privatePage.size < privateRecords.size
+                    val more = if (kind == "history") TvApi.hasMoreHistory(morePrivate, page) else page!!.more
                     listBox.removeAllViews()
                     when (kind) {
-                        "wish" -> page.items.forEach { card ->
+                        "wish" -> page!!.items.forEach { card ->
                             val meta = listOfNotNull(card.year.takeIf { it > 0 }?.toString(), card.typeLabel.ifEmpty { null }, card.rating.takeIf { it > 0 }?.let { "%.1f".format(it) }).joinToString(" · ")
                             listRow(card.title, meta, listBox) { startActivity(MediaActivity.intent(this@MeActivity, card)) }
                         }
-                        "history" -> page.resumes.forEach { item ->
-                            val meta = "${item.episodeLabel} · 看到 ${item.percent}%"
-                            listRow(item.card.title, meta, listBox) { startActivity(MediaActivity.intent(this@MeActivity, item.card, autoPlay = true)) }
+                        "history" -> {
+                            val rows = privatePage.map { it.at to (it as Any) } + page?.resumes.orEmpty().map { it.at to (it as Any) }
+                            for ((_, item) in rows.sortedByDescending { it.first }) when (item) {
+                                is com.moovie.tv.data.Resume -> listRow(item.name, "${item.episodeLabel} · 看到 ${item.percent}%", listBox) {
+                                    lifecycleScope.launch {
+                                        val resume = PrivateHistory.resolve(this@MeActivity, item)
+                                        if (resume == null) toast("找不到可用的播放源或集数")
+                                        else startActivity(PlayerActivity.intent(this@MeActivity, resume.sourceKey, resume.vodId, resume.line, resume.episode, true))
+                                    }
+                                }
+                                is com.moovie.tv.net.RemoteResume -> listRow(item.card.title, "${item.episodeLabel} · 看到 ${item.percent}%", listBox) {
+                                    startActivity(MediaActivity.intent(this@MeActivity, item.card, autoPlay = true))
+                                }
+                            }
                         }
-                        else -> page.lists.forEach { list ->
+                        else -> page!!.lists.forEach { list ->
                             val meta = if (list.count > 0) "${list.count} 部" else ""
                             listRow(list.title, meta, listBox) { startActivity(ListActivity.intent(this@MeActivity, list.slug, list.title)) }
                         }
@@ -207,7 +229,7 @@ class MeActivity : BaseActivity() {
                     status.visibility = if (listBox.childCount == 0) View.VISIBLE else View.GONE
                     previousButton.visibility = if (offset > 0) View.VISIBLE else View.GONE
                     nextButton.text = "下一页"
-                    nextButton.visibility = if (page.more && listBox.childCount > 0) View.VISIBLE else View.GONE
+                    nextButton.visibility = if (more && listBox.childCount > 0) View.VISIBLE else View.GONE
                     scroll.scrollTo(0, 0)
                     if (hadPage || restoreFocus || navigation.hasFocus() || focusedRow >= 0 || (refresh && currentFocus == null)) {
                         previousButton.isEnabled = true
@@ -240,7 +262,22 @@ class MeActivity : BaseActivity() {
         previousButton.visibility = View.GONE
         nextButton.visibility = View.GONE
         (nextButton.layoutParams as LinearLayout.LayoutParams).marginStart = (10 * resources.displayMetrics.density).toInt()
-        if (kind == "history") refreshHistory = { loadPage(offset, refresh = true) }
+        if (kind == "history") {
+            refreshHistory = { loadPage(offset, refresh = true) }
+            if (Progress.legacyRecords(this).isNotEmpty()) {
+                val importButton = button("导入旧记录到当前账号", navigation) { view ->
+                    view.isEnabled = false
+                    lifecycleScope.launch {
+                        try {
+                            val count = PrivateHistory.importLegacy(this@MeActivity)
+                            toast("已处理 $count 条本机旧记录")
+                            loadPage(0, refresh = true)
+                        } finally { view.isEnabled = true }
+                    }
+                }
+                importButton.contentDescription = "将本机旧观看记录导入当前登录账号"
+            }
+        }
         loadPage(0)
     }
 
@@ -266,14 +303,13 @@ class MeActivity : BaseActivity() {
         title("播放源")
         val list = Account.sources
         if (list.isEmpty()) {
-            line("还没有播放源：在手机网页的「设置 → 播放源」添加订阅后，在「账号」里退出，再重新扫码。", dim = false)
-            return
+            line("还没有播放源：在手机网页的「设置 → 播放源」添加订阅后，点击立即更新。", dim = false)
         }
         line("共 ${list.size} 个资源站：", dim = false)
         line(list.take(12).joinToString("、") { it.name } + if (list.size > 12) " 等" else "")
         val at = Account.refreshedAt(this)
         val status = line(if (at > 0) "上次从订阅地址更新：" + SimpleDateFormat("M 月 d 日 HH:mm", Locale.CHINA).format(Date(at)) else "扫码时从手机同步过来的。")
-        line("网页上改了订阅，电视每 6 小时会自己更新一次（只认标准 JSON 订阅；TVBox 之类的格式要重新扫码）。播放源在手机上加密后交给电视，影牛服务器看不到订阅地址。")
+        line("电视自动同步账号订阅地址，并定期重新读取订阅内容。")
         button("立即更新") { b ->
             b.isEnabled = false
             status.text = "正在读取订阅…"

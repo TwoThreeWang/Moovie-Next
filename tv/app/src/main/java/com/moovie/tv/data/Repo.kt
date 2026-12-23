@@ -2,6 +2,7 @@ package com.moovie.tv.data
 
 import com.moovie.tv.DeviceProfile
 import com.moovie.tv.net.Net
+import com.moovie.tv.net.TvApi
 import com.moovie.tv.net.readText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -94,8 +95,13 @@ object Repo {
 
     private suspend fun read(source: Source, url: HttpUrl): List<Vod> {
         val epoch = generation
-        val request = Request.Builder().url(url).header("Accept", "application/json").build()
-        val raw = Net.client.newCall(request).readText()
+        val raw = if (Account.signedIn) {
+            TvApi.relay(url.toString())
+        } else {
+            // 未登录的开发版 p0.json 测试源直接访问。
+            val request = Request.Builder().url(url).header("Accept", "application/json").build()
+            Net.client.newCall(request).readText()
+        }
         val result = withContext(Dispatchers.Default) { Cms.parse(source, raw) }
         currentCoroutineContext().ensureActive()
         if (epoch != generation) throw IOException("订阅已变更")

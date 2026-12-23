@@ -107,6 +107,9 @@ func TestWechatAccountFlow(t *testing.T) {
 	if r := s.get("/settings"); r.status != 200 || !strings.Contains(r.body, "已绑定") {
 		t.Fatal(r.status, r.body)
 	}
+	if _, err := s.app.Pool.Exec(t.Context(), `UPDATE users SET subscription_url=NULL WHERE id=$1`, int64(userID.(float64))); err != nil {
+		t.Fatal(err)
+	}
 	salt := base64.StdEncoding.EncodeToString(make([]byte, 16))
 	blob := base64.StdEncoding.EncodeToString(make([]byte, 64))
 	if r := s.json("PUT", "/api/keyring", map[string]any{"salt": salt, "blob": blob, "iterations": 310000, "base": 0}); r.status != 200 {
@@ -252,4 +255,78 @@ func TestWechatAccountFlow(t *testing.T) {
 	if d := finish(map[string]any{"action": "bind", "password": "another-password"}, 409); len(d) != 1 || d["error"] != "此微信已绑定其他账号，请使用其他微信" {
 		t.Fatal(d)
 	}
+}
+
+func TestTVWechatLoginExistingOnly(t *testing.T) {
+	var mu sync.Mutex
+	openID := "unbound"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			w.WriteHeader(401)
+			return
+		}
+		if r.URL.Path == "/api/login/create" {
+			json.NewEncoder(w).Encode(map[string]any{"code": "001234", "ticket": strings.Repeat("a", 64), "qr_url": "https://example.com/qr.png", "expires_in": 120, "appid": "wx-fixed"})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"status": "success", "appid": "wx-fixed", "openid": openID})
+	}))
+	defer upstream.Close()
+	s := newSiteWith(t, nil, func(c *config.Config) { c.WechatURL = upstream.URL; c.WechatAPIKey = "test-key" })
+	s.register("evan")
+	if _, err := s.app.Pool.Exec(t.Context(), `UPDATE users SET openid='bound', subscription_url='https://example.com/sub.json' WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	start := func() string {
+		r := s.json("POST", "/api/tv/wechat/start", map[string]string{"device": "电视"})
+		if r.status != 200 {
+			t.Fatal(r.status, r.body)
+		}
+		var result map[string]any
+		json.Unmarshal([]byte(r.body), &result)
+		if strings.Contains(r.body, "ticket") {
+			t.Fatal("上游凭证不能暴露")
+		}
+		return result["poll"].(string)
+	}
+	claim := func(secret string) reply {
+		return s.do(s.browser(), "POST", "/api/tv/wechat/claim", nil, map[string]string{"Authorization": "Bearer " + secret})
+	}
+	if r := claim(start()); r.status != 403 {
+		t.Fatalf("未绑定的微信不能注册电视账号: %d %s", r.status, r.body)
+	}
+	var count int
+	if err := s.app.Pool.QueryRow(t.Context(), `SELECT count(*) FROM users`).Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+	mu.Lock()
+	openID = "bound"
+	mu.Unlock()
+	secret := start()
+	if r := claim("wrong"); r.status != 410 {
+		t.Fatal(r.status)
+	}
+	r := claim(secret)
+	if r.status != 200 {
+		t.Fatal(r.status, r.body)
+	}
+	var result map[string]any
+	json.Unmarshal([]byte(r.body), &result)
+	token := result["token"].(string)
+	mustContain(t, s.do(s.browser(), "GET", "/api/tv/me", nil, map[string]string{"Authorization": "Bearer " + token}), "https://example.com/sub.json")
+	if r := claim(secret); r.status != 410 {
+		t.Fatalf("登录授权不能重复领取: %d", r.status)
+	}
+	// A migrated Web user no longer needs a password or a trusted browser.
+	s.client = s.browser()
+	if r := s.json("POST", "/auth/wechat/create", map[string]string{"purpose": "login"}); r.status != 200 {
+		t.Fatal(r.status, r.body)
+	}
+	mustContain(t, s.json("POST", "/auth/wechat/check", nil), `"migrated":true`)
+	if r := s.json("POST", "/auth/wechat/finish", map[string]string{"action": "login"}); r.status != 200 {
+		t.Fatal(r.status, r.body)
+	}
+	mustContain(t, s.get("/api/account-data"), "https://example.com/sub.json")
 }

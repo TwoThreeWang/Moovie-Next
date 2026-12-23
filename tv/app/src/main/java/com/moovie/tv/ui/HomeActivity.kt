@@ -36,6 +36,7 @@ import com.moovie.tv.R
 import com.moovie.tv.data.Account
 import com.moovie.tv.data.Config
 import com.moovie.tv.data.Progress
+import com.moovie.tv.data.PrivateHistory
 import com.moovie.tv.data.Repo
 import com.moovie.tv.data.Resume
 import com.moovie.tv.data.Sync
@@ -151,12 +152,8 @@ class HomeActivity : BaseActivity() {
             }
         })
         load()
-        lifecycleScope.launch {
-            UpdateActivity.checkAndShow(this@HomeActivity)
-            refreshUpdateBadge()
-        }
         // 网页上改了订阅：6 小时内自己读一次，不用重新扫码
-        if (Account.signedIn) lifecycleScope.launch { if (Account.refreshSubscription(this@HomeActivity)) Config.load(this@HomeActivity) }
+
     }
 
     private fun load() {
@@ -248,6 +245,7 @@ class HomeActivity : BaseActivity() {
         homeJob?.cancel()
         homeJob = lifecycleScope.launch {
             Sync.awaitLoaded()
+            launch { PrivateHistory.sync(this@HomeActivity); renderHome() }
             if (!hasContent) {
                 for (key in TvApi.homeParts) {
                     val cached = TvApi.cachedHome(key, allowStale = true) ?: continue
@@ -380,7 +378,8 @@ class HomeActivity : BaseActivity() {
     private fun renderHome(cached: Boolean = false, finished: Boolean = false) {
         val next = mutableListOf<Row>()
         val resumeSection = sections["resume"]
-        val resume = resumeItems(resumeSection?.resume.orEmpty(), resumeSection?.resumeVersion)
+        val resume = (resumeItems(resumeSection?.resume.orEmpty(), resumeSection?.resumeVersion) + PrivateHistory.recent(this))
+            .sortedByDescending { when (it) { is RemoteResume -> it.at; is Resume -> it.at; else -> 0L } }.toMutableList()
         if (resume.isNotEmpty()) next += Row("继续观看", true, resume, "resume")
         for (key in listOf("today", "foryou", "movie", "tv", "anime", "show")) {
             val part = if (key == "today" || key == "foryou") key else "charts"
@@ -529,7 +528,7 @@ class HomeActivity : BaseActivity() {
             removeLocalFor = null
             removeSheet.visibility = View.GONE
             rows.requestFocus()
-            Progress.remove(this, local.key)
+            if (local.rid.isNotEmpty()) PrivateHistory.remove(this, local.rid) else Progress.remove(this, local.key)
             val index = data.indexOfFirst { it.wide }
             if (index >= 0) {
                 data[index].items.remove(local)
@@ -581,6 +580,7 @@ class HomeActivity : BaseActivity() {
 
     override fun onStart() {
         super.onStart()
+        checkSubscription()
         registerNetwork()
     }
 
@@ -588,6 +588,7 @@ class HomeActivity : BaseActivity() {
         super.onStop()
         unregisterNetwork()
         homeJob?.cancel()
+        subscriptionJob?.cancel()
         ui.removeCallbacks(tick)
     }
 
@@ -625,6 +626,8 @@ class HomeActivity : BaseActivity() {
         }
     }
 
+    override fun onUpdateChecked() = refreshUpdateBadge()
+
     private fun refreshUpdateBadge() {
         val release = Updater.latest?.takeIf { it.newer }
         if (release != null) {
@@ -649,10 +652,23 @@ class HomeActivity : BaseActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private var subscriptionCheckAt = 0L
+    private var subscriptionJob: kotlinx.coroutines.Job? = null
+    private fun checkSubscription() {
+        if (!Account.signedIn || subscriptionJob?.isActive == true) return
+        subscriptionCheckAt = SystemClock.elapsedRealtime()
+        subscriptionJob = lifecycleScope.launch {
+            if (Account.refreshSubscription(this@HomeActivity)) Config.load(this@HomeActivity)
+            PrivateHistory.sync(this@HomeActivity)
+            if (hasContent) renderHome()
+        }
+    }
+
     private val tick = object : Runnable {
         override fun run() {
             clock.text = SimpleDateFormat("HH:mm", Locale.US).format(Date())
             if (debug.visibility == View.VISIBLE) debug.text = Metrics.summary()
+            if (SystemClock.elapsedRealtime() - subscriptionCheckAt >= 5 * 60 * 1000L) checkSubscription()
             ui.postDelayed(this, 2000)
         }
     }
@@ -740,7 +756,11 @@ class HomeActivity : BaseActivity() {
             is Vod -> startActivity(Intent(this, DetailActivity::class.java).also { Repo.remember(item) }
                 .putExtra(DetailActivity.EXTRA_SOURCE, item.source.key).putExtra(DetailActivity.EXTRA_VOD, item.id))
             // 继续观看：直接起播，不经过详情页
-            is Resume -> startActivity(PlayerActivity.intent(this, item.sourceKey, item.vodId, item.line, item.episode, resume = true))
+            is Resume -> if (item.rid.isEmpty()) startActivity(PlayerActivity.intent(this, item.sourceKey, item.vodId, item.line, item.episode, resume = true)) else lifecycleScope.launch {
+                val resume = PrivateHistory.resolve(this@HomeActivity, item)
+                if (resume == null) { toast("找不到原播放源或集数，请重新搜索影片"); return@launch }
+                startActivity(PlayerActivity.intent(this@HomeActivity, resume.sourceKey, resume.vodId, resume.line, resume.episode, resume = true))
+            }
             is Card -> startActivity(MediaActivity.intent(this, item))
             // 继续观看：通过详情页找到可用片源后直接续播（复用同一套选源与进度合并逻辑）
             is RemoteResume -> startActivity(MediaActivity.intent(this, item.card, autoPlay = true))

@@ -34,6 +34,7 @@ class PairActivity : BaseActivity() {
     private lateinit var qr: ImageView
     private lateinit var scanned: TextView
     private var job: Job? = null
+    private var wechat = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,13 +47,19 @@ class PairActivity : BaseActivity() {
             "扫不了码？在手机浏览器打开 ${BuildConfig.SITE_URL.removePrefix("https://")}/tv ，输入："
         findViewById<View>(R.id.btnRefresh).setOnClickListener { restart() }
         findViewById<View>(R.id.btnCheck).setOnClickListener { startActivity(Intent(this, CheckActivity::class.java)) }
+        val mode = findViewById<TextView>(R.id.btnWechat)
+        mode.setOnClickListener {
+            wechat = !wechat
+            mode.text = if (wechat) "网页扫码登录" else "微信登录"
+            restart()
+        }
+        lifecycleScope.launch { mode.visibility = if (PairApi.wechatAvailable()) View.VISIBLE else View.GONE }
         findViewById<View>(R.id.btnRefresh).requestFocus()
     }
 
     override fun onStart() {
         super.onStart()
         restart()
-        lifecycleScope.launch { UpdateActivity.checkAndShow(this@PairActivity) } // 太旧的版本要先升级再登录
     }
 
     override fun onStop() {
@@ -67,13 +74,22 @@ class PairActivity : BaseActivity() {
 
     private suspend fun run() {
         while (true) {
+            val usingWechat = wechat
+            findViewById<TextView>(R.id.steps).text = if (usingWechat) "使用微信扫一扫，关注公众号后发送下方登录码。请使用已经绑定账号的微信。" else "用手机扫码，登录网页账号后允许连接电视。"
+            findViewById<TextView>(R.id.manual).text = if (usingWechat) "微信登录码：" else "扫不了码？在手机浏览器打开 ${BuildConfig.SITE_URL.removePrefix("https://")}/tv ，输入："
             scanned.visibility = View.GONE
             status.text = "正在生成二维码…"
-            val keys: KeyPair
+            var keys: KeyPair? = null
             val started: PairApi.Started
             try {
-                keys = Seal.newKeyPair()
-                started = PairApi.start(Seal.publicKey(keys), deviceName())
+                started = if (usingWechat) PairApi.startWechat(deviceName()) else try {
+                    PairApi.start("", deviceName())
+                } catch (e: com.moovie.tv.net.HttpStatusException) {
+                    if (e.code != 400) throw e
+                    val legacyKeys = Seal.newKeyPair()
+                    keys = legacyKeys
+                    PairApi.start(Seal.publicKey(legacyKeys), deviceName())
+                }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 status.text = "连不上影牛：${NetError.describe(e).text}，5 秒后重试"
@@ -81,19 +97,20 @@ class PairActivity : BaseActivity() {
                 continue
             }
             code.text = started.code.substring(0, 3) + " " + started.code.substring(3)
-            qr.setImageBitmap(Qr.bitmap(started.url, 512))
+            if (usingWechat) com.bumptech.glide.Glide.with(qr).load(started.url).skipMemoryCache(true).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.NONE).into(qr)
+            else { com.bumptech.glide.Glide.with(qr).clear(qr); qr.setImageBitmap(Qr.bitmap(started.url, 512)) }
             status.text = "等待手机扫码…"
             if (poll(started, keys)) return
         }
     }
 
     /** 轮询到配对成功返回 true；过期返回 false（外层重新开会话）。 */
-    private suspend fun poll(started: PairApi.Started, keys: KeyPair): Boolean {
+    private suspend fun poll(started: PairApi.Started, keys: KeyPair?): Boolean {
         val deadline = System.currentTimeMillis() + started.expiresIn * 1000L
         while (System.currentTimeMillis() < deadline) {
             delay(POLL_MS)
             val result = try {
-                PairApi.claim(started.poll)
+                PairApi.claim(started.poll, started.wechat)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 status.text = "网络不稳定：${NetError.describe(e).text}，正在重试"
@@ -103,6 +120,7 @@ class PairActivity : BaseActivity() {
                 PairApi.Claim.Pending -> status.text = "等待手机扫码…"
                 PairApi.Claim.Scanned -> { scanned.visibility = View.VISIBLE; status.text = "已扫码，请在手机上点「允许连接」" }
                 PairApi.Claim.Expired -> return false
+                is PairApi.Claim.Rejected -> { status.text = result.message; return true }
                 is PairApi.Claim.Done -> { finishPairing(result, started.code, keys); return true }
             }
         }
@@ -110,8 +128,9 @@ class PairActivity : BaseActivity() {
     }
 
     /** 配对成功：先显示「正在同步」逐项打勾（设计稿 pair.html?step=syncing），再欢迎、进首页。 */
-    private suspend fun finishPairing(done: PairApi.Claim.Done, pairCode: String, keys: KeyPair) {
+    private suspend fun finishPairing(done: PairApi.Claim.Done, pairCode: String, keys: KeyPair?) {
         scanned.visibility = View.GONE
+        for (id in listOf(R.id.btnRefresh, R.id.btnWechat, R.id.btnCheck)) findViewById<View>(id).isEnabled = false
         findViewById<View>(R.id.qrWrap).visibility = View.GONE
         val title = findViewById<TextView>(R.id.title)
         val steps = findViewById<TextView>(R.id.steps)
@@ -121,8 +140,9 @@ class PairActivity : BaseActivity() {
         val lines = mutableListOf("✓  账号　${done.userName}")
         steps.text = lines.joinToString("\n")
         delay(350)
-        val payload = if (done.sealed.isEmpty()) "" else runCatching { Seal.open(keys.private, pairCode, done.sealed) }.getOrElse { "" }
+        val payload = if (done.sealed.isEmpty() || keys == null) "" else runCatching { Seal.open(keys.private, pairCode, done.sealed) }.getOrElse { "" }
         Account.save(this, done.token, done.userName, payload)
+        Account.refreshSubscription(this, force = true)
         val problem = Config.load(this)
         lines += if (Account.sources.isNotEmpty()) "✓  播放源　${Account.sources.size} 个资源站" else "–  播放源　手机上还没有订阅"
         steps.text = lines.joinToString("\n")
@@ -131,7 +151,7 @@ class PairActivity : BaseActivity() {
         runCatching { com.moovie.tv.data.Prefs.setAdSkip(this, com.moovie.tv.net.TvApi.me().optBoolean("ad_skip", true)) }
         lines += "✓  播放设置"
         steps.text = lines.joinToString("\n")
-        status.text = "播放源在手机上加密后传给这台电视，影牛的服务器看不到内容。"
+        status.text = "播放源从账号同步，视频由电视直接加载。"
         delay(600)
         title.text = "欢迎，${done.userName.ifEmpty { "你好" }}"
         status.text = problem ?: "都同步好了，马上进首页"

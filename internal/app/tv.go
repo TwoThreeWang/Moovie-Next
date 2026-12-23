@@ -6,6 +6,7 @@ package app
 // 手机确认页走网站的登录状态和 CSRF。
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/x509"
@@ -19,13 +20,15 @@ import (
 
 	"moovie/internal/auth"
 	"moovie/internal/httpx"
+	"moovie/internal/relay"
 	"moovie/internal/tvapi"
+	"moovie/internal/vault"
 )
 
 const tvMaxBody = 64 << 10
 
 // tvRoutes 注册电视相关的路由。site 是带登录状态和 CSRF 的页面组（介绍页），member 要求登录（手机确认页）。
-func (a *App) tvRoutes(router *gin.Engine, site, member gin.IRouter) {
+func (a *App) tvRoutes(router *gin.Engine, site, member gin.IRouter, sourceRelay *relay.Relay) {
 	router.GET(tvDownloadPrefix+":version", a.tvDownload)
 	router.HEAD(tvDownloadPrefix+":version", a.tvDownload)
 	site.GET("/tv/app", a.tvAppPage)
@@ -39,10 +42,16 @@ func (a *App) tvRoutes(router *gin.Engine, site, member gin.IRouter) {
 	api.POST("/pair", httpx.RateLimit(a.tvPairs), a.tvPairStart)
 	api.POST("/pair/claim", httpx.RateLimit(a.tvPolls), a.tvPairClaim)
 	api.GET("/version", a.tvVersionAPI)
+	api.GET("/login-options", func(c *gin.Context) { c.JSON(200, gin.H{"wechat": a.accounts.WechatEnabled()}) })
+	a.accounts.RegisterTVWechat(api, func(ctx context.Context, user *auth.User, device string) (string, error) {
+		return a.TV.Issue(ctx, user.ID, user.SessionEpoch, device)
+	})
 	authed := api.Group("", a.tvAuth, httpx.RateLimit(a.tvCalls))
 	authed.GET("/me", a.tvMe)
 	authed.POST("/logout", a.tvLogout)
 	a.tvDataRoutes(authed)
+	vault.NewHandler(a.Vault).RegisterAccountHistory(authed.Group("/account-data"))
+	sourceRelay.RegisterAuthenticated(api.Group("", a.tvAuth))
 	// 静默补全豆瓣资料（tv/README.md 第 5 节）：和浏览器插件用同一套领任务、交结果的处理，只是凭证换成电视的
 	authed.GET("/ext/tasks", a.extTasks)
 	authed.POST("/ext/tasks/report", a.extReport)
@@ -81,7 +90,7 @@ func (a *App) tvPairStart(c *gin.Context) {
 		Key    string `json:"key"`
 		Device string `json:"device"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil || !validTVKey(body.Key) {
+	if err := c.ShouldBindJSON(&body); err != nil || (body.Key != "" && !validTVKey(body.Key)) {
 		httpx.Error(c, http.StatusBadRequest, "配对请求格式不正确")
 		return
 	}
@@ -208,7 +217,12 @@ func (a *App) tvAuth(c *gin.Context) {
 
 func (a *App) tvMe(c *gin.Context) {
 	user := auth.Current(c)
-	c.JSON(http.StatusOK, gin.H{"id": user.ID, "name": user.Username, "ad_skip": user.AdSkipEnabled})
+	sub, err := a.Vault.Subscription(c.Request.Context(), user.ID)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"id": user.ID, "name": user.Username, "ad_skip": user.AdSkipEnabled, "subscription_migrated": sub != nil, "subscription": sub})
 }
 
 func (a *App) tvLogout(c *gin.Context) {

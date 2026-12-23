@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"moovie/internal/auth"
+	"moovie/internal/db"
 	"moovie/internal/httpx"
 )
 
@@ -43,13 +44,23 @@ func (s *Store) GetKeyring(ctx context.Context, userID int64) (*Keyring, error) 
 func (s *Store) PutKeyring(ctx context.Context, userID int64, k Keyring, base int64) (int64, *Keyring, error) {
 	var version int64
 	var err error
-	if base == 0 {
-		err = s.pool.QueryRow(ctx, `INSERT INTO keyrings (user_id, salt, iterations, blob) VALUES ($1, $2, $3, $4)
+	err = db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		sub, lockErr := lockSubscription(ctx, tx, userID)
+		if lockErr != nil {
+			return lockErr
+		}
+		if sub != nil {
+			return pgx.ErrNoRows
+		}
+		if base == 0 {
+			err = tx.QueryRow(ctx, `INSERT INTO keyrings (user_id, salt, iterations, blob) VALUES ($1, $2, $3, $4)
 ON CONFLICT (user_id) DO NOTHING RETURNING version`, userID, k.Salt, k.Iterations, k.Blob).Scan(&version)
-	} else {
-		err = s.pool.QueryRow(ctx, `UPDATE keyrings SET salt = $2, iterations = $3, blob = $4, version = version + 1, updated_at = now()
+		} else {
+			err = tx.QueryRow(ctx, `UPDATE keyrings SET salt = $2, iterations = $3, blob = $4, version = version + 1, updated_at = now()
 WHERE user_id = $1 AND version = $5 RETURNING version`, userID, k.Salt, k.Iterations, k.Blob, base).Scan(&version)
-	}
+		}
+		return err
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		current, getErr := s.GetKeyring(ctx, userID)
 		if getErr != nil && !errors.Is(getErr, ErrNoKeyring) {

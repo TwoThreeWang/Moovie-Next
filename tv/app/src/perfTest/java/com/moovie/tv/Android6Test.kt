@@ -48,6 +48,133 @@ class Android6Test : NetworkFixture() {
         installClient(client)
     }
 
+    @Test fun subscriptionAndSourceQueriesUseAuthenticatedRelay() = runBlocking {
+        login("first")
+        val subscription = "https://config.example/sub.json"
+        val source = Source("one", "测试源", "https://source.example/api")
+        val paths = mutableListOf<String>()
+        client { chain ->
+            val request = chain.request()
+            assertEquals("Bearer first", request.header("Authorization"))
+            paths.add(request.url.encodedPath)
+            when (request.url.encodedPath) {
+                "/api/tv/me" -> """{"subscription_migrated":true,"subscription":"$subscription"}"""
+                "/api/tv/subscription/read" -> {
+                    assertEquals(subscription, request.url.queryParameter("url"))
+                    assertEquals("1", request.url.queryParameter("fresh"))
+                    """{"sources":[{"key":"one","name":"测试源","api":"https://source.example/api"}],"errors":[]}"""
+                }
+                "/api/tv/relay" -> {
+                    val target = request.url.queryParameter("url").orEmpty()
+                    assertTrue(target.startsWith(source.api + "?ac=detail"))
+                    """<rss><list><video><id>1</id><name>影片</name><dl><dd flag="主线"><![CDATA[正片${'$'}https://cdn.example/movie.m3u8]]></dd></dl></video></list></rss>"""
+                }
+                else -> error("unexpected ${request.url}")
+            }
+        }
+        assertTrue(Account.refreshSubscription(app, force = true))
+        assertEquals(listOf(source), Account.sources)
+        val item = Repo.search(source, "影片", 10_000).single()
+        assertEquals("https://cdn.example/movie.m3u8", item.lines.single().episodes.single().url)
+        assertEquals(listOf("/api/tv/me", "/api/tv/subscription/read", "/api/tv/relay"), paths)
+    }
+
+    @Test fun privateHistorySharesWebIdentityAndEpisodeNumbers() = runBlocking {
+        login("private-history-owner")
+        val source = Source("one", "源", "https://source.example/api")
+        val vod = Vod(source, "123", "雾港", 2024, "电视剧", "", "", "", listOf(
+            com.moovie.tv.data.Line("主线", listOf(com.moovie.tv.data.Episode("第2集", "https://cdn.example/2.m3u8"),
+                com.moovie.tv.data.Episode("第3集", "https://cdn.example/3.m3u8")))
+        ), kind = "series")
+        val rid = "371147a60d1681f6c091ed0caea8dce542b11636a646cda80e9aed8fb84498c8"
+        assertEquals(rid, com.moovie.tv.data.PrivateHistory.id(vod))
+        client { chain ->
+            assertEquals("Bearer private-history-owner", chain.request().header("Authorization"))
+            if (chain.request().url.queryParameter("since") == "0") {
+                """{"version":1,"items":[{"rid":"$rid","version":1,"data":{"title":"雾港","year":2024,"type":"series","source":"one","vodId":"123","line":"主线","ep":3,"pos":45,"dur":200,"at":12345}}]}"""
+            } else """{"version":1,"items":[]}"""
+        }
+        com.moovie.tv.data.PrivateHistory.sync(app)
+        val resume = requireNotNull(com.moovie.tv.data.PrivateHistory.get(app, vod))
+        assertEquals(1, resume.episode)
+        assertEquals(45_000L, resume.positionMs)
+        login("different-owner")
+        assertNull(com.moovie.tv.data.PrivateHistory.get(app, vod))
+    }
+
+    @Test fun privateHistoryFailuresDoNotBlockOtherRowsAndConflictsRetry() = runBlocking {
+        val owner = "history-conflict-test"
+        login(owner)
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(owner.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        val prefs = app.getSharedPreferences("private_history_$hash", android.content.Context.MODE_PRIVATE)
+        val failed = "11".repeat(32)
+        val retry = "22".repeat(32)
+        val remoteWins = "33".repeat(32)
+        val normal = "44".repeat(32)
+        fun data(at: Long) = org.json.JSONObject().put("title", "影片").put("at", at)
+        prefs.edit().clear().apply()
+        for (rid in listOf(failed, retry, remoteWins, normal)) {
+            prefs.edit().putString(rid, org.json.JSONObject().put("data", data(200)).put("version", 1).put("dirty", true).toString()).apply()
+        }
+        val attempts = mutableMapOf<String, Int>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            var code = 200
+            var body = """{"version":1,"items":[]}"""
+            if (req.method == "PUT") {
+                val rid = req.url.pathSegments.last()
+                attempts[rid] = (attempts[rid] ?: 0) + 1
+                val buffer = okio.Buffer()
+                req.body!!.writeTo(buffer)
+                val base = org.json.JSONObject(buffer.readUtf8()).getLong("base")
+                when {
+                    rid == failed -> { code = 503; body = "{}" }
+                    (rid == retry || rid == remoteWins) && base == 1L -> {
+                        code = 409
+                        body = org.json.JSONObject().put("current", org.json.JSONObject().put("rid", rid).put("version", 2)
+                            .put("data", data(if (rid == retry) 100 else 300))).toString()
+                    }
+                    else -> { if (rid == retry) assertEquals(2L, base); body = """{"version":3}""" }
+                }
+            }
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(code).message("test")
+                .body(body.toResponseBody()).build()
+        }.build()
+        installClient(client)
+        com.moovie.tv.data.PrivateHistory.sync(app)
+        assertEquals(1, attempts[failed])
+        assertEquals(2, attempts[retry])
+        assertEquals(1, attempts[remoteWins])
+        assertEquals(1, attempts[normal])
+        fun stored(rid: String) = org.json.JSONObject(prefs.getString(rid, ""))
+        assertTrue(stored(failed).getBoolean("dirty"))
+        assertFalse(stored(retry).getBoolean("dirty"))
+        assertEquals(3L, stored(retry).getLong("version"))
+        assertEquals(300L, stored(remoteWins).getJSONObject("data").getLong("at"))
+        assertFalse(stored(normal).getBoolean("dirty"))
+    }
+
+    @Test fun fullPrivateHistoryPageProbesOnlyIfAnotherRowMayExist() = runBlocking {
+        login("history-page-test")
+        var calls = 0
+        var hasRemote = false
+        client { chain ->
+            calls++
+            assertEquals("history", chain.request().url.queryParameter("kind"))
+            assertEquals("1", chain.request().url.queryParameter("limit"))
+            assertEquals("0", chain.request().url.queryParameter("offset"))
+            if (hasRemote) """{"continue":[{"id":1,"title":"影片","episode":1}],"more":false}"""
+            else """{"continue":[],"more":false}"""
+        }
+        assertTrue(TvApi.hasMoreHistory(true, null))
+        assertEquals(0, calls)
+        assertFalse(TvApi.hasMoreHistory(false, null))
+        hasRemote = true
+        assertTrue(TvApi.hasMoreHistory(false, null))
+        assertEquals(2, calls)
+    }
+
     @Test fun oldServerAndAccountIsolation() = runBlocking {
         login("first")
         val calls = AtomicInteger()

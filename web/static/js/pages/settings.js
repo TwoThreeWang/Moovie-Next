@@ -1,4 +1,4 @@
-// 设置页：订阅先加密保存到账号，收到确认后在本机生效。
+// 设置页：订阅保存到账号，收到确认后在本机生效。
 import { h, toast } from '../core/api.js';
 import * as idb from '../core/idb.js';
 import { userKey } from '../core/api.js';
@@ -94,10 +94,10 @@ form.addEventListener('submit', async (ev) => {
   busy(true);
   status.classList.remove('error');
   status.setAttribute('role', 'status');
-  status.textContent = '正在校验订阅并加密保存到账号…';
+  status.textContent = '正在校验并保存订阅…';
   try {
-    const { saveSubscriptionToAccount } = await import('../core/keyring.js');
-    await saveSubscriptionToAccount(url);
+    const { saveAccountSubscription } = await import('../core/account-data.js');
+    await saveAccountSubscription(url);
     await render();
     $('account-sync-error')?.remove();
     status.textContent += ' 已保存到账号。';
@@ -133,8 +133,8 @@ $('sub-clear').addEventListener('click', async () => {
   status.classList.remove('error');
   status.textContent = '正在从账号清除订阅…';
   try {
-    const { clearSubscriptionFromAccount } = await import('../core/keyring.js');
-    await clearSubscriptionFromAccount();
+    const { saveAccountSubscription } = await import('../core/account-data.js');
+    await saveAccountSubscription('');
     $('account-sync-error')?.remove();
     input.value = '';
     await render();
@@ -146,25 +146,32 @@ $('sub-clear').addEventListener('click', async () => {
 render().catch(failure);
 
 // ---------- 账号同步 ----------
-// 先准备新密文，再与密码一起提交；服务器在一个事务里更新，成功后更新本机密钥。
+// 已迁移账号直接改密码；旧账号暂时无法迁移时保留原本的密钥恢复机制。
 document.querySelector('form[action="/settings/password"]')?.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const formEl = ev.currentTarget, button = formEl.querySelector('button');
   if (button.disabled) return;
-  const password = formEl.querySelector('[name="password"]').value;
   const current = formEl.querySelector('[name="current"]').value;
   let notice = formEl.querySelector('[data-password-status]');
   if (!notice) { notice = h('p', { class: 'hint', role: 'status', 'data-password-status': '' }); formEl.append(notice); }
   notice.classList.remove('error');
   notice.setAttribute('role', 'status');
-  notice.textContent = '正在准备加密数据…';
+  notice.textContent = '正在同步账号数据…';
   button.disabled = true;
   try {
-    const { preparePasswordChange, finishPasswordChange } = await import('../core/keyring.js');
-    const prepared = await preparePasswordChange(password, current);
+    const { syncAccountData } = await import('../core/account-data.js');
     const data = new FormData(formEl);
-    data.set('keyring', JSON.stringify(prepared.wire));
-    notice.textContent = '正在修改密码并保存账号配置…';
+    let prepared = null, finishLegacy;
+    try { await syncAccountData(current); }
+    catch (error) {
+      const account = await import('../core/account-data.js').then(m=>m.accountData());
+      if (account.migrated) throw error;
+      const { preparePasswordChange, finishPasswordChange } = await import('../core/keyring.js');
+      prepared = await preparePasswordChange(formEl.querySelector('[name="password"]').value, current);
+      finishLegacy = finishPasswordChange;
+      data.set('keyring',JSON.stringify(prepared.wire));
+    }
+    notice.textContent = '正在修改密码…';
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
     let response, result;
@@ -174,7 +181,7 @@ document.querySelector('form[action="/settings/password"]')?.addEventListener('s
     } catch { throw new Error('未能确认修改结果，请检查网络，必要时使用新密码重新登录确认。'); }
     finally { clearTimeout(timer); }
     if (!response.ok) throw new Error(result.error || '密码修改失败，请稍后重试。');
-    await finishPasswordChange(prepared, result.keyring_version);
+    if (prepared && result.keyring_version) await finishLegacy(prepared,result.keyring_version);
     location.href = result.redirect;
   } catch (error) {
     notice.textContent = error.message || '修改失败，请稍后重试。';
@@ -184,7 +191,7 @@ document.querySelector('form[action="/settings/password"]')?.addEventListener('s
 });
 
 // ---------- 导出数据 ----------
-// 服务器只有加密历史的密文；导出时由这台设备解密后附进文件。出错时退回服务器的原始文件（链接本身就能下载）。
+// 同步本机待上传记录后导出账号数据，未迁移账号仍可附上可读的本机旧记录。
 document.querySelector('[data-export]')?.addEventListener('click', async (ev) => {
   ev.preventDefault();
   const link = ev.currentTarget;
@@ -195,10 +202,7 @@ document.querySelector('[data-export]')?.addEventListener('click', async (ev) =>
     const [response, records] = await Promise.all([fetch(link.href, { credentials: 'same-origin' }), listPrivate()]);
     if (!response.ok) throw new Error('export');
     const data = await response.json();
-    data.private_history = records.map((r) => ({
-      title: r.title, year: r.year || undefined, type: r.type, episode: r.ep, position_seconds: r.pos, duration_seconds: r.dur,
-      completed: !!r.done, watched_at: new Date(r.at).toISOString(),
-    }));
+    if (data.subscription_url === null) data.private_history = records;
     const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
     const a = h('a', { href: url, download: `moovie-export-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}.json` });
     document.body.append(a);

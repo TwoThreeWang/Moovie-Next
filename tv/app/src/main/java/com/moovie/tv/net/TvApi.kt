@@ -98,6 +98,25 @@ object TvApi {
         }
     }
 
+    /** 订阅读取与播放源查询使用网页端同一个后端中转器。 */
+    suspend fun readSubscription(url: String, fresh: Boolean, owner: String): JSONObject {
+        val query = "/api/tv/subscription/read?url=" + java.net.URLEncoder.encode(url, "UTF-8") + if (fresh) "&fresh=1" else ""
+        return JSONObject(call("GET", query, owner = owner))
+    }
+
+    suspend fun relay(url: String): String = call("GET", "/api/tv/relay?url=" + java.net.URLEncoder.encode(url, "UTF-8"))
+
+    /** At the private-history boundary, query whether the first ordinary history row exists. */
+    internal suspend fun hasMoreHistory(morePrivate: Boolean, page: LibraryPage?): Boolean =
+        morePrivate || (page?.more ?: library("history", 0, 1).resumes.isNotEmpty())
+
+    suspend fun privateHistory(since: Long, owner: String): JSONObject =
+        JSONObject(call("GET", "/api/tv/account-data/history?since=$since", owner = owner))
+
+    suspend fun savePrivateHistory(rid: String, data: JSONObject?, base: Long, owner: String): Long =
+        JSONObject(call("PUT", "/api/tv/account-data/history/$rid",
+            JSONObject().put("data", data ?: JSONObject.NULL).put("base", base).toString(), owner)).getLong("version")
+
     private suspend fun <T> cached(key: String, ttl: Long, parse: (JSONObject) -> T, allowStale: Boolean = false): T? =
         withContext(Dispatchers.Default) {
             val raw = PageCache.read(key, ttl, allowStale) ?: return@withContext null

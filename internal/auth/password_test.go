@@ -18,6 +18,9 @@ func TestPasswordAndKeyringCommitTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err = pool.Exec(ctx, `UPDATE users SET subscription_url=NULL WHERE id=$1`, user.ID); err != nil {
+		t.Fatal(err)
+	}
 	ring := auth.PasswordKeyring{Salt: bytes.Repeat([]byte{1}, 16), Blob: bytes.Repeat([]byte{2}, 64), Iterations: 310000}
 	epoch, version, err := store.SetPasswordAndKeyring(ctx, user.ID, user.SessionEpoch, "new", &ring)
 	if err != nil || epoch != user.SessionEpoch+1 || version != 1 {
@@ -72,6 +75,9 @@ func TestConcurrentPasswordChangesOnlyCommitOnePair(t *testing.T) {
 	ctx := context.Background()
 	user, err := store.Create(ctx, "parallel@example.com", "parallel", "old")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `UPDATE users SET subscription_url=NULL WHERE id=$1`, user.ID); err != nil {
 		t.Fatal(err)
 	}
 	ring := auth.PasswordKeyring{Salt: bytes.Repeat([]byte{1}, 16), Blob: bytes.Repeat([]byte{1}, 64), Iterations: 310000}

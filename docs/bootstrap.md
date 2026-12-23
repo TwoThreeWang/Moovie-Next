@@ -44,7 +44,7 @@ docker compose run --rm --no-deps -e LEGACY_DB_NAME=moovie_v2 --entrypoint ./mig
 
 本站以前的 `/sub/example.json` 现在 302 跳到这个外部地址，之前已经填了它的用户不用改也能继续用。浏览器读本站地址时不走转发，跟着跳过去就是跨域请求，所以外部地址的响应必须带 `Access-Control-Allow-Origin`（`*` 或本站域名）。
 
-从旧版迁移过来的账号（导入时记在 `example_subscription_users` 表里）第一次在新站登录时，浏览器会自动填入示例订阅，和账号里的其他配置一起加密保存，换设备登录也有。只在账号还没有钥匙圈时填一次，之后用户清除或换掉订阅都不会再填回来；本机已经有订阅的不覆盖。
+从旧版迁移过来的账号（导入时记在 `example_subscription_users` 表里）第一次在新站登录时，浏览器会自动填入示例订阅，保存到账号的订阅字段，换设备登录也有。只在账号尚未建立订阅配置、没有旧钥匙圈时填一次，之后用户清除或换掉订阅都不会再填回来；本机已经有订阅的不覆盖。
 
 ```bash
 LEGACY_DB_NAME=moovie_v2 go run ./cmd/migrate-legacy -sources data/example-sources.json   # 从旧库导出（只读，不迁移任何数据）

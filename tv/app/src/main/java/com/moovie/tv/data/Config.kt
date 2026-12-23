@@ -33,7 +33,7 @@ object Config {
     fun load(context: Context): String? {
         Account.load(context)
         if (Account.signedIn) {
-            if (Account.sources.isEmpty()) return "账号里还没有播放源：在手机网页的「设置 → 播放源」添加订阅，再在电视上重新扫码"
+            if (Account.sources.isEmpty()) { current = null; return "账号里还没有播放源：在手机网页的「设置 → 播放源」添加订阅" }
             current = P0Config(BuildConfig.SITE_URL, Account.sources)
             return null
         }
@@ -51,19 +51,28 @@ object Config {
     fun source(key: String): Source? = current?.sources?.firstOrNull { it.key == key }
 
     /** 解析一份标准订阅（JSON 数组，或者 {"sources": [...]}）里的源；格式不对返回空。 */
-    fun parseSources(text: String): List<Source> = runCatching { parse(text).sources }.getOrDefault(emptyList())
+    fun parseSources(text: String, base: String = ""): List<Source> = runCatching { parse(text, base).sources }.getOrDefault(emptyList())
 
-    private fun parse(text: String): P0Config {
-        val trimmed = text.trim()
+    private fun parse(text: String, base: String = ""): P0Config {
+        val trimmed = text.trim().removePrefix("\uFEFF")
         val obj = if (trimmed.startsWith("[")) JSONObject().put("sources", JSONArray(trimmed)) else JSONObject(trimmed)
-        val list = obj.optJSONArray("sources") ?: JSONArray()
+        val standard = obj.optJSONArray("sources")
+        val tvBox = standard == null && obj.optJSONArray("sites") != null
+        val list = standard ?: obj.optJSONArray("sites") ?: JSONArray()
         val sources = mutableListOf<Source>()
         val seen = HashSet<String>()
         for (i in 0 until list.length()) {
             val o = list.optJSONObject(i) ?: continue
-            val api = o.optString("api").trim()
+            if (tvBox && (o.optInt("type", -1) !in 0..1 || o.optString("searchable", "1") == "0")) continue
+            val rawApi = o.optString("api").trim()
+            val api = if (tvBox && base.isNotBlank()) runCatching { java.net.URI(base).resolve(rawApi).toString() }.getOrDefault(rawApi) else rawApi
             if (!api.startsWith("http://") && !api.startsWith("https://")) continue
-            val key = o.optString("key").trim().ifEmpty { api.hashCode().toUInt().toString(16) }
+            val rawKey = o.optString("key").trim().take(40)
+            val key = if (rawKey.matches(Regex("[A-Za-z0-9_.-]+"))) rawKey else {
+                var hash = 0x811c9dc5.toInt()
+                for (ch in api.trimEnd('/').lowercase(java.util.Locale.ROOT)) hash = (hash xor ch.code) * 0x01000193
+                "u" + hash.toUInt().toString(16).padStart(8, '0')
+            }
             if (!seen.add(key)) continue
             sources += Source(key, o.optString("name").trim().ifEmpty { key }.take(20), api)
         }

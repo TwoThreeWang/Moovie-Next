@@ -1,5 +1,6 @@
 import { api } from '../core/api.js';
-import { afterLogin, hasWechatKey, prepareWechatReset, restoreWechatKeyring } from '../core/keyring.js';
+import { hasWechatKey, prepareWechatReset, restoreWechatKeyring } from '../core/keyring.js';
+import { syncAccountData } from '../core/account-data.js';
 
 const root = document.querySelector('[data-wechat]');
 const find = (name) => root.querySelector(`[data-${name}]`);
@@ -70,6 +71,7 @@ async function verified(result) {
     showForm('reset'); return;
   }
   if (!result.linked) { view(choice); return; }
+  if (result.migrated) { await finish({ action: 'login' }); return; }
   if (result.trusted && result.keyring) {
     try {
       find('status').textContent = '微信验证成功，正在恢复本机数据…';
@@ -93,7 +95,7 @@ function showForm(mode) {
   find('password-label').textContent = newPassword ? '设置新密码' : '账号密码';
   find('heading').textContent = { register: '设置密码，完成注册', bind: '绑定原账号', unlock: '解锁账号数据', reset: '设置新密码' }[mode];
   find('explanation').textContent = {
-    register: '密码用于保护你的播放源和私人观看记录。以后在新设备登录时，需要输入一次密码。',
+    register: '设置账号密码，便于以后登录和找回账号。',
     bind: '输入原账号的密码，即可绑定当前微信，原来的账号数据都会保留。',
     unlock: '为了保护你的隐私，Moovie 会加密保存播放源和私人观看记录。这台设备需要输入一次账号密码恢复这些数据，以后在同一个浏览器使用微信登录时，就可以直接进入网站。',
     reset: '设置新密码后，原密码和其他设备的登录状态将失效。曾经登录过的设备可以恢复原有加密数据。',
@@ -112,7 +114,7 @@ async function finish(body) {
     document.body.dataset.user = String(result.user_id);
     if (body.action === 'bind') find('verified-text').textContent = '微信绑定成功';
     if (purpose === 'bind') { location.href = result.redirect; return; }
-    if (body.action === 'trusted') {
+    if (body.action === 'trusted' || body.action === 'login') {
       location.href = result.redirect || '/';
     } else {
       pendingSync = { password: body.password, redirect: result.redirect };
@@ -121,7 +123,7 @@ async function finish(body) {
   } finally { busy = false; button.disabled = false; }
 }
 async function syncAndEnter() {
-  try { await afterLogin(pendingSync.password); }
+  try { await syncAccountData(pendingSync.password); }
   catch (error) { find('submit').textContent = '重试恢复数据'; throw error; }
   const destination = pendingSync.redirect || '/';
   pendingSync = null; form.reset(); location.href = destination;

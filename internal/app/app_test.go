@@ -357,7 +357,7 @@ func TestAllPagesRender(t *testing.T) {
 		"/me/watched":                         {"回声", "★★★★★"},
 		"/me/history":                         {"雾港 第二季", "第 1 集"},
 		"/notifications":                      {"还没有通知"},
-		"/settings":                           {"播放源", "订阅地址", "测试播放源", "播放源会自动同步过去", "豆瓣同步", "公开我的观影主页"},
+		"/settings":                           {"播放源", "订阅地址", "测试播放源", "订阅地址会自动同步", "豆瓣同步", "公开我的观影主页"},
 		"/settings/source-test":               {"播放源测试", "播放源地址", "搜索词", "开始测试"},
 		"/cinema":                             {"镜头相信观众", "回声"},
 		"/cinema?tab=following":               {"你关注的人还没有写短评"},
@@ -610,6 +610,9 @@ func TestSearchDiscoversFromDouban(t *testing.T) {
 func TestPlaybackAPIs(t *testing.T) {
 	s := newSite(t)
 	s.register("evan")
+	if _, err := s.app.Pool.Exec(t.Context(), `UPDATE users SET subscription_url=NULL`); err != nil {
+		t.Fatal(err)
+	}
 	show := s.seedMedia("36000001", "雾港", media.TypeTV, nil)
 
 	// 进度同步
@@ -1283,6 +1286,48 @@ func TestEmailFlows(t *testing.T) {
 
 // ---------- 管理员操作的通知：反馈被回复、内容被删除 ----------
 
+func TestAdminBroadcast(t *testing.T) {
+	s := newSite(t)
+	s.register("evan")
+	admin := s.client
+	s.client = s.browser()
+	s.register("lin")
+	lin := s.client
+	body := strings.Repeat("维护公告正文。", 40) + "完整结尾"
+	form := url.Values{"title": {"系统维护"}, "body": {body}}
+	if r := s.form("/admin/notifications", form); r.status != http.StatusForbidden {
+		t.Fatalf("普通用户不应该能群发通知: %d", r.status)
+	}
+	s.client = admin
+	mustContain(t, s.get("/admin/notifications"), "预计接收人数 2 人", "全员发送")
+	if r := s.form("/admin/notifications", url.Values{"title": {"  "}, "body": {body}}); r.status != http.StatusBadRequest {
+		t.Fatalf("空标题应该被拒绝: %d", r.status)
+	}
+	r := s.form("/admin/notifications", form)
+	if r.status != http.StatusSeeOther || !strings.Contains(r.header.Get("Location"), url.QueryEscape("已向 2 位用户发送系统通知")) {
+		t.Fatalf("发送失败: %d %s", r.status, r.header.Get("Location"))
+	}
+	mustContain(t, s.get("/notifications"), "系统通知", "系统维护", body)
+	s.client = lin
+	mustContain(t, s.get("/discover"), `class="nav-dot"`)
+	notes := s.get("/notifications")
+	mustContain(t, notes, "系统通知", "系统维护", body)
+	ids := regexp.MustCompile(`id="note-(\d+)"`).FindAllStringSubmatch(notes.body, -1)
+	if len(ids) != 1 {
+		t.Fatalf("应当收到一条通知，实际 %d 条", len(ids))
+	}
+	if r := s.get("/notifications/" + ids[0][1] + "/open"); r.header.Get("Location") != "/notifications" {
+		t.Fatalf("系统通知应该返回通知列表: %s", r.header.Get("Location"))
+	}
+	if strings.Contains(s.get("/discover").body, `class="nav-dot"`) {
+		t.Fatal("打开通知后未读红点应消失")
+	}
+	s.htmx(http.MethodDelete, "/api/notifications/"+ids[0][1], nil)
+	mustContain(t, s.get("/notifications"), "还没有通知")
+	s.client = admin
+	mustContain(t, s.get("/notifications"), "系统维护")
+}
+
 func TestAdminNotifications(t *testing.T) {
 	s := newSite(t)
 	s.register("evan") // 管理员
@@ -1485,6 +1530,9 @@ func TestExportAndDeleteAccount(t *testing.T) {
 func TestKeyringSync(t *testing.T) {
 	s := newSite(t)
 	s.register("evan")
+	if _, err := s.app.Pool.Exec(t.Context(), `UPDATE users SET subscription_url=NULL`); err != nil {
+		t.Fatal(err)
+	}
 
 	// 脚本登录（JSON）：成功时返回用户 ID，失败时给一个新的人机校验挑战
 	other := s.browser()
@@ -1666,6 +1714,9 @@ func TestExampleSubscription(t *testing.T) {
 	const external = "https://static.error.workers.dev/moovie/examplesub.json"
 	s := newSite(t)
 	s.register("lin")
+	if _, err := s.app.Pool.Exec(t.Context(), `UPDATE users SET subscription_url=NULL`); err != nil {
+		t.Fatal(err)
+	}
 	r := s.get("/sub/example.json")
 	if r.status != http.StatusFound || r.header.Get("Location") != external {
 		t.Fatalf("旧地址应该跳到外部地址: %d %q", r.status, r.header.Get("Location"))
@@ -1699,13 +1750,19 @@ func TestExampleSubscription(t *testing.T) {
 // 播放源查询的转发：要登录；服务器自己的内网地址不让访问。
 func TestRelayGuards(t *testing.T) {
 	s := newSite(t)
-	target := "/api/relay?url=" + url.QueryEscape(s.server.URL+"/healthz")
-	if r := s.get(target); r.status != http.StatusUnauthorized {
-		t.Errorf("游客不能用转发，实际 %d", r.status)
+	paths := []string{"/api/relay", "/api/subscription/read"}
+	for _, path := range paths {
+		target := path + "?url=" + url.QueryEscape(s.server.URL+"/healthz")
+		if r := s.get(target); r.status != http.StatusUnauthorized {
+			t.Errorf("%s 游客不能用转发，实际 %d", path, r.status)
+		}
 	}
 	s.register("evan")
-	if r := s.get(target); r.status != http.StatusForbidden {
-		t.Errorf("本机地址应该被拦下，实际 %d %s", r.status, r.body)
+	for _, path := range paths {
+		target := path + "?url=" + url.QueryEscape(s.server.URL+"/healthz")
+		if r := s.get(target); r.status != http.StatusForbidden {
+			t.Errorf("%s 本机地址应该被拦下，实际 %d %s", path, r.status, r.body)
+		}
 	}
 	if r := s.get("/api/relay?url=" + url.QueryEscape("file:///etc/passwd")); r.status != http.StatusBadRequest {
 		t.Errorf("只允许 http 和 https，实际 %d", r.status)

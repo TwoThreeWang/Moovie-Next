@@ -13,6 +13,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import com.moovie.tv.R
 import com.moovie.tv.data.Cms
+import com.moovie.tv.data.Account
+import com.moovie.tv.data.PrivateHistory
 import com.moovie.tv.data.Config
 import com.moovie.tv.data.Progress
 import com.moovie.tv.data.Repo
@@ -71,17 +73,23 @@ class DetailActivity : BaseActivity() {
             }
             vod = v
             bind()
+            if (Account.signedIn) lifecycleScope.launch {
+                PrivateHistory.sync(this@DetailActivity)
+                resume = Progress.get(this@DetailActivity, vod)
+                bindButtons()
+                episodes.adapter?.notifyDataSetChanged()
+            }
         }
     }
 
     override fun onResume() {
         super.onResume()
         // 从播放器回来：按钮上的「看到哪」要更新
-        if (::vod.isInitialized) { resume = Progress.get(this, vod.key); bindButtons(); episodes.adapter?.notifyDataSetChanged() }
+        if (::vod.isInitialized) { resume = Progress.get(this, vod); bindButtons(); episodes.adapter?.notifyDataSetChanged() }
     }
 
     private fun bind() {
-        resume = Progress.get(this, vod.key)
+        resume = Progress.get(this, vod)
         line = (resume?.line ?: 0).coerceIn(0, vod.lines.size - 1)
         findViewById<TextView>(R.id.title).text = vod.name
         val eps = vod.lines.maxOf { it.episodes.size }

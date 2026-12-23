@@ -54,6 +54,13 @@ func (s *Store) Put(ctx context.Context, userID int64, rid, blob []byte, base in
 		return 0, nil, errors.New("记录格式不正确")
 	}
 	err = db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		sub, lockErr := lockSubscription(ctx, tx, userID)
+		if lockErr != nil {
+			return lockErr
+		}
+		if sub != nil {
+			return ErrConflict
+		}
 		var existingVersion int64
 		var existingBlob []byte
 		scanErr := tx.QueryRow(ctx, `SELECT server_version, blob FROM private_history WHERE user_id = $1 AND rid = $2 FOR UPDATE`,

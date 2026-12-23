@@ -3,6 +3,7 @@ package com.moovie.tv.data
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
+import org.json.JSONArray
 
 data class Episode(val label: String, val url: String)
 data class Line(val name: String, val episodes: List<Episode>)
@@ -26,7 +27,7 @@ data class Vod(
 }
 
 /**
- * 解析苹果 CMS 的 JSON 接口（ac=detail）。规则和网页端 web/static/js/lib/cms.js 一致：
+ * 解析苹果 CMS 的 JSON / XML 接口（ac=detail）。规则和网页端 web/static/js/lib/cms.js 一致：
  * 文字去掉 HTML；只保留能直接播放的 m3u8 / mp4；预告、花絮不进选集。
  * 资源站返回的都是不可信数据。
  */
@@ -63,8 +64,11 @@ object Cms {
 
     fun parse(source: Source, body: String): List<Vod> {
         val text = body.trim()
-        if (!text.startsWith("{")) return emptyList()
-        val list = JSONObject(text).optJSONArray("list") ?: return emptyList()
+        val list = when {
+            text.startsWith("{") -> JSONObject(text).optJSONArray("list") ?: return emptyList()
+            text.startsWith("<") -> xmlList(text)
+            else -> return emptyList()
+        }
         val out = ArrayList<Vod>()
         for (i in 0 until minOf(list.length(), MAX_ITEMS)) {
             val v = list.optJSONObject(i) ?: continue
@@ -90,6 +94,30 @@ object Cms {
             )
         }
         return out
+    }
+
+    /** 苹果 CMS XML 与 JSON 字段一一对应，复用同一套播放列表校验。 */
+    private fun xmlList(text: String): JSONArray {
+        fun unwrap(value: String) = value.trim().removePrefix("<![CDATA[").removeSuffix("]]>").trim()
+        fun tag(block: String, name: String): String = unwrap(
+            Regex("<$name[^>]*>([\\s\\S]*?)</$name>", RegexOption.IGNORE_CASE).find(block)?.groupValues?.get(1).orEmpty()
+        )
+        val list = JSONArray()
+        for (match in Regex("<video>[\\s\\S]*?</video>", RegexOption.IGNORE_CASE).findAll(text).take(MAX_ITEMS)) {
+            val block = match.value
+            val names = mutableListOf<String>()
+            val urls = mutableListOf<String>()
+            for (line in Regex("<dd[^>]*flag=\"([^\"]*)\"[^>]*>([\\s\\S]*?)</dd>", RegexOption.IGNORE_CASE).findAll(block)) {
+                names += line.groupValues[1]
+                urls += unwrap(line.groupValues[2])
+            }
+            list.put(JSONObject().put("vod_id", tag(block, "id")).put("vod_name", tag(block, "name"))
+                .put("vod_year", tag(block, "year")).put("type_name", tag(block, "type"))
+                .put("vod_pic", tag(block, "pic")).put("vod_remarks", tag(block, "note"))
+                .put("vod_content", tag(block, "des")).put("vod_play_from", names.joinToString("$$$"))
+                .put("vod_play_url", urls.joinToString("$$$")))
+        }
+        return list
     }
 
     /** "第1集$url#第2集$url$$$第1集$url2" + "线路A$$$线路B" */

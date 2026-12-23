@@ -7,7 +7,7 @@ import org.json.JSONObject
 data class Resume(
     val sourceKey: String, val vodId: String, val name: String, val pic: String,
     val line: Int, val episode: Int, val episodeLabel: String,
-    val positionMs: Long, val durationMs: Long, val at: Long,
+    val positionMs: Long, val durationMs: Long, val at: Long, val rid: String = "",
 ) {
     val key get() = "$sourceKey:$vodId"
     val percent get() = if (durationMs > 0) (positionMs * 100 / durationMs).toInt() else 0
@@ -17,7 +17,8 @@ data class Resume(
 object Progress {
     private const val PREFS = "progress"
 
-    fun save(context: Context, r: Resume) {
+    fun save(context: Context, r: Resume, vod: Vod? = null) {
+        if (Account.signedIn) { if (vod != null) PrivateHistory.save(context, vod, r); return }
         val json = JSONObject()
             .put("s", r.sourceKey).put("v", r.vodId).put("n", r.name).put("p", r.pic)
             .put("l", r.line).put("e", r.episode).put("el", r.episodeLabel)
@@ -25,12 +26,19 @@ object Progress {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(r.key, json.toString()).apply()
     }
 
+    fun get(context: Context, vod: Vod): Resume? = if (Account.signedIn) PrivateHistory.get(context, vod) else get(context, vod.key)
+
     fun get(context: Context, key: String): Resume? =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, null)?.let(::decode)
 
     fun remove(context: Context, key: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(key).apply()
     }
+
+    /** Older releases stored these without an account ID. Only import on explicit user action. */
+    fun legacyRecords(context: Context): List<Resume> =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.values
+            .mapNotNull { (it as? String)?.let(::decode) }.sortedByDescending { it.at }
 
     /** 继续观看：最近 10 条，看完 95% 以上的不算。 */
     fun recent(context: Context): List<Resume> =

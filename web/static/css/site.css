@@ -282,6 +282,8 @@ body.bare .doc { margin: 0 auto; }
 .notes .note { align-items: flex-start; }
 .note-main { display: flex; gap: 12px; flex: 1; min-width: 0; color: inherit; text-decoration: none !important; }
 .note-main:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.announcement { min-width: 0; overflow-wrap: anywhere; }
+.announcement-body { white-space: pre-wrap; }
 .notes li.note:not(.unread) .note-main { opacity: .72; }
 .note-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 .note-actions .i { width: 16px; height: 16px; }

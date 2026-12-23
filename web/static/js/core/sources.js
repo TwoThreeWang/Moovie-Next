@@ -1,7 +1,6 @@
 // 播放源引擎：订阅管理、查询、缓存。
 //
-// 订阅文件和搜索、详情的查询一律由本站服务器转发（/api/relay）：大多数资源站没有给网页跨域许可，
-// 浏览器直接访问会被拦下。只有本站自己的地址（比如示例订阅）和本机地址（开发用的模拟源）由浏览器直接访问。
+// 订阅由后端统一读取和解析，播放源搜索、详情也由后端转发。开发用的本机地址直接读取。
 // 播放链接不经过这里，由播放器直接加载。返回的内容一律当作不可信数据。
 import * as idb from './idb.js';
 import { userKey } from './api.js';
@@ -23,17 +22,18 @@ const abortErr = () => new DOMException('已取消', 'AbortError');
 const isOffline = (error) => globalThis.navigator?.onLine === false || !!error?.relayOffline;
 export const healthKey = (source) => `${source?.key ?? ''}\0${String(source?.api ?? source?.url ?? '').trim()}`;
 
-/** 读取一个地址的文本：本站和本机的地址直接访问，其他的走本站转发。 */
+const isLocal = (target) => target.hostname === 'localhost' || target.hostname === '127.0.0.1';
+
+/** 读取一个地址的文本：本机模拟源直接访问，其他的走本站转发。 */
 function fetchText(url, { signal, timeout = QUERY_TIMEOUT, fresh = false } = {}) {
   if (signal?.aborted) return Promise.reject(abortErr());
-  const origin = globalThis.location?.origin;
   const target = new URL(url, globalThis.location?.href ?? 'https://moovie.test/');
-  const local = (origin && target.origin === origin) || target.hostname === 'localhost' || target.hostname === '127.0.0.1';
+  const local = isLocal(target);
   return local ? direct(target.href, { signal, timeout, fresh }) : relay(target.href, { signal, timeout, fresh });
 }
 
 /** 由本站服务器转发。要登录；对方超时、连不上、返回错误，分别对应 timeout / network / http。 */
-async function relay(url, { signal, timeout, fresh = false }) {
+async function relay(url, { signal, timeout, fresh = false, subscription = false }) {
   if (signal?.aborted) throw abortErr();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new DOMException('timeout', 'TimeoutError')), timeout);
@@ -42,8 +42,13 @@ async function relay(url, { signal, timeout, fresh = false }) {
   try {
     const params = new URLSearchParams({ url });
     if (fresh) params.set('fresh', '1');
-    const response = await fetch('/api/relay?' + params, { credentials: 'same-origin', signal: controller.signal });
-    if (response.ok) return await response.text();
+    const endpoint = subscription ? '/api/subscription/read?' : '/api/relay?';
+    const response = await fetch(endpoint + params, { credentials: 'same-origin', signal: controller.signal });
+    if (response.ok) return subscription ? await response.json() : await response.text();
+    if (subscription && response.status === 422) {
+      const body = await response.json();
+      throw Object.assign(new Error(body.error || '订阅里没有可用的源'), { code: 'subscription' });
+    }
     const code = response.status === 504 ? 'timeout' : response.status === 502 || response.status === 401 || response.status === 403 ? 'network' : 'http';
     throw Object.assign(new Error('HTTP ' + response.status), { code, status: response.status });
   } catch (error) {
@@ -133,13 +138,16 @@ export async function readSubscription(url) {
 }
 
 async function readCheckedSubscription(url, { fresh = false } = {}) {
-  let text;
+  let parsed;
   try {
-    text = await fetchText(url, { timeout: 8000, fresh });
+    parsed = isLocal(new URL(url))
+      ? parseSubscription(await fetchText(url, { timeout: 8000, fresh }), url)
+      : await relay(url, { timeout: 10000, fresh, subscription: true });
   } catch (error) {
+    if (error.code === 'subscription') throw error;
     throw new Error(error.code === 'http' ? `读取订阅失败（${error.message}）` : error.code === 'timeout' ? '读取订阅失败：对方响应太慢' : '读取订阅失败：地址打不开');
   }
-  const { sources, errors } = parseSubscription(text, url);
+  const { sources, errors = [] } = parsed;
   if (!sources.length) throw new Error(errors[0] ?? '订阅里没有可用的源');
   return { url, sources, errors, fetchedAt: Date.now() };
 }
@@ -174,7 +182,12 @@ export async function refreshSubscription({ force = false } = {}) {
   const subscription = await getSubscription();
   if (!subscription) return null;
   if (!force && Date.now() - subscription.fetchedAt < SUBSCRIPTION_TTL) return subscription;
-  try { return await saveSubscription(await readCheckedSubscription(subscription.url, { fresh: force })); } catch (error) {
+  try {
+    const refreshed = await readCheckedSubscription(subscription.url, { fresh: force });
+    const latest = await getSubscription();
+    if (latest?.url !== subscription.url) return latest;
+    return await saveSubscription(refreshed);
+  } catch (error) {
     if (force) throw error;
     return subscription;
   }

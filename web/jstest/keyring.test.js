@@ -47,7 +47,7 @@ test.beforeEach(async () => {
     if (target.pathname === '/api/example-subscription') {
       return example ? Response.json({ url: example }) : Response.json({ error: 'none' }, { status: 404 });
     }
-    if (target.pathname === '/first.json' || target.pathname === '/second.json') return Response.json({ sources: [{ key: target.pathname, name: '测试源', api: 'https://source.example/api.php/provide/vod/' }] });
+    if (target.pathname === '/api/subscription/read') return Response.json({ sources: [{ key: new URL(target.searchParams.get('url')).pathname, name: '测试源', api: 'https://source.example/api.php/provide/vod/' }] });
     throw new Error('Unexpected request: ' + target.pathname);
   };
 });

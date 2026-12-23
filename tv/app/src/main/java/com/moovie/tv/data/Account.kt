@@ -3,6 +3,8 @@ package com.moovie.tv.data
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 扫码配对后保存在本机的账号：电视凭证、用户名，以及手机交来的播放源订阅。
@@ -10,6 +12,7 @@ import org.json.JSONObject
  */
 object Account {
     private const val PREFS = "account"
+    private val subscriptionLock = Mutex()
 
     @Volatile var token: String = ""
         private set
@@ -46,36 +49,51 @@ object Account {
             .putString("user_name", userName)
             .putString("subscription", config?.optString("subscription").orEmpty())
             .putString("sources", list.toString())
+            .remove("refreshed_at")
             .apply()
         load(context)
     }
 
-    /**
-     * 每 6 小时自己重新读一次订阅地址，网页上改了订阅不用重新扫码（和网页端一样的周期）。
-     * 只认标准的 JSON 订阅；读不到、格式不认识（比如 TVBox 配置）就继续用扫码时手机交来的那份。
-     * force 为 true 时不管上次什么时候读的（「我的 → 播放源 → 立即更新」）。返回是否更新了。
-     */
-    suspend fun refreshSubscription(context: Context, force: Boolean = false): Boolean {
+    /** 查询账号订阅，地址变化时立即更新，内容每六小时刷新。旧账号尚未迁移时保留本机订阅。 */
+    suspend fun refreshSubscription(context: Context, force: Boolean = false): Boolean = subscriptionLock.withLock {
+        refreshSubscriptionLocked(context, force)
+    }
+
+    private suspend fun refreshSubscriptionLocked(context: Context, force: Boolean): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val owner = token
-        val url = subscription
-        if (!signedIn || url.isEmpty()) return false
-        if (!force && System.currentTimeMillis() - prefs.getLong("refreshed_at", 0) < 6 * 3600 * 1000L) return false
-        prefs.edit().putLong("refreshed_at", System.currentTimeMillis()).apply()
-        val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                val request = okhttp3.Request.Builder().url(url).build()
-                com.moovie.tv.net.Net.client.newCall(request).execute().use { if (it.isSuccessful) it.body?.string() else null }
-            }.getOrNull()
-        } ?: return false
+        if (!signedIn) return false
+        // The server explicitly distinguishes a legacy account from a cleared subscription.
+        val remote = runCatching { com.moovie.tv.net.TvApi.me() }.getOrNull()
         if (owner != token) return false
-        val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Config.parseSources(text) }
+        val managed = remote?.optBoolean("subscription_migrated", false) == true
+        val url = if (managed) remote?.optString("subscription").orEmpty() else subscription
+        if (managed && url.isEmpty()) {
+            val changed = subscription.isNotEmpty() || sources.isNotEmpty()
+            prefs.edit().putString("subscription", "").putString("sources", "[]").remove("refreshed_at").apply()
+            subscription = ""
+            sources = emptyList()
+            if (changed) { Repo.clear(); Finder.clear() }
+            return changed
+        }
+        if (url.isEmpty()) return false
+        val changedAddress = url != subscription
+        if (!force && !changedAddress && System.currentTimeMillis() - prefs.getLong("refreshed_at", 0) < 6 * 3600 * 1000L) return false
+        val response = try {
+            com.moovie.tv.net.TvApi.readSubscription(url, force, owner)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return false
+        }
         if (owner != token) return false
+        val list = parseSources(response.optJSONArray("sources")?.toString().orEmpty())
         if (list.isEmpty()) return false
         val json = JSONArray()
         list.forEach { json.put(JSONObject().put("key", it.key).put("name", it.name).put("api", it.api)) }
-        prefs.edit().putString("sources", json.toString()).apply()
-        if (sources != list) { Repo.clear(); Finder.clear() }
+        prefs.edit().putString("subscription", url).putString("sources", json.toString()).putLong("refreshed_at", System.currentTimeMillis()).apply()
+        subscription = url
+        if (changedAddress || sources != list) { Repo.clear(); Finder.clear() }
         sources = list
         return true
     }
@@ -97,7 +115,7 @@ object Account {
             val api = o.optString("api").trim()
             if (!api.startsWith("http://") && !api.startsWith("https://")) continue
             val key = o.optString("key").trim().ifEmpty { api.hashCode().toUInt().toString(16) }
-            out += Source(key, o.optString("name").trim().ifEmpty { key }.take(20), api)
+            out += Source(key, o.optString("name").trim().ifEmpty { key }, api)
         }
         return out
     }
