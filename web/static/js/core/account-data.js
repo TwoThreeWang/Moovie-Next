@@ -53,6 +53,16 @@ async function legacyPayload(password) {
   return { payload, version: remote.version, key, remote };
 }
 
+function normalizeLegacyData(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  if (typeof data.title !== 'string' || !data.title.trim()) return null;
+  const at = data.at == null ? 0 : Number(data.at);
+  if (!Number.isFinite(at) || at < 0) return null;
+  const normalized = Number.isInteger(data.at) ? data : { ...data, at: Math.trunc(at) };
+  if (new TextEncoder().encode(JSON.stringify(normalized)).length > 16384) return null;
+  return normalized;
+}
+
 async function legacyRecords(payload) {
   const localMaster = await idb.get('kv', userKey('masterKey'));
   const masters = [...new Set([payload.key, localMaster].filter(Boolean))];
@@ -81,6 +91,7 @@ async function legacyRecords(payload) {
             try { data = await open(encKey, bytes); break; } catch { /* try next key */ }
           }
         } catch { /* unreadable blob */ }
+        data = normalizeLegacyData(data);
         if (!data) unreadable.add(item.rid);
       }
       records.push({ legacy_rid: item.rid, version: item.version, rid: data ? await historyId(data) : item.rid, data });
@@ -129,7 +140,11 @@ async function migrateLegacy(password) {
     else if (response.status !== 404) throw responseError(response, '示例订阅暂时不可用，请稍后重试。');
   }
   const response = await api('/api/account-data/migrate', { method: 'POST', json: { subscription, keyring_version: version, records, local } });
-  if (!response.ok) throw responseError(response, '账号迁移暂未完成，旧数据已保留，请稍后重试。', { conflict: true });
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    const message = detail?.error ? `账号迁移暂未完成（${detail.error}），旧数据已保留。` : '账号迁移暂未完成，旧数据已保留，请稍后重试。';
+    throw responseError(response, message, { conflict: true });
+  }
   return response.json();
 }
 

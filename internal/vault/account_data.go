@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -92,7 +93,7 @@ func (s *Store) MigrateAccount(ctx context.Context, userID int64, subscription s
 			return err
 		}
 		if version != keyringVersion {
-			return ErrConflict
+			return fmt.Errorf("%w: 钥匙圈版本已变化", ErrConflict)
 		}
 		expected := make(map[string]int64, len(records))
 		rows, err := tx.Query(ctx, `SELECT encode(rid,'hex'),server_version FROM private_history WHERE user_id=$1`, userID)
@@ -113,11 +114,14 @@ func (s *Store) MigrateAccount(ctx context.Context, userID int64, subscription s
 			return err
 		}
 		if len(expected) != len(records) {
-			return ErrConflict
+			return fmt.Errorf("%w: 旧记录数量不一致（服务器 %d 条，提交 %d 条）", ErrConflict, len(expected), len(records))
 		}
 		for _, record := range records {
-			if expected[record.LegacyRID] != record.Version || record.Version == 0 || !validHistory(record.accountRecord) {
-				return ErrConflict
+			if expected[record.LegacyRID] != record.Version || record.Version == 0 {
+				return fmt.Errorf("%w: 旧记录版本已变化", ErrConflict)
+			}
+			if !validHistory(record.accountRecord) {
+				return fmt.Errorf("%w: 旧记录内容格式不支持迁移", ErrConflict)
 			}
 			delete(expected, record.LegacyRID)
 			if _, err := tx.Exec(ctx, `INSERT INTO account_history_legacy_ids(user_id,legacy_rid,rid) VALUES($1,decode($2,'hex'),decode($3,'hex'))`, userID, record.LegacyRID, record.RID); err != nil {
@@ -211,7 +215,11 @@ func (h *Handler) migrateAccount(c *gin.Context) {
 	}
 	err := h.store.MigrateAccount(c.Request.Context(), auth.Current(c).ID, body.Subscription, body.KeyringVersion, body.Records, body.Local)
 	if errors.Is(err, ErrConflict) {
-		httpx.Error(c, 409, "账号已变化，请重试")
+		msg := strings.TrimPrefix(err.Error(), ErrConflict.Error()+": ")
+		if msg == ErrConflict.Error() {
+			msg = "账号已变化，请重试"
+		}
+		httpx.Error(c, 409, msg)
 		return
 	}
 	if err != nil {
