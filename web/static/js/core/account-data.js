@@ -4,7 +4,7 @@ import * as idb from './idb.js';
 import * as sources from './sources.js';
 import { normalizeTitle } from '../lib/title.js';
 import { sha256 } from '../lib/pow.js';
-import { deriveWrapKey, unwrapKeyring, fromBase64, deriveKeys, open, toHex } from '../lib/vault.js';
+import { deriveWrapKey, unwrapKeyring, fromBase64, deriveKeys, open } from '../lib/vault.js';
 
 function responseError(response, message, { conflict = false } = {}) {
   const status = response.status;
@@ -20,7 +20,8 @@ export async function accountData() {
 export async function historyId({ title, year, type }) {
   const text = `${normalizeTitle(title)}|${year || 0}|${type || ''}`;
   // SHA-256 is only a deterministic identifier here; it does not depend on a password.
-  return toHex(sha256(new TextEncoder().encode(text)));
+  // sha256() returns 8 uint32 words, so each word must be padded to 8 hex chars (64 total).
+  return sha256(new TextEncoder().encode(text)).map((w) => (w >>> 0).toString(16).padStart(8, '0')).join('');
 }
 
 async function applySubscription(url) {

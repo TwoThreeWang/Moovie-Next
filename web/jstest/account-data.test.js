@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import * as idb from '../static/js/core/idb.js';
 import * as sources from '../static/js/core/sources.js';
 import { syncAccountData, historyId } from '../static/js/core/account-data.js';
@@ -153,4 +154,16 @@ test('旧观看记录优先尝试钥匙圈和本机密钥，仍无法解密的�
   };
   await syncAccountData(password);
   assert.equal((await sources.getSubscription()).url,subscription);
+});
+
+test('historyId 始终返回 64 位小写十六进制 SHA-256', async () => {
+  for (let i = 0; i < 100; i++) {
+    const title = `测试影片${i}`;
+    const year = 2000 + (i % 25);
+    const type = i % 2 ? 'movie' : 'tv';
+    const expected = createHash('sha256').update(`${title}|${year}|${type}`).digest('hex');
+    const actual = await historyId({ title, year, type });
+    assert.equal(actual.length, 64, `${title} length`);
+    assert.equal(actual, expected, `${title} digest`);
+  }
 });
