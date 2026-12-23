@@ -54,9 +54,12 @@ async function legacyPayload(password) {
 }
 
 async function legacyRecords(payload) {
-  const master = payload.key || await idb.get('kv', userKey('masterKey'));
-  let encKey;
+  const localMaster = await idb.get('kv', userKey('masterKey'));
+  const masters = [...new Set([payload.key, localMaster].filter(Boolean))];
+  const encKeys = [];
+  let keysLoaded = false;
   const records = [];
+  const unreadable = new Set();
   let since = 0;
   for (;;) {
     const response = await api('/api/private-history?since=' + since, { cache: 'no-store' });
@@ -65,9 +68,20 @@ async function legacyRecords(payload) {
     for (const item of page.items) {
       let data = null;
       if (item.blob) {
-        if (!master) throw new Error('缺少旧观看记录的密钥，请在原设备迁移。');
-        encKey ??= (await deriveKeys(master)).encKey;
-        data = await open(encKey, fromBase64(item.blob));
+        if (!masters.length) throw new Error('缺少旧观看记录的密钥，请在原设备迁移。');
+        if (!keysLoaded) {
+          for (const master of masters) {
+            try { encKeys.push((await deriveKeys(master)).encKey); } catch { /* ignore invalid key */ }
+          }
+          keysLoaded = true;
+        }
+        try {
+          const bytes = fromBase64(item.blob);
+          for (const encKey of encKeys) {
+            try { data = await open(encKey, bytes); break; } catch { /* try next key */ }
+          }
+        } catch { /* unreadable blob */ }
+        if (!data) unreadable.add(item.rid);
       }
       records.push({ legacy_rid: item.rid, version: item.version, rid: data ? await historyId(data) : item.rid, data });
     }
@@ -75,12 +89,13 @@ async function legacyRecords(payload) {
     if (page.version <= since) throw new Error('旧观看记录版本异常。');
     since = page.version;
   }
-  return records;
+  if (unreadable.size) console.warn(`账号迁移：跳过 ${unreadable.size} 条无法解密的旧观看记录`);
+  return { records, unreadable };
 }
 
 async function migrateLegacy(password) {
   const { payload, version } = await legacyPayload(password);
-  const records = await legacyRecords(payload);
+  const { records, unreadable } = await legacyRecords(payload);
   const local = [];
   const legacyIDs = new Set(records.map(r => r.legacy_rid));
   const logged = await idb.entries('private', userKey('p:'));
@@ -88,6 +103,11 @@ async function migrateLegacy(password) {
     const legacyID = value.legacyRID || value.rid;
     const original = records.find(r => r.legacy_rid === legacyID);
     if (original && !original.data) {
+      if (unreadable.has(original.legacy_rid)) {
+        // An undecryptable server record is not a deletion; keep readable local progress if present.
+        if (value.data) local.push({ rid: await historyId(value.data), data: value.data });
+        continue;
+      }
       // A server-side legacy deletion may still have readable identity on this device.
       if (value.data) original.rid = await historyId(value.data);
       else if (value.managed || value.legacyRID) original.rid = value.rid;

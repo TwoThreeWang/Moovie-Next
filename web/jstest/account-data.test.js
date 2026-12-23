@@ -116,3 +116,41 @@ test('旧服务器的删除从设备缓存恢复规范 ID，避免将旧本地�
   };
   await syncAccountData();
 });
+
+test('旧观看记录优先尝试钥匙圈和本机密钥，仍无法解密的记录跳过并保留订阅迁移', async () => {
+  await idb.clearPrefix('u1:');
+  const keyringMaster = generateMasterKey();
+  const localMaster = generateMasterKey();
+  const lostMaster = generateMasterKey();
+  const salt = new Uint8Array(16), password = 'password-123';
+  const wrapKey = await deriveWrapKey(password, salt);
+  const subscription = 'https://moovie.test/sub.json';
+  const keyring = { salt:toBase64(salt), iterations:310000, version:2, blob:toBase64(await wrapKeyring(wrapKey,{v:1,key:keyringMaster,sub:subscription})) };
+  const fromLocal = {title:'本机密钥电影',year:2023,type:'movie',pos:45,at:2};
+  const {encKey: localKey} = await deriveKeys(localMaster);
+  const {encKey: lostKey} = await deriveKeys(lostMaster);
+  const localRid = '11'.repeat(32);
+  const lostRid = '22'.repeat(32);
+  await idb.set('kv','u1:masterKey',localMaster);
+  const legacy = [
+    {rid:localRid,version:1,blob:toBase64(await seal(localKey,fromLocal))},
+    {rid:lostRid,version:2,blob:toBase64(await seal(lostKey,{title:'已丢失密钥',year:2021,type:'movie',pos:10,at:1}))},
+  ];
+  globalThis.fetch = async (path,options={})=>{
+    const u = new URL(path,location.href);
+    if (u.pathname === '/api/account-data') return Response.json({migrated:false});
+    if (u.pathname === '/api/keyring') return Response.json(keyring);
+    if (u.pathname === '/api/private-history') return Response.json({items:legacy,version:2});
+    if (u.pathname === '/api/account-data/migrate') {
+      const body=JSON.parse(options.body);
+      assert.equal(body.subscription,subscription);
+      assert.deepEqual(body.records[0],{legacy_rid:localRid,version:1,rid:await historyId(fromLocal),data:fromLocal});
+      assert.deepEqual(body.records[1],{legacy_rid:lostRid,version:2,rid:lostRid,data:null});
+      return Response.json({migrated:true,subscription});
+    }
+    if (u.pathname === '/api/subscription/read') return Response.json({sources:[{key:'one',name:'源',api:'https://example.com/api'}]});
+    throw new Error('unexpected '+u.pathname);
+  };
+  await syncAccountData(password);
+  assert.equal((await sources.getSubscription()).url,subscription);
+});
