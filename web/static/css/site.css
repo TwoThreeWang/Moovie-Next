@@ -281,8 +281,8 @@ body.bare .doc { margin: 0 auto; }
 .notes li { display: flex; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .notes .note { align-items: flex-start; }
 .note-main { display: flex; gap: 12px; flex: 1; min-width: 0; color: inherit; text-decoration: none !important; }
-.note-main:hover b { text-decoration: underline; text-underline-offset: 3px; }
-.announcement { min-width: 0; overflow-wrap: anywhere; }
+.note-main[href]:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.announcement { min-width: 0; overflow-wrap: anywhere; cursor: text; -webkit-user-select: text; user-select: text; }
 .announcement-body { white-space: pre-wrap; }
 .notes li.note:not(.unread) .note-main { opacity: .72; }
 .note-actions { display: flex; align-items: center; gap: 6px; flex: none; }

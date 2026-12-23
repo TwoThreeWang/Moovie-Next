@@ -62,7 +62,7 @@
 {{define "flash"}}{{if .Error}}<p class="flash error" role="alert">{{.Error}}</p>{{else if .Notice}}<p class="flash ok" role="status">{{.Notice}}</p>{{else if .Saved}}<p class="flash ok" role="status">已保存</p>{{end}}{{end}}
 
 {{define "notification"}}{{with .N}}<li class="note{{if not .Read}} unread{{end}}" id="note-{{.ID}}">
-<a class="note-main" href="/notifications/{{.ID}}/open" data-no-prerender>
+{{if .IsAnnouncement}}<div class="note-main">{{else}}<a class="note-main" href="/notifications/{{.ID}}/open" data-no-prerender>{{end}}
 {{if .IsAnnouncement}}<span class="avatar avatar-emoji sm admin-badge" aria-hidden="true"><svg class="i"><use href="#i-shield"/></svg></span>
 <div class="announcement"><p><b>系统通知</b></p><p><strong>{{.Reason}}</strong></p><p class="dim announcement-body">{{.Excerpt}}</p><time>{{timeago .CreatedAt}}</time></div>
 {{else if or (eq .Kind "feedback") (eq .Kind "removed") (eq .Kind "muted") .CollectionID}}<span class="avatar avatar-emoji sm admin-badge" aria-hidden="true"><svg class="i"><use href="#i-shield"/></svg></span>
@@ -78,7 +78,7 @@
 {{else if eq .Kind "reply"}}回复了你对《{{.MediaTitle}}》的短评
 {{else}}关注了你{{end}}</p>
 {{if and .Excerpt (ne .Kind "follow")}}<p class="dim">{{truncate .Excerpt 80}}</p>{{end}}<time>{{timeago .CreatedAt}}</time></div>{{end}}
-</a>
+{{if .IsAnnouncement}}</div>{{else}}</a>{{end}}
 <div class="note-actions">
 {{if not .Read}}<button class="link" type="button" hx-post="/api/notifications/{{.ID}}/read" hx-target="#note-{{.ID}}" hx-swap="outerHTML" aria-label="标为已读">已读</button>{{end}}
 <button class="link danger" type="button" hx-delete="/api/notifications/{{.ID}}" hx-target="#note-{{.ID}}" hx-swap="outerHTML" aria-label="删除这条通知"><svg class="i"><use href="#i-x"/></svg></button>

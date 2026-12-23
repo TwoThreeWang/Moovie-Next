@@ -4,7 +4,7 @@
 <form method="post" action="/notifications/read-all"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button class="btn btn-glass"{{if not .UnreadCount}} disabled title="没有未读通知"{{end}}><svg class="i"><use href="#i-check"/></svg>全部已读{{if .UnreadCount}}（{{.UnreadCount}}）{{end}}</button></form>
 <form method="post" action="/notifications/clear" data-confirm="清空所有通知？清空后不能恢复。"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button class="btn btn-glass danger">清空</button></form>
 </div>{{end}}</header>
-{{if .Notifications}}<p class="hint pad">点一条通知会标为已读并打开相关页面。</p>{{end}}
+{{if .Notifications}}<p class="hint pad">点击普通通知会标为已读并打开相关页面。系统通知可以直接选中文字，点击“已读”标记。</p>{{end}}
 <ul class="notes pad">{{range .Notifications}}{{template "notification" dict "N" .}}{{else}}<li class="empty">还没有通知。</li>{{end}}</ul>
 {{template "footer" .}}
 </main>{{end}}

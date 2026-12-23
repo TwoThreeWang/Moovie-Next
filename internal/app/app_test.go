@@ -1316,11 +1316,16 @@ func TestAdminBroadcast(t *testing.T) {
 	if len(ids) != 1 {
 		t.Fatalf("应当收到一条通知，实际 %d 条", len(ids))
 	}
-	if r := s.get("/notifications/" + ids[0][1] + "/open"); r.header.Get("Location") != "/notifications" {
-		t.Fatalf("系统通知应该返回通知列表: %s", r.header.Get("Location"))
+	if !strings.Contains(notes.body, `<div class="note-main">`) || strings.Contains(notes.body, `href="/notifications/`+ids[0][1]+`/open"`) {
+		t.Fatal("系统通知正文应为可选中的普通文本容器")
+	}
+	read := s.htmx(http.MethodPost, "/api/notifications/"+ids[0][1]+"/read", nil)
+	mustContain(t, read, `<div class="note-main">`, "系统维护", body)
+	if strings.Contains(read.body, `aria-label="标为已读"`) || strings.Contains(read.body, `href="/notifications/`+ids[0][1]+`/open"`) {
+		t.Fatal("标为已读后仍应是普通文本且不再显示已读按钮")
 	}
 	if strings.Contains(s.get("/discover").body, `class="nav-dot"`) {
-		t.Fatal("打开通知后未读红点应消失")
+		t.Fatal("标为已读后未读红点应消失")
 	}
 	s.htmx(http.MethodDelete, "/api/notifications/"+ids[0][1], nil)
 	mustContain(t, s.get("/notifications"), "还没有通知")
