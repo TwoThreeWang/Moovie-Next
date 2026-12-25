@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -160,6 +161,30 @@ func TestCollectionSingleLinkLifecycle(t *testing.T) {
 	mustContain(t, s.get(path), "1 人收藏", "取消收藏")
 	mustContain(t, s.get("/me/collections/favorites"), "雨天片单")
 	mustContain(t, s.get("/settings/export.json"), `"collection_favorites"`, list.Slug)
+
+	// 收藏通知：只发一次、文案自然、点击跳公开页、取消收藏时撤回。
+	var favNoteID int64
+	var favNoteCount int
+	if err := s.app.Pool.QueryRow(ctx, `SELECT count(*), COALESCE(max(id), 0) FROM notifications WHERE kind = 'collection_favorite' AND collection_id = $1`, list.ID).Scan(&favNoteCount, &favNoteID); err != nil {
+		t.Fatal(err)
+	}
+	if favNoteCount != 1 {
+		t.Fatalf("重复收藏应只产生一条通知，得到 %d", favNoteCount)
+	}
+	s.client = author
+	mustContain(t, s.get("/notifications"), "reader", "很喜欢你整理的片单，顺手收藏了", "《雨天片单》")
+	if r := s.get("/notifications/" + strconv.FormatInt(favNoteID, 10) + "/open"); r.status != http.StatusFound || r.header.Get("Location") != path {
+		t.Fatalf("收藏通知应跳公开页 %s，得到 %d %q", path, r.status, r.header.Get("Location"))
+	}
+	s.client = reader
+	status(s.form(mine+"/favorite", url.Values{"intent": {"remove"}}), http.StatusSeeOther)
+	if err := s.app.Pool.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE kind = 'collection_favorite' AND collection_id = $1`, list.ID).Scan(&favNoteCount); err != nil || favNoteCount != 0 {
+		t.Fatalf("取消收藏后应撤回通知，得到 %d %v", favNoteCount, err)
+	}
+	status(s.form(mine+"/favorite", url.Values{"intent": {"save"}}), http.StatusSeeOther)
+	if err := s.app.Pool.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE kind = 'collection_favorite' AND collection_id = $1`, list.ID).Scan(&favNoteCount); err != nil || favNoteCount != 1 {
+		t.Fatalf("重新收藏后应产生一条通知，得到 %d %v", favNoteCount, err)
+	}
 	for range 2 {
 		r := s.do(visitor, http.MethodPost, "/api/collections/"+list.Slug+"/view", nil, map[string]string{"X-CSRF-Token": s.csrf(visitor)})
 		status(r, http.StatusNoContent)

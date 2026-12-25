@@ -65,7 +65,7 @@
 {{if .IsAnnouncement}}<div class="note-main">{{else}}<a class="note-main" href="/notifications/{{.ID}}/open" data-no-prerender>{{end}}
 {{if .IsAnnouncement}}<span class="avatar avatar-emoji sm admin-badge" aria-hidden="true"><svg class="i"><use href="#i-shield"/></svg></span>
 <div class="announcement"><p><b>系统通知</b></p><p><strong>{{.Reason}}</strong></p><p class="dim announcement-body">{{.Excerpt}}</p><time>{{timeago .CreatedAt}}</time></div>
-{{else if or (eq .Kind "feedback") (eq .Kind "removed") (eq .Kind "muted") .CollectionID}}<span class="avatar avatar-emoji sm admin-badge" aria-hidden="true"><svg class="i"><use href="#i-shield"/></svg></span>
+{{else if or (eq .Kind "feedback") (eq .Kind "removed") (eq .Kind "muted") (eq .Kind "collection_approved") (eq .Kind "collection_returned") (eq .Kind "collection_removed")}}<span class="avatar avatar-emoji sm admin-badge" aria-hidden="true"><svg class="i"><use href="#i-shield"/></svg></span>
 <div><p><b>管理员</b>
 {{if eq .Kind "feedback"}}回复了你的反馈{{else if eq .Kind "muted"}}限制了你的发言{{else if eq .Kind "collection_approved"}}通过了你的片单投稿{{else if eq .Kind "collection_returned"}}退回了你的片单投稿{{else if eq .Kind "collection_removed"}}下架了你的片单{{else}}删除了你{{if .MediaTitle}}在《{{.MediaTitle}}》下{{end}}的一条内容{{end}}</p>
 {{if eq .Kind "muted"}}<p class="dim">你{{.Excerpt}}。这段时间里不能发短评、回复和弹幕，其他功能照常。有疑问可以在反馈里申诉。</p>
@@ -76,8 +76,9 @@
 <div><p><b>{{.ActorName}}</b>
 {{if eq .Kind "like"}}赞了你对《{{.MediaTitle}}》的短评
 {{else if eq .Kind "reply"}}回复了你对《{{.MediaTitle}}》的短评
+{{else if eq .Kind "collection_favorite"}}很喜欢你整理的片单，顺手收藏了
 {{else}}关注了你{{end}}</p>
-{{if and .Excerpt (ne .Kind "follow")}}<p class="dim">{{truncate .Excerpt 80}}</p>{{end}}<time>{{timeago .CreatedAt}}</time></div>{{end}}
+{{if and (eq .Kind "collection_favorite") .CollectionTitle}}<p class="dim">《{{truncate .CollectionTitle 80}}》</p>{{else if and .Excerpt (ne .Kind "follow")}}<p class="dim">{{truncate .Excerpt 80}}</p>{{end}}<time>{{timeago .CreatedAt}}</time></div>{{end}}
 {{if .IsAnnouncement}}</div>{{else}}</a>{{end}}
 <div class="note-actions">
 {{if not .Read}}<button class="link" type="button" hx-post="/api/notifications/{{.ID}}/read" hx-target="#note-{{.ID}}" hx-swap="outerHTML" aria-label="标为已读">已读</button>{{end}}
