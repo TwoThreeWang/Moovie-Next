@@ -1,5 +1,9 @@
 {{define "content"}}<main>
-<header class="page-head"><h1 class="page-title">发现</h1></header>
+<header class="page-head page-head-flex"><h1 class="page-title">发现</h1>
+<div class="head-fun-links">
+<button type="button" class="btn-fun is-accent" data-open-tonight data-tonight-pool="all" data-tonight-tab="blind">🎲 今晚看啥</button>
+<a class="btn-fun" href="/taste">🍹 双拼找片</a>
+</div></header>
 <div class="sticky-filters">
 <div class="chips">{{template "discover_links" .TypeChoices}}<a class="chip-l" href="/cinema">影院</a></div>
 {{if .Short}}<div class="chips">{{template "discover_links" .FormChoices}}</div>{{end}}
@@ -13,6 +17,7 @@
 {{with .Prev}}<nav class="pager" aria-label="作品分页"><a class="btn btn-glass" href="{{.}}" rel="prev">上一页</a></nav>{{end}}
 {{if .Cards}}<div class="grid" id="grid">{{template "grid_cards" .}}</div>{{else}}<p class="empty">这个筛选条件下还没有作品。</p>{{end}}
 {{if .Short}}<p class="hint">只有部分短剧标注了剧种，按剧种筛选时主要会看到热门作品。</p>{{end}}
+{{template "tonight_dialog" .}}
 {{template "footer" .}}
 </main>{{end}}
 

@@ -168,6 +168,7 @@ func (a *App) detailPage(c *gin.Context) {
 		aliases   []string
 		lists     []collections.Collection
 		listsErr  error
+		nextRoute []NextPickView
 		comments  []social.Comment
 		similar   []media.Card
 		sideAds   []ads.Ad
@@ -182,6 +183,10 @@ func (a *App) detailPage(c *gin.Context) {
 	group.Go(func() (err error) { units, err = a.Media.Units(groupCtx, m.ID); return })
 	group.Go(func() (err error) { series, err = a.Media.Series(groupCtx, m); return })
 	group.Go(func() (err error) { aliases, err = a.Media.Aliases(groupCtx, m.ID, 6); return })
+	group.Go(func() error {
+		nextRoute = a.nextRouteCards(groupCtx, m)
+		return nil
+	})
 	// 收录这部作品的片单：所有人都直接写在页面里（一次走索引的小查询）。读不出来不影响页面，只是不显示这一行。
 	group.Go(func() error {
 		lists, listsErr = a.Collections.ContainingMedia(groupCtx, m.ID, 4)
@@ -240,10 +245,11 @@ func (a *App) detailPage(c *gin.Context) {
 		}
 	}
 	data := gin.H{
-		"Title": m.Title, "Nav": "home", "CSS": []string{"detail"},
+		"Title": m.Title, "Nav": "home", "CSS": []string{"detail", "tonight"},
 		"M": m, "Client": client, "Entry": entry, "HasEntry": hasEntry,
 		"Episodes": episodes, "Status": episodeStatus(m, aired), "NextAir": nextAir, "Unit": media.EpisodeUnit(m.Type), "Series": cardViews(series),
-		"IsShow": m.Type == media.TypeShow, "PlayEpisode": playEpisode, "Seen": completedEpisodes(m, positions),
+		"NextRoute": nextRoute,
+		"IsShow":    m.Type == media.TypeShow, "PlayEpisode": playEpisode, "Seen": completedEpisodes(m, positions),
 		"PlayLabel": playLabel, "PlaySub": playSub, "PlayHref": playHref(m.ID, m.Season, playEpisode),
 		"IMDb": m.IMDbID, "SEO": a.mediaSEO(m), "Card": a.mediaCard(m), "Fetching": m.Fetching(),
 		"Login": "/auth/login?redirect=" + url.QueryEscape(mediaHref(m.ID)),
@@ -305,7 +311,7 @@ func (a *App) playPage(c *gin.Context) {
 	sideAds := sideCardViews(a.Ads.Current(c.Request.Context(), ads.Sidebar))
 	recordDB(c, dbStart)
 	a.render.Page(c, http.StatusOK, "play.html", gin.H{
-		"Title": m.Title + " - 播放", "Nav": "home", "CSS": []string{"player"}, "BodyClass": "player-page",
+		"Title": m.Title + " - 播放", "Nav": "home", "CSS": []string{"player", "tonight"}, "BodyClass": "player-page",
 		"Scripts": []string{"pages/play.js"},
 		"M":       m, "Client": client, "Episode": episode, "Episodes": episodes, "Status": episodeStatus(m, aired),
 		"Positions": positions, "Entry": entry, "HasEntry": hasEntry, "SideAds": sideAds,

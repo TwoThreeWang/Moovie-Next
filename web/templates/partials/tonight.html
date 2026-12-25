@@ -1,0 +1,61 @@
+{{define "tonight_dialog"}}<dialog class="tonight-modal" id="tonight-modal" data-logged="{{if .User}}1{{else}}0{{end}}" aria-labelledby="tonight-title">
+<div class="tonight-grab" aria-hidden="true"></div>
+<header class="tonight-head">
+  <div class="tonight-tabs" role="tablist" aria-label="今晚帮选">
+    <button type="button" class="tonight-tab" role="tab" aria-selected="true" data-tonight-tab="blind">🎲 盲盒抽</button>
+    <button type="button" class="tonight-tab" role="tab" aria-selected="false" data-tonight-tab="pk">⚔️ 二选一</button>
+  </div>
+  <button type="button" class="tonight-close" data-tonight-close aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button>
+</header>
+<div class="tonight-pool-bar" aria-label="抽片范围">
+  <button type="button" class="tonight-pill is-active" data-tonight-pool="all">全站高分</button>
+  <button type="button" class="tonight-pill" data-tonight-pool="wish">我的想看</button>
+  <span class="tonight-note" id="tonight-note" hidden></span>
+</div>
+<h2 class="sr-only" id="tonight-title">今晚看啥</h2>
+<section class="tonight-panel" id="tonight-blind" role="tabpanel">
+  <div class="tonight-stage" id="blind-stage">
+    <p class="tonight-loading">正在摇出今晚好片…</p>
+  </div>
+  <div class="tonight-actions" id="blind-actions">
+    <button type="button" class="btn btn-glass" data-blind-act="skip">跳过</button>
+    <button type="button" class="btn btn-glass" data-blind-act="next">再抽一次</button>
+    <a class="btn btn-primary" id="blind-go" href="#">就它了</a>
+  </div>
+</section>
+<section class="tonight-panel" id="tonight-pk" role="tabpanel" hidden>
+  <div class="pk-progress" id="pk-progress">
+    <span id="pk-round-text">第 1 / 3 轮 · 凭直觉选一部</span>
+    <span class="pk-dots" id="pk-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+  </div>
+  <div class="pk-stage" id="pk-stage">
+    <p class="tonight-loading">正在准备对决…</p>
+  </div>
+  <div class="tonight-actions" id="pk-winner-actions" hidden>
+    <button type="button" class="btn btn-glass" data-pk-act="restart">再玩一轮</button>
+    <a class="btn btn-primary" id="pk-go" href="#">就它了</a>
+  </div>
+</section>
+</dialog>{{end}}
+
+{{define "next_route"}}{{if .}}<section class="next-route" aria-label="看完这部，适合接">
+  <div class="row-head"><h2 class="row-title">看完这部，适合接</h2></div>
+  <div class="next-route-grid">
+    {{range .}}<a class="nr-card" href="{{.Href}}">
+      <div class="nr-art"><img src="{{img .Poster "thumb" .Title "poster"}}" width="160" height="240" loading="lazy" decoding="async" alt="《{{.Title}}》海报"></div>
+      <div class="nr-body">
+        <span class="nr-tag{{if eq .Tag "换换口味"}} is-alt{{end}}">{{.Tag}}</span>
+        <strong>{{.Title}}</strong>
+        <span class="nr-meta">{{if rating .Rating}}★ {{rating .Rating}} · {{end}}{{.Sub}}</span>
+        <span class="nr-reason">{{.Reason}}</span>
+      </div>
+    </a>{{end}}
+  </div>
+</section>{{end}}{{end}}
+
+{{define "taste_results"}}{{if .HasPick}}{{if .Results}}<div class="taste-result-head">
+  <span class="taste-badge">{{if eq .Mode "blend"}}✨ 双拼口味结果{{else}}🎯 同款味道推荐{{end}}</span>
+  <span class="dim">找到 {{len .Results}} 部</span>
+</div>
+<div class="grid">{{range .Results}}{{template "card" .}}{{end}}</div>
+{{else}}<p class="empty">暂时没有找到匹配的作品，试试放宽筛选条件。</p>{{end}}{{else}}<p class="empty taste-empty">点选上方 1 部电影找同款，或选 2 部调一杯“双拼口味” 🍹</p>{{end}}{{end}}

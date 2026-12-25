@@ -82,7 +82,9 @@ func (a *App) mePage(c *gin.Context) {
 	a.render.Page(c, http.StatusOK, "me.html", gin.H{
 		"Title": "我的", "Nav": "me", "WishCount": wishCount, "WatchedCount": watchedCount, "Unread": unread,
 		"Recent": wideViews(recent), "Wish": entryViews(wish), "Watched": entryViews(watched),
-		"Report": monthly, "Month": month, "Scripts": []string{"pages/home.js"},
+		"Report": monthly, "Month": month,
+		"CSS":     []string{"tonight"},
+		"Scripts": []string{"pages/home.js", "tonight.js"},
 	})
 }
 
@@ -107,6 +109,11 @@ func (a *App) meList(c *gin.Context) {
 		data["Cards"], count = entryViews(items), len(items)
 		data["Heading"] = map[string]string{"wish": "想看", "watched": "看过"}[kind]
 		data["Empty"] = "这里还没有内容。"
+		if kind == library.StatusWish {
+			data["ShowTonight"] = true
+			data["CSS"] = []string{"tonight"}
+			data["Scripts"] = []string{"tonight.js"}
+		}
 	case "history":
 		recent, err := a.Positions.Recent(ctx, user.ID, listPageSize, offset)
 		recordDB(c, dbStart)

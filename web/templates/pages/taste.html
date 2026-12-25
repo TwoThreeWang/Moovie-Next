@@ -1,0 +1,50 @@
+{{define "content"}}<main class="taste-page" data-logged="{{if .LoggedIn}}1{{else}}0{{end}}">
+<header class="page-head taste-head">
+  <div>
+    <h1 class="page-title">同款与双拼找片</h1>
+    <p class="hint">选 1 部找同味道，选 2 部混合两种风格。</p>
+  </div>
+</header>
+
+<section class="taste-mixer" id="taste-mixer">
+  <div class="taste-slots">
+    <button type="button" class="taste-slot" id="taste-slot-1" data-slot="0" aria-label="选择第 1 部影片">
+      {{with .Pick1}}<img src="{{.Poster}}" alt=""><span><b>{{.Title}}</b><small>{{if .Rating}}★ {{.Rating}}{{end}}{{if .Year}} · {{.Year}}{{end}}</small></span><i class="slot-clear" data-clear="0" aria-label="移除">×</i>{{else}}<span class="slot-plus">+</span><span><b>选第 1 部影片</b><small>必选</small></span>{{end}}
+    </button>
+    <span class="taste-plus" aria-hidden="true">＋</span>
+    <button type="button" class="taste-slot" id="taste-slot-2" data-slot="1" aria-label="选择第 2 部影片">
+      {{with .Pick2}}<img src="{{.Poster}}" alt=""><span><b>{{.Title}}</b><small>{{if .Rating}}★ {{.Rating}}{{end}}{{if .Year}} · {{.Year}}{{end}}</small></span><i class="slot-clear" data-clear="1" aria-label="移除">×</i>{{else}}<span class="slot-plus">+</span><span><b>选第 2 部（可选）</b><small>双拼口味</small></span>{{end}}
+    </button>
+  </div>
+
+  <div class="taste-search-wrap">
+    <div class="taste-search-box">
+      <svg class="i"><use href="#i-search"/></svg>
+      <input type="search" id="taste-search-input" placeholder="输入片名，点击添加到槽位…" autocomplete="off" enterkeyhint="search">
+    </div>
+    <ul class="taste-suggest" id="taste-suggest" hidden></ul>
+  </div>
+
+  {{if .Seeds}}<div class="taste-seeds">
+    <span class="taste-seeds-label">{{if .LoggedIn}}试试你喜欢过的：{{else}}快速选一部：{{end}}</span>
+    <div class="chips wrap">
+      {{range .Seeds}}<button type="button" class="chip-l taste-seed" data-id="{{.ID}}" data-title="{{.Title}}" data-poster="{{img .Poster "thumb" .Title "poster"}}" data-rating="{{if rating .Rating}}{{rating .Rating}}{{end}}" data-year="{{.Year}}">{{.Title}}</button>{{end}}
+    </div>
+  </div>{{end}}
+
+  <div class="chips wrap taste-filters" id="taste-filters">
+    <button type="button" class="chip-l" data-type="" aria-current="{{if eq .Type ""}}true{{else}}false{{end}}">全部</button>
+    <button type="button" class="chip-l" data-type="movie" aria-current="{{if eq .Type "movie"}}true{{else}}false{{end}}">电影</button>
+    <button type="button" class="chip-l" data-type="tv" aria-current="{{if eq .Type "tv"}}true{{else}}false{{end}}">剧集</button>
+    <button type="button" class="chip-l" data-type="anime" aria-current="{{if eq .Type "anime"}}true{{else}}false{{end}}">动漫</button>
+    <button type="button" class="chip-l" data-toggle="high" aria-pressed="{{if .High}}true{{else}}false{{end}}"{{if .High}} aria-current="true"{{end}}>高分 ≥ 7.5</button>
+    {{if .LoggedIn}}<button type="button" class="chip-l" data-toggle="unseen" aria-pressed="{{if .Unseen}}true{{else}}false{{end}}"{{if .Unseen}} aria-current="true"{{end}}>过滤看过</button>{{end}}
+  </div>
+</section>
+
+<section id="taste-results" class="taste-results" data-pick-a="{{with .Pick1}}{{.ID}}{{end}}" data-pick-b="{{with .Pick2}}{{.ID}}{{end}}" data-type="{{.Type}}" data-high="{{if .High}}1{{else}}0{{end}}" data-unseen="{{if .Unseen}}1{{else}}0{{end}}">
+  {{template "taste_results" dict "Results" .Results "HasPick" (or .Pick1 .Pick2) "Mode" .Mode}}
+</section>
+
+{{template "footer" .}}
+</main>{{end}}

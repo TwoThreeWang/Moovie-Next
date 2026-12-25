@@ -1119,9 +1119,50 @@ v.addEventListener('progress', () => {
   if (!v.duration || !v.buffered.length) return;
   bar.style.setProperty('--buf', ((v.buffered.end(v.buffered.length - 1) / v.duration) * 100).toFixed(1) + '%');
 });
+function showFinishRoute() {
+  const box = d.getElementById('vp-finish');
+  const mediaId = state.media?.id;
+  if (!box || !mediaId) return;
+  const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  fetch(`/api/tonight/next/${mediaId}`, { headers: { Accept: 'application/json' } })
+    .then((r) => r.ok ? r.json() : null)
+    .then((data) => {
+      const items = Array.isArray(data?.items) ? data.items : [];
+      if (!items.length) return;
+      box.innerHTML = `<div class="vp-finish-box">
+        <div class="vp-finish-head">
+          <b>看完啦，接下来适合接</b>
+          <div class="vp-finish-acts">
+            <button type="button" class="btn btn-glass" data-finish-act="replay">重播</button>
+            <button type="button" class="btn btn-glass" data-finish-act="close">关闭</button>
+          </div>
+        </div>
+        <div class="next-route-grid">${items.map((it) => `<a class="nr-card" href="${escHtml(it.href)}">
+          <div class="nr-art" style="--c:${escHtml(it.color || '')}">${it.poster ? `<img src="${escHtml(it.poster)}" alt="《${escHtml(it.title)}》海报">` : ''}</div>
+          <div class="nr-body">
+            <span class="nr-tag${it.tag === '换换口味' ? ' is-alt' : ''}">${escHtml(it.tag || '')}</span>
+            <strong>${escHtml(it.title)}</strong>
+            <span class="nr-meta">${escHtml([it.rating ? `★ ${it.rating}` : '', it.year || '', it.genres?.[0] || it.type_name || ''].filter(Boolean).join(' · '))}</span>
+            <span class="nr-reason">${escHtml(it.reason || '')}</span>
+          </div>
+        </a>`).join('')}</div>
+      </div>`;
+      box.hidden = false;
+      box.onclick = (ev) => {
+        const act = ev.target.closest('[data-finish-act]')?.dataset.finishAct;
+        if (act === 'close') { box.hidden = true; }
+        else if (act === 'replay') { box.hidden = true; v.currentTime = 0; v.play().catch(() => {}); }
+      };
+    })
+    .catch(() => {});
+}
 function finishEpisode() {
   saveProgress({ ended: true, keepalive: true });
-  if (state.next && prefs.autoNext && !state.nextDismissed) goEpisode(state.next);
+  if (state.next && prefs.autoNext && !state.nextDismissed) {
+    goEpisode(state.next);
+    return;
+  }
+  showFinishRoute();
 }
 v.addEventListener('ended', finishEpisode);
 

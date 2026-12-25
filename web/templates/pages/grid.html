@@ -1,8 +1,9 @@
 {{define "content"}}<main>
-<header class="page-head">{{if .BackLink}}<p class="kicker"><a href="{{.BackLink}}">{{.BackText}}</a></p>{{end}}<h1 class="page-title">{{.Heading}}</h1>{{if .Lead}}<p class="hint">{{.Lead}}</p>{{end}}</header>
+<header class="page-head{{if .ShowTonight}} page-head-flex{{end}}"><div>{{if .BackLink}}<p class="kicker"><a href="{{.BackLink}}">{{.BackText}}</a></p>{{end}}<h1 class="page-title">{{.Heading}}</h1>{{if .Lead}}<p class="hint">{{.Lead}}</p>{{end}}</div>{{if .ShowTonight}}<button type="button" class="btn-fun is-accent" data-open-tonight data-tonight-pool="wish" data-tonight-tab="blind">🎲 今晚挑一部</button>{{end}}</header>
 {{if .Wide}}<div class="grid grid-wide" data-continue-list>{{range .Wide}}{{template "card_wide" .}}{{end}}</div>
 {{else if .Cards}}<div class="grid">{{range .Cards}}{{template "card" .}}{{end}}</div>
 {{else}}<p class="empty" data-empty>{{.Empty}}</p>{{end}}
 {{template "pager" .}}
+{{if .ShowTonight}}{{template "tonight_dialog" .}}{{end}}
 {{template "footer" .}}
 </main>{{end}}

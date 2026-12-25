@@ -43,6 +43,11 @@ func (a *App) publicRoutes(r gin.IRouter) {
 	r.GET("/discover", a.discoverPage)
 	r.GET("/discover/:type", a.discoverPage)
 	r.GET("/api/htmx/discover", a.discoverMore)
+	r.GET("/taste", a.tastePage)
+	r.GET("/api/taste/search", a.tasteSearch)
+	r.GET("/api/htmx/taste/results", a.tasteResults)
+	r.GET("/api/tonight/pool", a.tonightPool)
+	r.GET("/api/tonight/next/:id", a.tonightNext)
 	r.GET("/search", allowExoclickAds, a.searchPage)
 	r.GET("/api/htmx/search", a.searchResults)
 	r.GET("/api/htmx/row/chart/:kind", a.rowChart)
@@ -535,7 +540,8 @@ func (a *App) discoverPage(c *gin.Context) {
 		}
 	}
 	setDiscoverChoices(data, filter, genres)
-	data["Scripts"] = []string{"pages/discover.js"}
+	data["CSS"] = []string{"tonight"}
+	data["Scripts"] = []string{"pages/discover.js", "tonight.js"}
 	a.render.Page(c, http.StatusOK, "discover.html", data)
 }
 

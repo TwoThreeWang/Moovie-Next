@@ -12,7 +12,7 @@
 </a>
 <div class="rows">
 <div id="continue" data-continue>{{if .Recent}}{{template "row" dict "Row" (dict "Title" "观看历史" "More" "/me/history" "Class" "rail-wide" "Wide" .Recent)}}{{end}}</div>
-{{if .Wish}}{{template "row" dict "Row" (dict "Title" "想看" "More" "/me/wish" "Cards" .Wish)}}{{end}}
+{{if .Wish}}<section class="row"><div class="row-head"><h2 class="row-title">想看</h2><div class="row-head-actions"><button type="button" class="btn-fun" data-open-tonight data-tonight-pool="wish" data-tonight-tab="blind">🎲 挑一部</button><a class="row-more" href="/me/wish">全部<svg class="i"><use href="#i-chev-r"/></svg></a></div></div><div class="rail">{{range .Wish}}{{template "card" .}}{{end}}</div></section>{{end}}
 {{if .Watched}}{{template "row" dict "Row" (dict "Title" "看过" "More" "/me/watched" "Cards" .Watched)}}{{end}}
 </div>
 <ul class="menu">
@@ -29,5 +29,6 @@
 {{if .User.IsAdmin}}<li><a href="/admin"><svg class="i"><use href="#i-shield"/></svg>管理后台</a></li>{{end}}
 <li><form method="post" action="/auth/logout"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button><svg class="i"><use href="#i-out"/></svg>退出登录</button></form></li>
 </ul>
+{{template "tonight_dialog" .}}
 {{template "footer" .}}
 </main>{{end}}
