@@ -116,7 +116,8 @@ func (a *App) renderAdminAds(c *gin.Context, edited *ads.Ad, draft ads.Ad, messa
 			}
 		}
 	}
-	a.adminPage(c, "admin_ads.html", "广告", "ads", gin.H{"Ads": views, "Images": images, "Draft": draft, "Error": message, "ErrorFor": errorFor,
+	community := a.communitySettings(c.Request.Context())
+	a.adminPage(c, "admin_ads.html", "广告", "ads", gin.H{"Ads": views, "Images": images, "Draft": draft, "Community": community, "Error": message, "ErrorFor": errorFor,
 		"Scripts": []string{"pages/admin-ads.js"}})
 }
 

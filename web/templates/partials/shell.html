@@ -64,3 +64,10 @@
 <span>本站不提供任何视频或播放源。</span></footer>{{end}}
 
 {{define "pager"}}{{if or .Prev .Next}}<nav class="pager">{{if .Prev}}<a class="btn btn-glass" href="{{.Prev}}">上一页</a>{{end}}{{if .Next}}<a class="btn btn-glass" href="{{.Next}}">下一页</a>{{end}}</nav>{{end}}{{end}}
+
+{{define "community_qr_dialog"}}<dialog class="community-modal" id="wechat-group-modal" aria-labelledby="community-qr-title">
+<header><h2 id="community-qr-title">微信交流群</h2><button type="button" class="btn btn-glass btn-icon" data-close-community-qr aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button></header>
+<div class="community-qr-wrap"><img src="{{.WeChatQR}}" width="220" height="220" alt="微信交流群二维码"></div>
+<p class="community-note">{{.NoteOrDefault}}</p>
+<p class="community-tip">手机端可长按或保存图片后，在微信扫一扫中打开。</p>
+</dialog>{{end}}

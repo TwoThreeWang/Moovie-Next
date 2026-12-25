@@ -22,6 +22,17 @@
 {{else}}<div class="pick-preview"{{if not (and (eq .Draft.Kind "image") .Draft.ImageURL)}} hidden{{end}}><div class="side-pick">{{if and (eq .Draft.Kind "image") .Draft.ImageURL}}<img src="{{.Draft.ImageURL}}" alt="{{.Draft.Text}}" height="60" data-fallback="off">{{end}}<span class="side-pick-mark" aria-hidden="true">广告</span></div></div><form class="form" method="post" action="/admin/ads">{{template "csrf" .CSRF}}{{template "ad_fields" .Draft}}
 <div class="form-actions"><button class="btn btn-primary">添加</button></div></form>{{end}}
 </section>
+<section class="card-panel pick-edit" id="community-settings" data-ad-label="微信群二维码">
+<h2>交流群设置</h2>
+<p class="hint">可从右侧图片管理上传二维码后点击「选择图片」填入，也可直接填写 HTTPS 链接。留空对应项则在前台隐藏。</p>
+{{with .CommunityError}}<p class="flash error" role="alert">{{.}}</p>{{end}}
+<div class="pick-preview"{{if not .Community.WeChatQR}} hidden{{end}}>{{if .Community.WeChatQR}}<img src="{{.Community.WeChatQR}}" alt="微信群二维码预览" style="width:120px;height:120px;object-fit:contain;background:#fff;border-radius:10px;padding:6px;">{{end}}</div>
+<form class="form" method="post" action="/admin/community">{{template "csrf" .CSRF}}
+<div class="ad-image-field"><label>微信群二维码图片链接<input type="text" name="image_url" value="{{.Community.WeChatQR}}" maxlength="2000" placeholder="/media-files/… 或 https://…" autocomplete="off" spellcheck="false"></label><button class="btn btn-glass" type="button" data-choose-image aria-pressed="false" hidden>选择图片</button><small>展示在「关于」和「反馈」页面，点击弹出二维码</small></div>
+<label>微信群说明文案<input type="text" name="wechat_note" value="{{.Community.WeChatNote}}" maxlength="120" placeholder="微信扫码加入交流群，一起聊好片、分享片单、反馈问题。" autocomplete="off"></label>
+<label>TG 群链接<input type="text" name="tg_url" value="{{.Community.TGURL}}" maxlength="2000" placeholder="https://t.me/…（留空则隐藏）" autocomplete="off" spellcheck="false"></label>
+<div class="form-actions"><button class="btn btn-primary">保存交流群设置</button></div></form>
+</section>
 </div>
 <aside class="ad-image-dock" data-image-dock>
 <section class="card-panel ad-image-library" id="ad-images" aria-labelledby="ad-images-title" data-image-library>

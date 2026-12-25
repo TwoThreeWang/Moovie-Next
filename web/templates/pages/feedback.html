@@ -5,8 +5,16 @@
 <label>内容<textarea name="content" rows="6" maxlength="5000" required placeholder="版权投诉请写明权利人、涉及的页面地址和联系方式"></textarea></label>
 <label>相关页面地址（可以不填）<input name="page_url" maxlength="500"></label>
 <div class="form-actions"><button class="btn btn-primary">提交</button></div></form></section>
+{{if .Community.HasAny}}<section class="card-panel community-card">
+<h2>加入交流群</h2>
+<p class="hint">想聊好片、分享片单、求片或催更新，欢迎进群交流。</p>
+<div class="community-btns">
+{{if .Community.WeChatQR}}<button type="button" class="btn btn-primary" data-open-community-qr>微信群</button>{{end}}
+{{if .Community.TGURL}}<a class="btn btn-glass" href="{{.Community.TGURL}}" target="_blank" rel="noopener noreferrer">TG 群</a>{{end}}
+</div></section>{{end}}
 {{if .Mine}}<section class="card-panel"><h2>我提交过的</h2><ul class="fb-list">{{range .Mine}}<li id="f-{{.ID}}"><a class="fb-item" href="/feedback/{{.ID}}">
 <p><span class="tag">{{.KindLabel}}</span><span class="tag state-{{.State}}">{{.UserStateLabel}}</span><time>{{timeago .LastAt}}</time></p>
 <p class="fb-preview">{{truncate .Preview 120}}</p>{{if gt .Count 1}}<p class="dim">{{.Count}} 条消息</p>{{end}}</a></li>{{end}}</ul></section>{{end}}
+{{if .Community.WeChatQR}}{{template "community_qr_dialog" .Community}}{{end}}
 {{template "footer" .}}
 </main>{{end}}

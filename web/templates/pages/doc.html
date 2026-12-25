@@ -3,12 +3,13 @@
 <h1 class="page-title">{{.Doc.Title}}</h1>
 {{range .Doc.Sections}}<section{{with .ID}} id="{{.}}"{{end}}><h2>{{.Heading}}</h2>{{range .Body}}<p>{{.}}</p>{{end}}
 {{with .Items}}<ul class="doc-items">{{range .}}<li><b>{{.Label}}</b>
-{{- if not .URL}}<span>{{.Text}}</span>{{else if hasPrefix .URL "http"}}<a href="{{.URL}}" target="_blank" rel="noopener">{{.Text}}</a>{{else}}<a href="{{.URL}}">{{.Text}}</a>{{end}}
+{{- if eq .Label "微信群"}}<button type="button" class="community-qr-btn" data-open-community-qr>{{.Text}}</button>{{else if not .URL}}<span>{{.Text}}</span>{{else if hasPrefix .URL "http"}}<a href="{{.URL}}" target="_blank" rel="noopener">{{.Text}}</a>{{else}}<a href="{{.URL}}">{{.Text}}</a>{{end}}
 {{- with .Note}}<span class="hint">{{.}}</span>{{end}}</li>{{end}}</ul>{{end}}</section>{{end}}
 {{with .Doc.Contact}}<section class="contact-ways"><h2>联系方式</h2>
 <div class="contact-grid">
 <a class="card-panel contact-way" href="/feedback{{with .FeedbackKind}}?kind={{.}}{{end}}"><svg class="i"><use href="#i-chat"/></svg><b>在线提交</b><span class="hint">{{.FeedbackHint}}</span></a>
 {{if $.ContactEmail}}<a class="card-panel contact-way" href="mailto:{{$.ContactEmail}}?subject={{.MailSubject | urlquery}}"><svg class="i"><use href="#i-link"/></svg><b>发送邮件</b><span class="hint">{{$.ContactEmail}}<br>{{.MailHint}}</span></a>{{end}}
 </div></section>{{end}}
+{{with .Community}}{{if .WeChatQR}}{{template "community_qr_dialog" .}}{{end}}{{end}}
 {{template "footer" .}}
 </main>{{end}}

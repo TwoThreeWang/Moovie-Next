@@ -53,13 +53,20 @@ function applyImage(item) {
   const button = target;
   const form = button.closest('form');
   form.elements.image_url.value = item.dataset.imageUrl;
-  form.querySelector('input[name="kind"][value="image"]').checked = true;
+  const kindRadio = form.querySelector('input[name="kind"][value="image"]');
+  if (kindRadio) kindRadio.checked = true;
   const preview = form.closest('.pick-edit').querySelector('.pick-preview');
-  const mark = preview.querySelector('.side-pick-mark');
-  const card = mark.parentElement;
-  card.replaceChildren(h('img', { src: item.dataset.imageUrl, alt: form.elements.text.value, height: '60', dataset: { fallback: 'off' } }), mark);
-  card.hidden = false;
-  preview.hidden = false;
+  if (preview) {
+    const mark = preview.querySelector('.side-pick-mark');
+    if (mark) {
+      const card = mark.parentElement;
+      card.replaceChildren(h('img', { src: item.dataset.imageUrl, alt: form.elements.text?.value || '', height: '60', dataset: { fallback: 'off' } }), mark);
+      card.hidden = false;
+    } else {
+      preview.replaceChildren(h('img', { src: item.dataset.imageUrl, alt: '微信群二维码预览', style: 'width:120px;height:120px;object-fit:contain;background:#fff;border-radius:10px;padding:6px;' }));
+    }
+    preview.hidden = false;
+  }
   updateSelection();
   if (dialog.open) dialog.close();
   else button.focus();

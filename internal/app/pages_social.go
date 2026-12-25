@@ -187,8 +187,10 @@ func (a *App) feedbackPage(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
+	community := a.communitySettings(c.Request.Context())
 	a.render.Page(c, http.StatusOK, "feedback.html", gin.H{
 		"Title": "反馈", "Nav": "me", "Kinds": feedback.Kinds, "Mine": mine, "Kind": c.Query("kind"),
+		"Community": community, "CSS": []string{"community"}, "Scripts": []string{"community.js"},
 	})
 }
 
@@ -392,7 +394,37 @@ var docs = map[string]doc{
 
 func (a *App) docPage(slug string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		a.render.Page(c, http.StatusOK, "doc.html", gin.H{"Title": docs[slug].Title, "Doc": docs[slug], "Bare": auth.Current(c) == nil, "Nav": "me",
-			"ContactEmail": a.Config.ContactEmail, "SEO": a.pageSEO("/"+slug, strings.ReplaceAll(docs[slug].Description, "{site}", a.Config.SiteName))})
+		doc := docs[slug]
+		data := gin.H{"Title": doc.Title, "Doc": doc, "Bare": auth.Current(c) == nil, "Nav": "me",
+			"ContactEmail": a.Config.ContactEmail, "SEO": a.pageSEO("/"+slug, strings.ReplaceAll(doc.Description, "{site}", a.Config.SiteName))}
+		if slug == "about" {
+			community := a.communitySettings(c.Request.Context())
+			data["Community"] = community
+			data["CSS"] = []string{"community"}
+			data["Scripts"] = []string{"community.js"}
+			sections := make([]docSection, len(doc.Sections))
+			copy(sections, doc.Sections)
+			for i := range sections {
+				if sections[i].Heading == "联系我们" {
+					items := make([]docItem, 0, len(sections[i].Items)+1)
+					for _, it := range sections[i].Items {
+						if it.Label == "TG 群" {
+							if community.TGURL == "" {
+								continue
+							}
+							it.URL = community.TGURL
+						}
+						items = append(items, it)
+					}
+					if community.WeChatQR != "" {
+						items = append(items, docItem{Label: "微信群", Text: "查看二维码"})
+					}
+					sections[i].Items = items
+				}
+			}
+			doc.Sections = sections
+			data["Doc"] = doc
+		}
+		a.render.Page(c, http.StatusOK, "doc.html", data)
 	}
 }

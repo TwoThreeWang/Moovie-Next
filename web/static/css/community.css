@@ -1,0 +1,28 @@
+/* 交流群入口与微信群二维码弹窗 */
+.community-card { display: grid; gap: 12px; }
+.community-card h2 { margin: 0; font-size: 16px; }
+.community-btns { display: flex; flex-wrap: wrap; gap: 10px; }
+.community-btns .btn { min-height: 40px; }
+.community-qr-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: none; border: 0; padding: 0; color: var(--accent, #f5f5f7);
+  text-decoration: underline; text-underline-offset: 3px;
+  font: inherit; cursor: pointer;
+}
+.community-modal {
+  width: min(92vw, 340px); padding: 20px; border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: color-mix(in srgb, var(--bg-2, #121216) 95%, #000);
+  backdrop-filter: blur(20px); color: var(--text, #f5f5f7);
+  text-align: center; box-shadow: 0 22px 60px rgba(0, 0, 0, .65);
+}
+.community-modal::backdrop { background: rgba(0, 0, 0, .62); backdrop-filter: blur(4px); }
+.community-modal header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.community-modal h2 { margin: 0; font-size: 17px; }
+.community-qr-wrap {
+  display: grid; place-items: center; padding: 12px; border-radius: 16px;
+  background: #fff; margin: 0 auto 12px; width: fit-content;
+}
+.community-qr-wrap img { display: block; width: 220px; height: 220px; object-fit: contain; }
+.community-note { margin: 0 0 6px; font-size: 13.5px; color: var(--text-2, #d4d4d8); line-height: 1.5; }
+.community-tip { margin: 0; font-size: 12px; color: var(--text-3, #9ca3af); }

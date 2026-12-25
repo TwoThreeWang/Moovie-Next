@@ -71,7 +71,12 @@ func (a *App) adminAdImageUpload(c *gin.Context) {
 }
 
 func (a *App) adminAdImageDelete(c *gin.Context) {
-	err := a.Ads.DeleteImage(c.Request.Context(), ads.ImagePrefix+c.Param("key"))
+	imageURL := ads.ImagePrefix + c.Param("key")
+	if a.isCommunityImageInUse(c.Request.Context(), imageURL) {
+		httpx.Error(c, http.StatusConflict, "图片正在被微信群二维码引用，请先更换或清空后再删除")
+		return
+	}
+	err := a.Ads.DeleteImage(c.Request.Context(), imageURL)
 	if errors.Is(err, ads.ErrImageInUse) {
 		httpx.Error(c, http.StatusConflict, err.Error())
 		return
