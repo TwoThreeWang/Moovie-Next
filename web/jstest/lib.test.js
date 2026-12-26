@@ -224,10 +224,21 @@ test('预告片、花絮和枪版不算正片', () => {
     'remarks:TC中字': 'cam', 'remarks:HDTC': 'cam', 'remarks:HD-TS 国语': 'cam', 'remarks:枪版': 'cam', 'name:回声 抢先版': 'cam', 'remarks:CAM': 'cam',
     'remarks:花絮': 'trailer', 'typeName:预告片': 'trailer', 'remarks:片花': 'trailer', 'remarks:Trailer': 'trailer',
     'remarks:HD中字': '', 'remarks:HDTV': '', 'remarks:更新至12集': '', 'name:TCL 电视': '', 'name:Totsuki': '', 'remarks:4K': '', 'typeName:国产剧': '',
+    'remarks:电影解说': 'commentary', 'typeName:影视解说': 'commentary', 'name:回声（解说版）': 'commentary',
+    'name:电影解说员': '', 'name:解说员的故事': '', 'remarks:抢先看 第12集': '',
+    'remarks:TS': '', 'remarks:TS 国语': 'cam', 'name:回声（TS）': 'cam',
   };
   for (const [field, want] of Object.entries(kinds)) {
     const [key, value] = field.split(':');
     assert.equal(incompleteKind(item({ name: '回声', [key]: value })), want, field);
+  }
+  for (const suffix of ['HDTC', 'HD-TS', 'CAM', 'TC中字', 'TS国语', 'HDCAM']) {
+    const vod = item({ name: '某某电影 ' + suffix, remarks: 'HD', doubanId: '36000001' });
+    assert.equal(incompleteKind(vod), 'cam', suffix);
+    assert.equal(scoreItem({ ...MEDIA, douban_id: '36000001' }, vod), 0, suffix);
+  }
+  for (const name of ['Totsuki', 'CAMEL', 'TCL 电视', '某某电影 TS']) {
+    assert.equal(incompleteKind(item({ name })), '', name);
   }
   const movie = { title: '回声', year: 2024, type: 'movie' };
   assert.equal(sameWork(movie, [item({ name: '回声', year: 2024, remarks: 'TC' })]), null, '没有元数据的作品换源时也跳过枪版');

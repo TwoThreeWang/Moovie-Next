@@ -6,6 +6,7 @@ import { userKey } from '../core/api.js';
 import * as sources from '../core/sources.js';
 import { privateId } from '../core/history.js';
 import { normalizeTitle } from '../lib/title.js';
+import { incompleteKind } from '../lib/match.js';
 
 const input = document.getElementById('q'), empty = document.getElementById('search-empty');
 const results = document.getElementById('results'), banner = document.getElementById('search-banner');
@@ -80,6 +81,7 @@ async function searchSources(keyword) {
     if (current !== generation) return;
     if (!error) succeeded++;
     const fresh = items.filter((item) => {
+      if (incompleteKind(item)) return false;
       // 同一部作品在多个源里都有时只显示一次
       const key = normalizeTitle(item.name) + '|' + (item.year || '');
       if (seen.has(key)) return false;

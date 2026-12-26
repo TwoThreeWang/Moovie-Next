@@ -5,16 +5,26 @@ import { normalizeTitle, splitSeason } from './title.js';
 // 还经常填上正片的豆瓣 ID，所以不能只靠片名排除。
 // 英文缩写只按完整的词匹配（前后不是字母），免得误伤 HDTV、"tsm3u8" 或片名里碰巧带这几个字母的。
 const TRAILER = /预告|片花|花絮|trailer/i;
-const CAM = /枪版|抢先版|(?<![a-z])(?:hd)?(?:tc|ts|cam)(?![a-z])/i;
+const CAM = /枪版|抢先版|(?<![a-z])(?:hd)?(?:tc|cam)(?![a-z])|(?<![a-z])hd[- ]?ts(?![a-z])/i;
+const TS_VERSION = /(?<![a-z])ts(?![a-z])\s*(?:版|国语|中字|英语|粤语|清晰|\d{3,4}p)/i;
+const CAM_NAME = /枪版|抢先版|[（(【\[]\s*(?:hd[- ]?ts|ts|tc|hd(?:tc|cam)|cam)\s*[）)】\]]/i;
+// 无括号版本标记通常位于片名末尾，要求英文标记前有分隔符。
+const CAM_NAME_SUFFIX = /(?:^|[\s·|_-])(?:hd[- ]?(?:tc|ts|cam)|tc|cam|ts\s*(?:版|国语|中字|英语|粤语|清晰|\d{3,4}p))(?:\s*(?:版|国语|中字|英语|粤语|清晰|\d{3,4}p))*\s*$/i;
+// 解说必须有明确的版本含义，普通片名中的「解说」不参与判断。
+const COMMENTARY = /电影解说|影视解说|解说版|解说视频|解说全集|解说短片/;
+const COMMENTARY_SUFFIX = /[（(【\[]\s*(?:电影解说|影视解说|解说版|解说视频)\s*[）)】\]]|(?:^|[\s·|_-])(?:电影解说|影视解说|解说版)\s*$/;
 
 /**
- * 这条搜索结果是不是不完整的版本：'trailer'（预告片、花絮）、'cam'（枪版）或 ''（正常）。
+ * 返回 'trailer'（预告片、花絮）、'cam'（枪版）、'commentary'（解说版）或 ''（正常）。
  * 只看片名、备注、分类；正片里夹带的预告线路、预告单集在解析播放列表时就去掉了（见 cms.js）。
  */
 export function incompleteKind(item) {
   const fields = [item.name, item.remarks, item.typeName].filter(Boolean);
   if (fields.some((text) => TRAILER.test(text))) return 'trailer';
-  if (fields.some((text) => CAM.test(text))) return 'cam';
+  if (CAM_NAME.test(item.name || '') || CAM_NAME_SUFFIX.test(item.name || '') ||
+      [item.remarks, item.typeName].some((text) => text && (CAM.test(text) || TS_VERSION.test(text)))) return 'cam';
+  if ([item.remarks, item.typeName].some((text) => text && COMMENTARY.test(text)) ||
+      COMMENTARY_SUFFIX.test(item.name || '')) return 'commentary';
   return '';
 }
 

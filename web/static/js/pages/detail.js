@@ -41,7 +41,7 @@ function describe(item) {
 }
 
 // 源里只有预告片或枪版时（见 match.js 的 incompleteKind），不能播，但说明一下为什么
-const HIDDEN_TEXT = { trailer: '只有预告片，已隐藏', cam: '只有枪版，已隐藏' };
+const HIDDEN_TEXT = { trailer: '只有预告片，已隐藏', cam: '只有枪版或抢先版，已隐藏', commentary: '只有解说版，已隐藏' };
 
 // ---------- 要检查的那一集 ----------
 
@@ -248,7 +248,7 @@ function render() {
   if (found) status.textContent = found > 1 ? `${found} 个源可以播放，按速度排序` : '1 个源可以播放';
   else if (view.entries.some((entry) => entry.hidden)) {
     status.textContent = '';
-    list.prepend(h('p', { class: 'hint', text: '你的源里目前只有预告片或枪版（已隐藏），还没有正片。' }));
+    list.prepend(h('p', { class: 'hint', text: '你的源里目前只有预告片、枪版或解说版（已隐藏），还没有正片。' }));
   } else {
     status.textContent = '';
     list.prepend(h('p', { class: 'hint' }, '你的源里没有找到这部作品。可以', h('a', { href: '/search?q=' + encodeURIComponent(media.title), text: '在搜索页直接搜源' }), '，或者换一批源。'));

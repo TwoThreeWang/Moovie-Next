@@ -22,7 +22,12 @@ data class Wanted(
 object Match {
     private val NON_WORD = Regex("[^\\p{L}\\p{N}\\p{M}]")
     private val TRAILER = Regex("预告|片花|花絮|trailer", RegexOption.IGNORE_CASE)
-    private val CAM = Regex("枪版|抢先版|(?<![a-z])(?:hd)?(?:tc|ts|cam)(?![a-z])", RegexOption.IGNORE_CASE)
+    private val CAM = Regex("枪版|抢先版|(?<![a-z])(?:hd)?(?:tc|cam)(?![a-z])|(?<![a-z])hd[- ]?ts(?![a-z])", RegexOption.IGNORE_CASE)
+    private val TS_VERSION = Regex("(?<![a-z])ts(?![a-z])\\s*(?:版|国语|中字|英语|粤语|清晰|\\d{3,4}p)", RegexOption.IGNORE_CASE)
+    private val CAM_NAME = Regex("枪版|抢先版|[（(【\\[]\\s*(?:hd[- ]?ts|ts|tc|hd(?:tc|cam)|cam)\\s*[）)】\\]]", RegexOption.IGNORE_CASE)
+    private val CAM_NAME_SUFFIX = Regex("(?:^|[\\s·|_-])(?:hd[- ]?(?:tc|ts|cam)|tc|cam|ts\\s*(?:版|国语|中字|英语|粤语|清晰|\\d{3,4}p))(?:\\s*(?:版|国语|中字|英语|粤语|清晰|\\d{3,4}p))*\\s*$", RegexOption.IGNORE_CASE)
+    private val COMMENTARY = Regex("电影解说|影视解说|解说版|解说视频|解说全集|解说短片")
+    private val COMMENTARY_SUFFIX = Regex("[（(【\\[]\\s*(?:电影解说|影视解说|解说版|解说视频)\\s*[）)】\\]]|(?:^|[\\s·|_-])(?:电影解说|影视解说|解说版)\\s*$")
     private val DIGITS = mapOf('零' to 0, '一' to 1, '二' to 2, '两' to 2, '三' to 3, '四' to 4, '五' to 5, '六' to 6, '七' to 7, '八' to 8, '九' to 9)
     // JS 的 \b 只认 ASCII 字母数字，Java 的 \b 认所有 Unicode 字母（「雾港S2」里「港」和「S」之间就不算边界），
     // 所以这里写成显式的前后不是 ASCII 字母数字，和网页端结果一致。
@@ -71,7 +76,10 @@ object Match {
     fun incompleteKind(vod: Vod): String {
         val fields = listOf(vod.name, vod.remarks, vod.typeName).filter { it.isNotEmpty() }
         if (fields.any { TRAILER.containsMatchIn(it) }) return "trailer"
-        if (fields.any { CAM.containsMatchIn(it) }) return "cam"
+        if (CAM_NAME.containsMatchIn(vod.name) || CAM_NAME_SUFFIX.containsMatchIn(vod.name) ||
+            listOf(vod.remarks, vod.typeName).any { CAM.containsMatchIn(it) || TS_VERSION.containsMatchIn(it) }) return "cam"
+        if (listOf(vod.remarks, vod.typeName).any { COMMENTARY.containsMatchIn(it) } ||
+            COMMENTARY_SUFFIX.containsMatchIn(vod.name)) return "commentary"
         return ""
     }
 

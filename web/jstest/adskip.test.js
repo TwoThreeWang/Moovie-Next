@@ -26,6 +26,23 @@ function playlist({ adAtStart = true, adInMiddle = true, body = 40 } = {}) {
 const URL_A = 'https://cdn-a.example/20260806/DHhUeik0/2000kb/hls/index.m3u8?token=1';
 const URL_B = 'https://cdn-b.example:8443/20260806/DHhUeik0/2000kb/hls/index.m3u8';
 
+test('正片被周期断点切碎时识别夹在正片目录之间的独立资源', async () => {
+  const lines = ['#EXTM3U'];
+  for (let part = 0; part < 6; part++) {
+    if (part) lines.push('#EXT-X-DISCONTINUITY');
+    for (let i = 0; i < 20; i++) lines.push('#EXTINF:2,', `/main/${part * 20 + i}.ts`);
+    if (part === 2) {
+      lines.push('#EXT-X-DISCONTINUITY');
+      for (let i = 0; i < 9; i++) lines.push('#EXTINF:2,', `/other/${i}.ts`);
+    }
+  }
+  lines.push('#EXT-X-ENDLIST');
+  const found = await analyze(lines.join('\n'), URL_A);
+  assert.deepEqual(found.map(({ start, end, score }) => [start, end, score]), [[120, 138, 3]]);
+  const ordinary = lines.join('\n').replaceAll('/other/', '/main/');
+  assert.deepEqual(await analyze(ordinary, URL_A), []);
+});
+
 test('找出开头和片中的广告，同一段广告的指纹相同', async () => {
   const found = await analyze(playlist(), URL_A);
   assert.equal(found.length, 2);

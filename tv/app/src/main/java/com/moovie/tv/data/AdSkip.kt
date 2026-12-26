@@ -130,7 +130,20 @@ object AdSkip {
         var best = blocks[0]
         var total = 0.0
         for (bl in blocks) { total += bl.dur; if (bl.dur > best.dur) best = bl }
-        return if (best.dur >= total * 0.3) best else null
+        if (best.dur >= total * 0.3) return best
+        for (family in blocks.groupBy { it.family }.values) {
+            if (family.size >= 3 && family.sumOf { it.dur } >= total * 0.7)
+                return family.maxByOrNull { it.dur }
+        }
+        return null
+    }
+
+    private fun embeddedScore(bl: Block, main: Block, blocks: List<Block>): Int {
+        if (bl.dur < 5 || bl.dur > 120 || bl.segs.size < 2 || bl.family == main.family) return 0
+        val before = blocks.getOrNull(bl.idx - 1)
+        val after = blocks.getOrNull(bl.idx + 1)
+        return if (before != null && after != null && before.family == main.family && after.family == main.family &&
+            bl.segs[0].discont && after.segs[0].discont) 3 else 0
     }
 
     private fun scoreBlock(bl: Block, main: Block, blocks: List<Block>): Int {
@@ -170,8 +183,9 @@ object AdSkip {
         val blocks = buildBlocks(segs)
         if (blocks.size < 2) return emptyList()
         val main = mainBody(blocks) ?: return emptyList()
+        val fragmented = main.dur < blocks.sumOf { it.dur } * 0.3
         return blocks.mapNotNull { block ->
-            val score = scoreBlock(block, main, blocks)
+            val score = if (fragmented) embeddedScore(block, main, blocks) else scoreBlock(block, main, blocks)
             if (score >= 3) Candidate(block.start, block.end, block.dur, score, sha256Hex(canonicalText(block, url))) else null
         }
     }

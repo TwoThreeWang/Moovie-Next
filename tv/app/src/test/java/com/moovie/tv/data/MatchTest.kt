@@ -69,6 +69,21 @@ class MatchTest {
         assertEquals("预告片即使豆瓣 ID 相同也不选", 0, Match.score(media, item("雾港 第二季（预告片）", doubanId = "36000001", remarks = "预告片")))
         assertEquals("cam", Match.incompleteKind(item("雾港 第二季", remarks = "HDTC")))
         assertEquals("", Match.incompleteKind(item("雾港 第二季", remarks = "HDTV")))
+        assertEquals("commentary", Match.incompleteKind(item("回声（解说版）")))
+        assertEquals("commentary", Match.incompleteKind(item("回声", remarks = "电影解说")))
+        assertEquals("", Match.incompleteKind(item("电影解说员")))
+        assertEquals("", Match.incompleteKind(item("回声", remarks = "抢先看 第12集")))
+        assertEquals("", Match.incompleteKind(item("回声", remarks = "TS")))
+        assertEquals("cam", Match.incompleteKind(item("回声", remarks = "TS 国语")))
+        assertEquals("cam", Match.incompleteKind(item("回声（TS）")))
+        for (suffix in listOf("HDTC", "HD-TS", "CAM", "TC中字", "TS国语", "HDCAM")) {
+            val vod = item("某某电影 $suffix", doubanId = "36000001", remarks = "HD")
+            assertEquals(suffix, "cam", Match.incompleteKind(vod))
+            assertEquals(suffix, 0, Match.score(Wanted("某某电影", "", emptyList(), 2024, "movie", 1, "36000001"), vod))
+        }
+        for (name in listOf("Totsuki", "CAMEL", "TCL 电视", "某某电影 TS")) {
+            assertEquals(name, "", Match.incompleteKind(item(name)))
+        }
         assertEquals("series", Cms.kindFromType("国产剧"))
         assertEquals("movie", Cms.kindFromType("剧情片"))
         assertEquals("", Cms.kindFromType("纪录片"))

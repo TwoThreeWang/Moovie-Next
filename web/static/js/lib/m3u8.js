@@ -85,7 +85,28 @@ function mainBody(blocks) {
   if (!blocks.length) return null;
   let best = blocks[0], total = 0;
   for (const bl of blocks) { total += bl.dur; if (bl.dur > best.dur) best = bl; }
-  return best.dur >= total * 0.3 ? best : null;
+  if (best.dur >= total * 0.3) return best;
+  // 有些源每隔固定数量的正片分片插入断点，按目录累计主体时长。
+  const families = new Map();
+  for (const bl of blocks) {
+    const entry = families.get(bl.family) || { dur: 0, count: 0, best: bl };
+    entry.dur += bl.dur; entry.count++;
+    if (bl.dur > entry.best.dur) entry.best = bl;
+    families.set(bl.family, entry);
+  }
+  for (const entry of families.values()) {
+    if (entry.count >= 3 && entry.dur >= total * 0.7) return entry.best;
+  }
+  return null;
+}
+
+// 仅在主体被重复断点切碎时，接受夹在同一主体目录之间的独立资源块。
+function embeddedScore(bl, main, blocks) {
+  if (main.dur >= blocks.reduce((sum, b) => sum + b.dur, 0) * 0.3 ||
+      bl.dur < 5 || bl.dur > 120 || bl.segs.length < 2 || bl.family === main.family) return 0;
+  const before = blocks[bl.idx - 1], after = blocks[bl.idx + 1];
+  return before?.family === main.family && after?.family === main.family &&
+    bl.segs[0].discont && after.segs[0].discont ? 3 : 0;
 }
 
 function scoreBlock(bl, main, blocks) {
@@ -133,9 +154,10 @@ export async function analyze(text, url) {
   if (blocks.length < 2) return [];
   const main = mainBody(blocks);
   if (!main) return [];
+  const fragmented = main.dur < blocks.reduce((sum, b) => sum + b.dur, 0) * 0.3;
   const candidates = [];
   for (const block of blocks) {
-    const score = scoreBlock(block, main, blocks);
+    const score = fragmented ? embeddedScore(block, main, blocks) : scoreBlock(block, main, blocks);
     if (score >= 3) candidates.push({ start: block.start, end: block.end, dur: block.dur, score, hex: await sha256Hex(canonicalText(block, url)) });
   }
   return candidates;
