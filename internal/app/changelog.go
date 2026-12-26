@@ -36,6 +36,16 @@ var changeKinds = map[string]string{
 
 var releases = []release{
 	{
+		Version: "5.10.1", Date: "2026-12-26",
+		Summary: "修复分段广告识别和播放源版本筛选，调整网页广告跳转位置。",
+		Groups: []changeGroup{
+			{"fixed", []changeItem{
+				{"广告识别与跳转", "改善正片被多个断点切分时的广告识别；网页跳过片中广告时跳至广告结束后 0.5 秒，减少广告尾帧残留。"},
+				{"播放源版本筛选", "优化搜索与详情页的播放源版本匹配，减少版本筛选遗漏。"},
+			}},
+		},
+	},
+	{
 		Version: "5.10.0", Date: "2026-12-25",
 		Summary: "新增「今晚看啥」盲盒抽片与二选一 PK、「同款与双拼找片」及「看完这部，适合接」观影路线，并支持片单被收藏时通知作者。",
 		Groups: []changeGroup{

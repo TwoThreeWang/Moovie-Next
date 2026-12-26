@@ -1375,13 +1375,13 @@ async function prepareAds(url) {
 
 /** 广告结尾之后、已经缓冲好的第一个位置。跳到正好的结尾有时会卡住（那里的分片还没下载）。 */
 function afterAd(candidate) {
-  const boundary = candidate.end, fallback = boundary + 0.2;
+  const boundary = candidate.end, fallback = boundary + 0.5;
   try {
     for (let i = 0; i < v.buffered.length; i++) {
       const start = v.buffered.start(i), end = v.buffered.end(i);
       if (end <= boundary) continue;
       if (start > boundary + 0.5) break;
-      const target = Math.max(boundary + 0.05, start + 0.05);
+      const target = Math.max(fallback, start + 0.05);
       if (target < end) return Math.min(target, boundary + 0.5);
     }
   } catch { /* buffered 读不了就用默认值 */ }
