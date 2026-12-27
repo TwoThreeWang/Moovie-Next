@@ -36,6 +36,15 @@ var changeKinds = map[string]string{
 
 var releases = []release{
 	{
+		Version: "5.10.2", Date: "2026-12-27",
+		Summary: "优化影片详情页短评布局，宽屏多列铺满、手机端单列且信息更靠前。",
+		Groups: []changeGroup{
+			{"ui", []changeItem{
+				{"详情页短评全宽多列", "将详情页短评区块移至全宽区域：宽屏（≥ 1000px）自动多列铺开，消除右侧大面积留白；「更多短评」与空状态提示跨满整行居中。手机端保持单列，且影片信息移至短评上方，浏览顺序更顺畅。"},
+			}},
+		},
+	},
+	{
 		Version: "5.10.1", Date: "2026-12-26",
 		Summary: "修复分段广告识别和播放源版本筛选，调整网页广告跳转位置。",
 		Groups: []changeGroup{

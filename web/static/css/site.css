@@ -277,7 +277,8 @@ body.bare .doc { margin: 0 auto; }
 .reply-form { display: flex; gap: 8px; }
 .reply-form input { min-height: 40px; }
 .reply-form .btn { height: 40px; padding: 0 16px; }
-.btn.more { justify-self: center; }
+.btn.more { justify-self: center; grid-column: 1 / -1; }
+.comments > .empty { grid-column: 1 / -1; }
 
 /* ---------- 通知、反馈 ---------- */
 .notes { list-style: none; margin: 0; display: grid; gap: 2px; max-width: 860px; }
@@ -654,9 +655,9 @@ img.fade { transition: opacity .7s var(--ease); }
   .menu li + li a { border-top: 0; border-radius: 12px; }
   .menu li:nth-child(n+3) > a { border-top: 1px solid var(--line); border-radius: 0; }
 }
-main:not(.narrow, .detail) .comments { max-width: none; }
+main:not(.narrow) .comments { max-width: none; }
 @media (min-width: 1000px) {
-  main:not(.narrow, .detail) .comments { grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; }
+  main:not(.narrow) .comments { grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; }
 }
 
 /* 剧照：可以点开看大图 */

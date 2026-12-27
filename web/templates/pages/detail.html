@@ -34,8 +34,6 @@
 {{if .Series}}{{template "row" dict "Row" (dict "Title" "同系列" "Cards" .Series)}}{{end}}
 {{if gt (len .M.Backdrops) 1}}<section class="row"><div class="row-head"><h2 class="row-title">剧照</h2></div>
 <div class="rail rail-wide" data-gallery>{{range $i, $b := .M.Backdrops}}<button type="button" class="card card-wide still" data-zoom="{{img $b "original" $.M.Title "still"}}" aria-label="查看第 {{add $i 1}} 张剧照的大图"><div class="card-art"><img src="{{img $b "thumb" $.M.Title "still"}}" width="480" height="270" loading="lazy" decoding="async" alt="《{{$.M.Title}}》剧照 {{add $i 1}}"></div></button>{{end}}</div></section>{{end}}
-{{if .Inline}}{{template "media_comments" dict "Comments" .Comments "More" .CommentsMore "First" true "MediaID" .M.ID "User" .User}}
-{{else}}<div data-lazy hx-get="/api/htmx/m/{{.M.ID}}/comments" hx-trigger="near once" hx-swap="outerHTML"></div>{{end}}
 </div>
 <aside class="d-aside">
 <section class="info"><h2>信息</h2><dl>
@@ -53,7 +51,9 @@
 {{template "side_ads" .SideAds}}
 </aside>
 </div>
-<div class="rows">{{template "next_route" .NextRoute}}{{if .Inline}}{{if .Similar}}{{template "row" dict "Row" (dict "Title" "相似推荐" "Cards" .Similar "More" (printf "/m/%d/similar" .M.ID))}}{{end}}
+<div class="rows">{{if .Inline}}{{template "media_comments" dict "Comments" .Comments "More" .CommentsMore "First" true "MediaID" .M.ID "User" .User}}
+{{else}}<div data-lazy hx-get="/api/htmx/m/{{.M.ID}}/comments" hx-trigger="near once" hx-swap="outerHTML"></div>{{end}}
+{{template "next_route" .NextRoute}}{{if .Inline}}{{if .Similar}}{{template "row" dict "Row" (dict "Title" "相似推荐" "Cards" .Similar "More" (printf "/m/%d/similar" .M.ID))}}{{end}}
 {{else}}<div data-lazy hx-get="/api/htmx/m/{{.M.ID}}/similar" hx-trigger="near once" hx-swap="outerHTML"></div>{{end}}
 {{if .Lists}}<section class="row"><div class="row-head"><h2 class="row-title">收录这部作品的片单</h2></div>
 <div class="rail rail-banner">{{range .Lists}}{{template "collection_card" .}}{{end}}</div></section>{{end}}</div>
