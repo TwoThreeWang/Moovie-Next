@@ -1,6 +1,7 @@
 package mail_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -164,5 +165,43 @@ func TestMailIPConcurrent(t *testing.T) {
 	}
 	if err := instances[1].Send(mail.WithSender(ctx, "192.0.2.2", 0), msg); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRegistrationMailLog(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	m := mail.New(&mailtest.Recorder{}, mail.NewChecker(mailtest.Default()), testdb.Pool(t),
+		"noreply@example.com", mail.Site{}, mail.DefaultLimits, logger)
+	ctx := mail.WithSender(context.Background(), "192.0.2.1", 0)
+	msg := mail.Message{Kind: "register", To: "private@example.com", Subject: "注册", Text: "验证码 123456"}
+	for i := range 11 {
+		logs.Reset()
+		err := m.Send(ctx, msg)
+		want := "已发信"
+		if i == 10 {
+			want = "IP 发信风控拦截"
+			if !errors.Is(err, mail.ErrSuppressed) {
+				t.Fatal(err)
+			}
+		} else if i > 0 {
+			want = "发信频率超限"
+			if !errors.Is(err, mail.ErrTooSoon) {
+				t.Fatal(err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		line := logs.String()
+		if !strings.Contains(line, want) || !strings.Contains(line, "kind=register") ||
+			!strings.Contains(line, "ip=192.0.2.1") || strings.Contains(line, msg.To) || strings.Contains(line, "123456") {
+			t.Fatal(line)
+		}
+	}
+	logs.Reset()
+	msg.Kind = "reset"
+	_ = m.Send(ctx, msg)
+	if strings.Contains(logs.String(), "ip=192.0.2.1") {
+		t.Fatal("非注册邮件记录了原始 IP")
 	}
 }

@@ -161,7 +161,8 @@ Dockerfile 先处理 `go.mod`、`go.sum`，再复制源码，并保留 Go 模块
 
 ```bash
 ./build.sh                           # 更新
-docker compose logs --tail 200 web   # 看日志（只记方法、路径、状态码和耗时，不记查询参数）
+docker compose logs --tail 200 web   # 看日志（访问日志不记查询参数，注册发信日志包含客户端 IP）
+docker compose logs --since 30m web 2>&1 | grep 'kind=register'  # 查注册发信结果和来源 IP
 docker compose restart worker        # 重启后台任务（改了 .env 要用 docker compose up -d）
 ```
 

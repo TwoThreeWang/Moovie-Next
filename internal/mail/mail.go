@@ -127,23 +127,28 @@ func (m *Mailer) Send(ctx context.Context, message Message) error {
 	if !m.Enabled() {
 		return ErrDisabled
 	}
-	if err := m.checkSender(ctx); err != nil {
+	logger := m.log.With("kind", message.Kind, "domain", domainOf(message.To))
+	if source, ok := ctx.Value(sender{}).(sender); ok && source.ip != "" && message.Kind == "register" {
+		logger = logger.With("ip", source.ip)
+	}
+	if err := m.checkSender(ctx, logger); err != nil {
 		return err
 	}
 	if err := Validate(ctx, m.checker, message.To); err != nil {
-		m.log.Warn("收件地址收不了信，跳过", "kind", message.Kind, "domain", domainOf(message.To), "err", err)
+		logger.Warn("收件地址收不了信，跳过", "err", err)
 		return err
 	}
 	if err := m.reserve(ctx, message.To, message.Kind, message.Security); err != nil {
-		m.log.Warn("发信频率超限", "kind", message.Kind, "domain", domainOf(message.To), "err", err)
+		logger.Warn("发信频率超限", "err", err)
 		return err
 	}
 	raw := build(m.from, m.site, message, time.Now())
 	if err := m.transport.Send(ctx, addressOf(m.from), message.To, raw); err != nil {
-		m.log.Error("发信失败", "kind", message.Kind, "domain", domainOf(message.To), "err", err)
+		// SMTP 错误可能带有完整收件地址，只记录错误类型。
+		logger.Error("发信失败", "error_type", fmt.Sprintf("%T", err))
 		return ErrSend
 	}
-	m.log.Info("已发信", "kind", message.Kind, "domain", domainOf(message.To))
+	logger.Info("已发信")
 	return nil
 }
 

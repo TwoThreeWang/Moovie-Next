@@ -3,6 +3,7 @@ package mail
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,7 +24,7 @@ func WithSender(ctx context.Context, ip string, userID int64) context.Context {
 	return context.WithValue(ctx, sender{}, sender{ip: ip, userID: userID})
 }
 
-func (m *Mailer) checkSender(ctx context.Context) error {
+func (m *Mailer) checkSender(ctx context.Context, logger *slog.Logger) error {
 	s, ok := ctx.Value(sender{}).(sender)
 	if !ok || s.ip == "" {
 		return nil
@@ -79,7 +80,7 @@ blocked_until=EXCLUDED.blocked_until RETURNING hits`, ip, s.userID, until).Scan(
 		return err
 	}
 	if blocked {
-		m.log.Warn("IP 发信风控拦截", "ip_hash", ip, "user_id", s.userID)
+		logger.Warn("IP 发信风控拦截", "ip_hash", ip, "user_id", s.userID)
 		return ErrSuppressed
 	}
 	return nil
