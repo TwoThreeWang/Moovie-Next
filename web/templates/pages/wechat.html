@@ -24,7 +24,7 @@
 <p class="wechat-success" role="status"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span data-verified-text>微信验证成功</span></p>
 <h2 data-heading></h2>
 <p class="hint" data-explanation></p>
-<label data-email hidden>原账号邮箱<input name="email" type="email" autocomplete="email"></label>
+<div class="email-field" data-email hidden><label>原账号邮箱<input name="email" type="email" autocomplete="email" inputmode="email"></label>{{template "email_options" .EmailPolicy}}</div>
 <label><span data-password-label>账号密码</span><input name="password" type="password" autocomplete="current-password" required></label>
 <label data-confirm hidden>确认密码<input name="confirm" type="password" autocomplete="new-password"></label>
 <div class="form" data-recover hidden><p class="hint">这台设备没有原来的加密密钥。你可以先重置密码、保留原有加密数据，再到曾经登录过的设备上使用新密码恢复。若已无法使用任何原设备，可选择重新开始。</p><label class="switch"><input type="checkbox" name="discard">我确认放弃此前的加密数据，重新设置播放源</label></div>

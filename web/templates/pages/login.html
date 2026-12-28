@@ -7,7 +7,7 @@
 {{if .Wechat}}<div class="auth-methods"><span class="btn btn-glass active">邮箱登录</span><a class="btn btn-glass" href="/auth/wechat?redirect={{.Redirect}}">微信登录</a></div>{{end}}
 {{if .Error}}<p class="flash error" role="alert">{{.Error}}</p>{{end}}
 <input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="redirect" value="{{.Redirect}}">
-<label>邮箱<input type="email" name="email" value="{{.Email}}" autocomplete="email" inputmode="email" required{{if not .Email}} autofocus{{end}}></label>
+<div class="email-field"><label>邮箱<input type="email" name="email" value="{{.Email}}" autocomplete="email" inputmode="email" required{{if not .Email}} autofocus{{end}}></label>{{template "email_options" .EmailPolicy}}</div>
 <label>密码<input type="password" name="password" autocomplete="current-password" required{{if .Email}} autofocus{{end}}></label>
 <button class="btn btn-primary">登录</button>
 <p class="hint">还没有账号？<a href="/auth/register?redirect={{.Redirect}}">注册</a> · <a href="/auth/forgot">忘记密码</a></p>

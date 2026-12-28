@@ -1,0 +1,12 @@
+{{define "content"}}<main class="admin">{{template "admin_nav" .}}
+<section class="card-panel">
+<h2>邮箱后缀</h2>
+{{if .Error}}<p class="flash error" role="alert">{{.Error}}</p>{{end}}
+<form class="form" method="post" action="/admin/email">{{template "csrf" .CSRF}}
+<label class="switch"><input type="checkbox" name="enabled" value="1"{{if .Enabled}} checked{{end}}>启用邮箱白名单</label>
+<p class="hint">启用后，注册和绑定新邮箱只允许下列域名。已有用户仍可用原邮箱登录和找回密码。关闭后，名单仅用于输入补全。</p>
+<label>邮箱域名<textarea name="domains" rows="9" spellcheck="false" autocapitalize="off" placeholder="qq.com">{{.Domains}}</textarea>
+<small>每行一个域名，例如 qq.com。按填写顺序推荐，前 4 个优先显示。子域名需单独填写。</small></label>
+<div class="form-actions"><button class="btn btn-primary">保存设置</button></div>
+</form>
+</section></main>{{end}}

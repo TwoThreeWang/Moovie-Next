@@ -37,8 +37,13 @@ func (h *Handler) registerSubmit(c *gin.Context) {
 		fail(http.StatusBadRequest, "安全校验没有通过，请再试一次")
 		return
 	}
-	if err := mail.Validate(ctx, h.Mail.Checker(), email); err != nil {
-		fail(http.StatusBadRequest, err.Error())
+	if err := h.validateNewEmail(ctx, email); err != nil {
+		if errors.Is(err, mail.ErrInvalid) || errors.Is(err, mail.ErrUndeliverable) || errors.Is(err, ErrEmailDomain) {
+			fail(http.StatusBadRequest, err.Error())
+		} else {
+			c.Error(err)
+			fail(http.StatusServiceUnavailable, "暂时无法验证邮箱，请稍后再试")
+		}
 		return
 	}
 	if !h.Mail.Enabled() {
@@ -125,11 +130,15 @@ func (h *Handler) verifyRegistration(ctx context.Context, email, code, password 
 			err = tx.QueryRow(ctx, `UPDATE registration_codes SET attempts_left=attempts_left-1 WHERE recipient=$1 RETURNING attempts_left`, recipient).Scan(&remaining)
 			return err
 		}
+		store := NewStore(tx)
+		if err := store.checkEmailDomain(ctx, email); err != nil {
+			return err
+		}
 		hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 		if err != nil {
 			return err
 		}
-		user, err = NewStore(tx).createAccount(ctx, email, string(hash))
+		user, err = store.createAccount(ctx, email, string(hash))
 		if err != nil {
 			return err
 		}
@@ -166,7 +175,7 @@ func (h *Handler) registerVerify(c *gin.Context) {
 	}
 	user, err := h.verifyRegistration(c.Request.Context(), email, code, password)
 	switch {
-	case errors.Is(err, errCode), errors.Is(err, errWrongCode):
+	case errors.Is(err, errCode), errors.Is(err, errWrongCode), errors.Is(err, ErrEmailDomain):
 		fail(http.StatusBadRequest, err.Error())
 		return
 	case errors.Is(err, ErrTaken):

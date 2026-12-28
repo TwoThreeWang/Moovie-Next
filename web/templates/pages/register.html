@@ -29,7 +29,7 @@
 <h1>加入{{.Site}}</h1>{{if .Wechat}}<a class="btn btn-glass" href="/auth/wechat?redirect={{.Redirect}}">微信快速注册</a>{{end}}
 <p class="hint">收藏喜欢的影视，跨设备同步观看记录。</p>
 {{if .Error}}<p class="flash error" role="alert">{{.Error}}{{if .Exists}}，可以<a href="/auth/login?email={{.Email}}&amp;redirect={{.Redirect}}">直接登录</a>，或<a href="/auth/forgot?email={{.Email}}">找回密码</a>。{{end}}</p>{{end}}
-<label>邮箱<input type="email" name="email" value="{{.Email}}" autocomplete="email" inputmode="email" required autofocus><small>下一步输入邮箱验证码并设置密码。</small></label>
+<div class="email-field"{{if .EmailPolicy.Enabled}} data-restricted{{end}}><label>邮箱<input type="email" name="email" value="{{.Email}}" autocomplete="email" inputmode="email" required autofocus><small>下一步输入邮箱验证码并设置密码。</small></label>{{template "email_options" .EmailPolicy}}</div>
 <button class="btn btn-primary">获取验证码</button>
 <p class="hint">已有账号？<a href="/auth/login?redirect={{.Redirect}}">登录</a></p>
 {{end}}

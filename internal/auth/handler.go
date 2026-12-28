@@ -365,6 +365,14 @@ func (h *Handler) updateAdSkip(c *gin.Context) {
 
 // page 渲染登录、注册这类页面：不显示导航栏，专心完成一件事。
 func (h *Handler) page(c *gin.Context, status int, name string, data gin.H) {
+	switch name {
+	case "login.html", "register.html", "forgot.html", "wechat.html":
+		policy, err := h.users.EmailPolicy(c.Request.Context())
+		if err != nil {
+			c.Error(err)
+		}
+		data["EmailPolicy"] = policy
+	}
 	data["Bare"] = true
 	data["Wechat"] = h.WechatEnabled()
 	h.render.Page(c, status, name, data)

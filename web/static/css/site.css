@@ -865,3 +865,13 @@ body:has(.support-float:not([hidden])) .to-top { visibility: hidden; }
 .src-test-ep-url { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 12px; }
 .src-test-play { height: 28px; min-height: 28px; padding: 0 10px; font-size: 12px; }
 .src-test-raw { max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+
+/* 邮箱补全 */
+.email-field, .email-options { display: grid; min-width: 0; gap: 8px; }
+.email-options .link { justify-self: start; padding: 4px 0; }
+.email-options [role="status"] { color: var(--new); overflow-wrap: anywhere; }
+.email-options [role="status"]:empty, .email-choices:empty { display: none; }
+.email-choices { display: flex; flex-wrap: wrap; gap: 6px; max-height: 180px; overflow-y: auto; }
+.email-choices .chip-l { max-width: 100%; height: auto; min-height: 34px; padding: 6px 12px; overflow-wrap: anywhere; }
+.email-edit[open] > summary { margin-bottom: 14px; }
+#account .hint { overflow-wrap: anywhere; }

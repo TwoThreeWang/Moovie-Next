@@ -1,4 +1,5 @@
 // 设置页：订阅保存到账号，收到确认后在本机生效。
+import '../core/email-field.js';
 import { h, toast } from '../core/api.js';
 import * as idb from '../core/idb.js';
 import { userKey } from '../core/api.js';

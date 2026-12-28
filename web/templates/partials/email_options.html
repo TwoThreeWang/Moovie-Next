@@ -1,0 +1,7 @@
+{{define "email_options"}}{{if .Domains}}
+<div class="email-options" data-domains="{{join .Domains " "}}" hidden>
+<small role="status"></small>
+<div class="email-choices"></div>
+<button type="button" class="link" aria-expanded="false"></button>
+</div>
+{{end}}{{end}}

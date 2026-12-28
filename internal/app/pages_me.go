@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -235,6 +236,7 @@ func (a *App) clearNotifications(c *gin.Context) {
 
 // settingsMessages 把设置页操作结果的代码翻译成提示文字。
 var settingsMessages = map[string]string{
+	"email_domain":        auth.ErrEmailDomain.Error(),
 	"email_invalid":       "邮箱格式不正确",
 	"email_undeliverable": mail.ErrUndeliverable.Error(),
 	"mail_quota":          "邮件发得太频繁，请过一会儿再试",
@@ -260,8 +262,13 @@ func (a *App) sourceTestPage(c *gin.Context) {
 }
 
 func (a *App) settingsPage(c *gin.Context) {
+	policy, err := a.Users.EmailPolicy(c.Request.Context())
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
 	data := gin.H{
-		"Title": "设置", "Nav": "me", "Avatars": auth.Avatars, "Welcome": c.Query("welcome") == "1",
+		"EmailPolicy": policy, "Title": "设置", "Nav": "me", "Avatars": auth.Avatars, "Welcome": c.Query("welcome") == "1",
 		"Saved": c.Query("saved") != "", "Scripts": []string{"pages/settings.js"}, "SiteURL": a.Config.SiteURL,
 		"ExampleSubscription": exampleSubscriptionURL,
 		"Wechat":              a.accounts.WechatEnabled(),
@@ -290,10 +297,14 @@ func (a *App) settingsPage(c *gin.Context) {
 		data["LegacyAccountData"] = subscription == nil
 	}
 	if message, ok := settingsMessages[c.Query("error")]; ok {
-		data["Error"] = message
+		if strings.HasPrefix(c.Query("error"), "email_") {
+			data["EmailFeedback"] = gin.H{"Error": message}
+		} else {
+			data["Error"] = message
+		}
 	}
 	if c.Query("notice") == "email_sent" {
-		data["Notice"] = "确认邮件已经发到新邮箱，点邮件里的链接后才会生效（24 小时内有效）。"
+		data["EmailFeedback"] = gin.H{"Notice": "确认邮件已经发到新邮箱，点邮件里的链接后才会生效（24 小时内有效）。"}
 	}
 	if c.Query("saved") == "wechat" || c.Query("saved") == "wechat_unbound" {
 		data["Saved"] = false

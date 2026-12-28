@@ -1,3 +1,4 @@
+import '../core/email-field.js';
 import { api } from '../core/api.js';
 import { hasWechatKey, prepareWechatReset, restoreWechatKeyring } from '../core/keyring.js';
 import { syncAccountData } from '../core/account-data.js';

@@ -249,12 +249,19 @@ func (h *Handler) updateEmail(c *gin.Context) {
 		done(c, "account", "")
 		return
 	}
-	switch err := mail.Validate(ctx, h.Mail.Checker(), email); {
+	switch err := h.validateNewEmail(ctx, email); {
+	case errors.Is(err, ErrEmailDomain):
+		done(c, "account", "email_domain")
+		return
 	case errors.Is(err, mail.ErrUndeliverable):
 		done(c, "account", "email_undeliverable")
 		return
-	case err != nil:
+	case errors.Is(err, mail.ErrInvalid):
 		done(c, "account", "email_invalid")
+		return
+	case err != nil:
+		c.Error(err)
+		done(c, "account", "failed")
 		return
 	}
 	if _, err := h.users.ByEmail(ctx, email); err == nil {
@@ -296,7 +303,14 @@ func (h *Handler) confirmEmail(c *gin.Context) {
 		return
 	}
 	old := user.Email
-	err = h.users.Update(ctx, user.ID, "email", email)
+	err = h.users.checkEmailDomain(ctx, email)
+	if errors.Is(err, ErrEmailDomain) {
+		h.message(c, http.StatusBadRequest, "邮箱后缀已不再支持", err.Error(), "/settings#account", "去设置")
+		return
+	}
+	if err == nil {
+		err = h.users.Update(ctx, user.ID, "email", email)
+	}
 	if errors.Is(err, ErrTaken) {
 		h.message(c, http.StatusConflict, "邮箱已被占用", email+" 已经被别的账号用了。", "/settings#account", "去设置")
 		return

@@ -1,5 +1,6 @@
 // 登录、注册页：页面一打开就在后台做人机校验，用户填表的时候通常已经算完了。
 // 提交时如果还没算完，就等它算完再提交；服务器要求打开页面 2 秒后才能提交，这里也拦一下。
+import '../core/email-field.js';
 import { parseToken, search } from '../lib/pow.js';
 import { showFormError, syncThenEnter } from '../core/signin.js';
 
@@ -128,7 +129,7 @@ if (verify) {
       if (tokenInput) await start(tokenInput.value);
       const response = await fetch(form.action, { method: 'POST', body: new FormData(form), headers: { Accept: 'application/json' } });
       const result = await response.json();
-      if (result.pow) tokenInput.value = result.pow;
+      if (result.pow && tokenInput) tokenInput.value = result.pow;
       if (!response.ok) throw new Error(result.error || '请稍后再试');
       status.textContent = '验证码已重新发送，请查看最新邮件。';
       verify.elements.code.value = '';

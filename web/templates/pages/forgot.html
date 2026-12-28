@@ -6,7 +6,7 @@
 <h1>找回密码</h1>{{if .Wechat}}<a class="btn btn-glass" href="/auth/wechat?purpose=reset">通过已绑定的微信重置密码</a>{{end}}
 {{if .Error}}<p class="flash error" role="alert">{{.Error}}</p>{{end}}
 <input type="hidden" name="_csrf" value="{{.CSRF}}">
-<label>注册时用的邮箱<input type="email" name="email" value="{{.Email}}" autocomplete="email" inputmode="email" required autofocus><small>我们会发一个链接，点开后设置新密码。</small></label>
+<div class="email-field"><label>注册时用的邮箱<input type="email" name="email" value="{{.Email}}" autocomplete="email" inputmode="email" required autofocus><small>我们会发一个链接，点开后设置新密码。</small></label>{{template "email_options" .EmailPolicy}}</div>
 <button class="btn btn-primary">发送重置链接</button>
 <p class="hint"><a href="/auth/login">回到登录</a> · 邮箱也收不到？在<a href="/feedback">反馈</a>里说明，管理员可以帮你重置。</p>
 </form></main>{{end}}

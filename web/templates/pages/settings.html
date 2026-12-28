@@ -88,8 +88,14 @@
 {{if .Wechat}}<div class="form"><h3>微信账号 {{if .User.OpenID}}<span class="hint">已绑定</span>{{end}}</h3>
 {{if .User.OpenID}}<p class="hint">可以使用微信登录当前账号。</p>{{if .User.Email}}<form class="form" method="post" action="/settings/wechat/unbind" data-wechat-unbind><input type="hidden" name="_csrf" value="{{.CSRF}}"><label>确认账号密码<input name="password" type="password" autocomplete="current-password" required></label><div class="form-actions"><button class="btn btn-glass">解除微信绑定</button></div><p class="hint" data-wechat-unbind-error role="alert"></p></form>{{else}}<p class="hint">补充并验证邮箱后，可以解除微信绑定。</p>{{end}}
 {{else}}<p class="hint">绑定微信后，即可通过微信快速登录当前账号。</p><div class="form-actions"><a class="btn btn-glass" href="/auth/wechat?purpose=bind">绑定微信</a></div>{{end}}</div>{{end}}
+<div class="form">
+{{if .User.Email}}<p class="hint">当前邮箱 <b>{{.User.Email}}</b></p>{{end}}
+{{with .EmailFeedback}}{{template "flash" .}}{{end}}
+<details class="email-edit"{{if or .EmailFeedback.Error (not .User.Email)}} open{{end}}>
+<summary>{{if .User.Email}}修改邮箱{{else}}绑定邮箱{{end}}</summary>
 <form class="form" method="post" action="/settings/email"><input type="hidden" name="_csrf" value="{{.CSRF}}">
-<label>邮箱<input type="email" name="email" value="{{.User.Email}}" inputmode="email" required></label><p class="hint">会给新邮箱发一封确认邮件，点开链接后才生效。</p><div class="form-actions"><button class="btn btn-glass">{{if .User.Email}}修改邮箱{{else}}绑定邮箱{{end}}</button></div></form>
+<div class="email-field"{{if .EmailPolicy.Enabled}} data-restricted{{end}}><label>新邮箱<input type="email" name="email" autocomplete="email" inputmode="email" required></label>{{template "email_options" .EmailPolicy}}</div><p class="hint">会给新邮箱发一封确认邮件，点开链接后才生效。</p><div class="form-actions"><button class="btn btn-glass">发送确认邮件</button></div></form>
+</details></div>
 <form class="form" method="post" action="/settings/password"><input type="hidden" name="_csrf" value="{{.CSRF}}">
 <label>当前密码<input type="password" name="current" autocomplete="current-password" required><small>忘了可以<a href="/auth/forgot?email={{.User.Email}}">重置</a>。</small></label>
 <label>新密码<input type="password" name="password" minlength="8" autocomplete="new-password" required></label>
