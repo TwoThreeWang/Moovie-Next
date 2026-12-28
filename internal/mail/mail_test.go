@@ -3,6 +3,7 @@ package mail_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -131,5 +132,37 @@ func TestMailerLimitsAndEncoding(t *testing.T) {
 	}
 	if strings.Contains(got.Text, "\r") {
 		t.Error("正文换行应该能还原")
+	}
+}
+
+func TestMailIPConcurrent(t *testing.T) {
+	pool := testdb.Pool(t)
+	recorder := &mailtest.Recorder{}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var instances [2]*mail.Mailer
+	for i := range instances {
+		instances[i] = mail.New(recorder, mail.NewChecker(mailtest.Default()), pool, "noreply@example.com", mail.Site{}, mail.DefaultLimits, logger)
+	}
+	ctx := mail.WithSender(context.Background(), "192.0.2.1", 0)
+	results := make(chan error, 20)
+	for i := range cap(results) {
+		go func() {
+			results <- instances[i%2].Send(ctx, mail.Message{To: fmt.Sprintf("user%d@example.com", i), Subject: "test", Text: "test"})
+		}()
+	}
+	for range cap(results) {
+		if err := <-results; err != nil && !errors.Is(err, mail.ErrSuppressed) {
+			t.Fatal(err)
+		}
+	}
+	if recorder.Count() != 10 {
+		t.Fatalf("并发发信数: %d", recorder.Count())
+	}
+	msg := mail.Message{To: "notice@example.com", Subject: "test", Text: "test", Security: true}
+	if err := instances[0].Send(ctx, msg); !errors.Is(err, mail.ErrSuppressed) {
+		t.Fatalf("安全通知应受 IP 封控: %v", err)
+	}
+	if err := instances[1].Send(mail.WithSender(ctx, "192.0.2.2", 0), msg); err != nil {
+		t.Fatal(err)
 	}
 }

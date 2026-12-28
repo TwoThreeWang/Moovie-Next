@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"moovie/internal/httpx"
+	"moovie/internal/mail"
 )
 
 const sessionCookie = "mv_session"
@@ -86,14 +87,17 @@ func isHTTPS(c *gin.Context) bool {
 // Load 是全局中间件：有有效凭证时把用户放进请求上下文，没有也放行。
 func (s *Sessions) Load() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		var userID int64
 		if token, err := c.Cookie(sessionCookie); err == nil {
-			if userID, epoch, ok := s.Parse(token); ok {
-				user, err := s.users.ByID(c.Request.Context(), userID)
+			if id, epoch, ok := s.Parse(token); ok {
+				user, err := s.users.ByID(c.Request.Context(), id)
 				if err == nil && user.SessionEpoch == epoch && !user.Banned() {
 					c.Set("user", user)
+					userID = id
 				}
 			}
 		}
+		c.Request = c.Request.WithContext(mail.WithSender(c.Request.Context(), c.ClientIP(), userID))
 		c.Next()
 	}
 }

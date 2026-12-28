@@ -150,6 +150,19 @@ WHERE id = $1 RETURNING session_epoch`, id, passwordHash).Scan(&epoch)
 	return epoch, err
 }
 
+// BanMailAbuser 复用管理员封禁逻辑，避免并发请求覆盖已有封禁。
+func BanMailAbuser(ctx context.Context, tx pgx.Tx, id int64) error {
+	user, err := scanUser(tx.QueryRow(ctx, "SELECT "+userColumns+" FROM users WHERE id=$1 FOR UPDATE", id))
+	if errors.Is(err, ErrNotFound) || user.Banned() {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	until := time.Now().Add(7 * 24 * time.Hour)
+	return NewStore(tx).SetRestriction(ctx, id, "ban", &until, "频繁触发邮件发送")
+}
+
 // SetRestriction 设置或解除账号限制（kind 为空表示解除）。封禁时让所有设备上的登录失效。
 func (s *Store) SetRestriction(ctx context.Context, id int64, kind string, until *time.Time, reason string) error {
 	if kind != "" && kind != "mute" && kind != "ban" {

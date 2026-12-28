@@ -53,14 +53,10 @@ func (h *Handler) registerSubmit(c *gin.Context) {
 		fail(http.StatusInternalServerError, "暂时无法注册，请稍后再试")
 		return
 	}
-	if !h.mailQuota(c) {
-		fail(http.StatusTooManyRequests, errMailQuota)
-		return
-	}
 	code := randomDigits(6)
 	err := h.Mail.Send(ctx, mail.Message{To: email, Kind: "register", Subject: h.SiteName + "注册验证码", Title: "欢迎加入" + h.SiteName,
 		Text: "注册验证码：" + code + "\n\n验证码 10 分钟内有效，请勿告诉他人。", Note: "如果不是你本人注册，请忽略这封邮件。"})
-	if err != nil {
+	if err != nil && !errors.Is(err, mail.ErrSuppressed) {
 		if errors.Is(err, mail.ErrTooSoon) && !wantsJSON(c) {
 			var active bool
 			if h.users.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM registration_codes WHERE recipient=$1 AND expires_at>now() AND attempts_left>0)`, mail.Fingerprint(email)).Scan(&active) == nil && active {
@@ -77,16 +73,18 @@ func (h *Handler) registerSubmit(c *gin.Context) {
 		}
 		return
 	}
-	// 发信失败时保留上一个验证码，成功重发才替换。
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	_, err = h.users.db.Exec(saveCtx, `INSERT INTO registration_codes(recipient,digest,expires_at)
+	if err == nil {
+		// 发信失败时保留上一个验证码，成功重发才替换。
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, err = h.users.db.Exec(saveCtx, `INSERT INTO registration_codes(recipient,digest,expires_at)
  VALUES($1,$2,now()+interval '10 minutes') ON CONFLICT(recipient) DO UPDATE
  SET digest=excluded.digest,expires_at=excluded.expires_at,attempts_left=DEFAULT`, mail.Fingerprint(email), h.sign("register", email, code))
-	if err != nil {
-		c.Error(err)
-		fail(http.StatusInternalServerError, "验证码保存失败，请稍后重新获取")
-		return
+		if err != nil {
+			c.Error(err)
+			fail(http.StatusInternalServerError, "验证码保存失败，请稍后重新获取")
+			return
+		}
 	}
 	if wantsJSON(c) {
 		c.JSON(http.StatusOK, gin.H{"pow": h.challenge("register")})

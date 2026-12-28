@@ -29,8 +29,6 @@ type Handler struct {
 	sessions *Sessions
 	render   PageRenderer
 	login    *httpx.Limiter
-	signup   *httpx.Limiter
-	mailIP   *httpx.Limiter
 	wechat   *wechatLogin
 	// PoW 是登录、注册表单的人机校验；为 nil 时不校验（测试用）。
 	PoW *pow.Issuer
@@ -59,9 +57,7 @@ func (h *Handler) human(c *gin.Context, scope string) bool {
 func NewHandler(users *Store, sessions *Sessions, render PageRenderer) *Handler {
 	return &Handler{
 		users: users, sessions: sessions, render: render,
-		login:  httpx.NewLimiter(10, time.Minute),
-		signup: httpx.NewLimiter(10, time.Hour),
-		mailIP: httpx.NewLimiter(10, time.Hour),
+		login: httpx.NewLimiter(10, time.Minute),
 	}
 }
 
@@ -71,11 +67,11 @@ func (h *Handler) Register(router gin.IRouter) {
 	router.GET("/auth/login", h.loginPage)
 	router.POST("/auth/login", httpx.RateLimit(h.login), h.loginSubmit)
 	router.GET("/auth/register", h.registerPage)
-	router.POST("/auth/register", httpx.RateLimit(h.signup), h.registerSubmit)
+	router.POST("/auth/register", h.registerSubmit)
 	router.POST("/auth/register/verify", httpx.RateLimit(h.login), h.registerVerify)
 	router.POST("/auth/logout", h.logout)
 	router.GET("/auth/forgot", h.forgotPage)
-	router.POST("/auth/forgot", httpx.RateLimit(h.signup), h.forgotSubmit)
+	router.POST("/auth/forgot", h.forgotSubmit)
 	router.GET("/auth/reset", h.resetPage)
 	router.POST("/auth/reset", httpx.RateLimit(h.login), h.resetSubmit)
 	router.GET("/auth/email", h.confirmEmail)

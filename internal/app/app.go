@@ -176,6 +176,7 @@ func New(cfg config.Config, pool *db.Pool, log *slog.Logger, options Options) (*
 	}
 	app.Sessions = auth.NewSessions(cfg.AppSecret, cfg.SessionTTL, app.Users)
 	app.Mail = newMailer(cfg, pool, log, options)
+	app.Mail.BanAbuser = auth.BanMailAbuser
 	tg := options.Telegram
 	if tg == nil && cfg.TelegramToken != "" && cfg.TelegramChatID != "" {
 		tg = telegram.New(cfg.TelegramToken, cfg.TelegramChatID, cfg.TelegramAPI, nil)

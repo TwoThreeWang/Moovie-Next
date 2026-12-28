@@ -24,7 +24,7 @@ import (
 // 和邮件有关的流程：注册（发验证码）、找回密码、修改邮箱。
 //
 // 防刷分四层：人机校验（注册、找回）→ 邮箱格式和收件域名（当场提示，不占次数）
-// → 每个 IP 每小时的发信次数 → 发信层的收件人间隔、每日上限和全站每小时上限。
+// → 发信层统一检查 IP、收件人间隔、每日上限和全站每小时上限。
 
 const (
 	resetTTL = 30 * time.Minute
@@ -149,11 +149,6 @@ func (h *Handler) checkEmailToken(ctx context.Context, token string) (*User, str
 
 // ---------- 页面 ----------
 
-// mailQuota 按 IP 限制触发发信的次数。放在邮箱检查之后：填错邮箱不占次数。
-func (h *Handler) mailQuota(c *gin.Context) bool { return h.mailIP.Allow(c.ClientIP()) }
-
-const errMailQuota = "操作太频繁，请过一会儿再试"
-
 func (h *Handler) message(c *gin.Context, status int, heading, message, link, linkText string) {
 	h.page(c, status, "message.html", gin.H{"Title": heading, "Heading": heading, "Message": message, "Link": link, "LinkText": linkText})
 }
@@ -182,10 +177,7 @@ func (h *Handler) forgotSubmit(c *gin.Context) {
 		fail(http.StatusServiceUnavailable, mail.ErrDisabled.Error())
 		return
 	}
-	if !h.mailQuota(c) {
-		fail(http.StatusTooManyRequests, errMailQuota)
-		return
-	}
+
 	// 邮箱没注册过时也显示同样的结果，不让人用这个页面试探谁注册过。
 	if user, err := h.users.ByEmail(ctx, email); err == nil {
 		err = h.Mail.Send(ctx, mail.Message{To: user.Email, Kind: "reset", Subject: h.SiteName + "：重置密码",
@@ -193,7 +185,7 @@ func (h *Handler) forgotSubmit(c *gin.Context) {
 			Text:   "有人（希望是你）在" + h.SiteName + "申请重置这个邮箱对应账号的密码。点下面的按钮设置新密码：",
 			Button: mail.Button{Label: "设置新密码", URL: h.ResetLink(user)},
 			Note:   "链接 30 分钟内有效，只能用一次。如果不是你本人操作，忽略这封邮件即可，密码不会改变。"})
-		if err != nil && !errors.Is(err, mail.ErrUndeliverable) {
+		if err != nil && !errors.Is(err, mail.ErrUndeliverable) && !errors.Is(err, mail.ErrSuppressed) {
 			fail(http.StatusServiceUnavailable, err.Error())
 			return
 		}
@@ -269,17 +261,14 @@ func (h *Handler) updateEmail(c *gin.Context) {
 		done(c, "account", "taken")
 		return
 	}
-	if !h.mailQuota(c) {
-		done(c, "account", "mail_quota")
-		return
-	}
+
 	link := h.SiteURL + "/auth/email?t=" + url.QueryEscape(h.emailToken(user, email, time.Now()))
 	err := h.Mail.Send(ctx, mail.Message{To: email, Kind: "email", Subject: h.SiteName + "：确认新邮箱",
 		Title:  "确认新邮箱",
 		Text:   h.SiteName + "的用户「" + user.Username + "」要把登录邮箱改成这个地址。点下面的按钮确认：",
 		Button: mail.Button{Label: "确认新邮箱", URL: link},
 		Note:   "链接 24 小时内有效。确认之前，登录邮箱不会改变。如果不是你本人操作，忽略这封邮件即可。"})
-	if err != nil {
+	if err != nil && !errors.Is(err, mail.ErrSuppressed) {
 		done(c, "account", mailErrorCode(err))
 		return
 	}

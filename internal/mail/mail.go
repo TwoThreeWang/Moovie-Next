@@ -55,7 +55,7 @@ type Message struct {
 	Button  Button // 主按钮，可以不填
 	Note    string // 按钮后的正文，可以不填
 	Kind    string
-	// Security 表示安全提醒（如"邮箱已修改"）：不受单个收件人的频率限制，只受全站上限，
+	// Security 表示安全提醒（如"邮箱已修改"）：不受单个收件人的频率限制，仍受 IP 和全站上限，
 	// 免得有人先刷满对方的次数，让提醒发不出去。
 	Security bool
 }
@@ -83,6 +83,8 @@ var DefaultLimits = Limits{Gap: time.Minute, PerDay: 5, PerHour: 200}
 
 // Mailer 发邮件。所有邮件都经过这里：先查收件域名，再查频率，最后交给 Transport。
 type Mailer struct {
+	// BanAbuser 在同一事务内执行账号处罚。未配置时仅拦截邮件。
+	BanAbuser func(context.Context, pgx.Tx, int64) error
 	transport Transport
 	checker   *Checker
 	db        *db.Pool
@@ -124,6 +126,9 @@ func Validate(ctx context.Context, checker *Checker, address string) error {
 func (m *Mailer) Send(ctx context.Context, message Message) error {
 	if !m.Enabled() {
 		return ErrDisabled
+	}
+	if err := m.checkSender(ctx); err != nil {
+		return err
 	}
 	if err := Validate(ctx, m.checker, message.To); err != nil {
 		m.log.Warn("收件地址收不了信，跳过", "kind", message.Kind, "domain", domainOf(message.To), "err", err)
@@ -174,6 +179,9 @@ FROM mail_log WHERE created_at > now() - interval '1 day'`, recipient).Scan(&las
 
 // Prune 删除 35 天前的发信记录（后台的趋势图看最近 30 天）。
 func (m *Mailer) Prune(ctx context.Context) error {
+	if _, err := m.db.Exec(ctx, `DELETE FROM mail_ip_limits WHERE updated_at < now() - interval '1 day'`); err != nil {
+		return err
+	}
 	if _, err := m.db.Exec(ctx, `DELETE FROM registration_codes WHERE expires_at <= now()`); err != nil {
 		return err
 	}
