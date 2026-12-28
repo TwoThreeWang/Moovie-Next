@@ -177,11 +177,24 @@ func TestMailIPRisk(t *testing.T) {
 	if s.get("/me").status != http.StatusOK || s.mail.Count() != 10 {
 		t.Fatal("误封其他账号或高危 IP 仍在发信")
 	}
-	if _, err := s.app.Pool.Exec(ctx, "UPDATE mail_ip_limits SET blocked_until=now()-interval '1 second', updated_at=now()-interval '1 hour'"); err != nil {
+	if _, err := s.app.Pool.Exec(ctx, "UPDATE mail_ip_limits SET blocked_until=now()-interval '1 second'"); err != nil {
+		t.Fatal(err)
+	}
+	change(first)
+	if s.mail.Count() != 10 {
+		t.Fatal("封号计数窗口到期错误恢复了发信额度")
+	}
+	for range 4 {
+		change(first)
+	}
+	if s.get("/me").status != http.StatusOK {
+		t.Fatal("新窗口沿用了旧的封号计数")
+	}
+	if _, err := s.app.Pool.Exec(ctx, "UPDATE mail_log SET created_at=now()-interval '24 hours'"); err != nil {
 		t.Fatal(err)
 	}
 	change(first)
 	if s.mail.Count() != 11 {
-		t.Fatal("封控到期没有恢复发信")
+		t.Fatal("满 24 小时没有恢复发信")
 	}
 }

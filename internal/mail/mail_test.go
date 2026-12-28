@@ -175,22 +175,11 @@ func TestRegistrationMailLog(t *testing.T) {
 		"noreply@example.com", mail.Site{}, mail.DefaultLimits, logger)
 	ctx := mail.WithSender(context.Background(), "192.0.2.1", 0)
 	msg := mail.Message{Kind: "register", To: "private@example.com", Subject: "注册", Text: "验证码 123456"}
-	for i := range 11 {
+	check := func(want string, wantErr error) {
+		t.Helper()
 		logs.Reset()
-		err := m.Send(ctx, msg)
-		want := "已发信"
-		if i == 10 {
-			want = "IP 发信风控拦截"
-			if !errors.Is(err, mail.ErrSuppressed) {
-				t.Fatal(err)
-			}
-		} else if i > 0 {
-			want = "发信频率超限"
-			if !errors.Is(err, mail.ErrTooSoon) {
-				t.Fatal(err)
-			}
-		} else if err != nil {
-			t.Fatal(err)
+		if err := m.Send(ctx, msg); !errors.Is(err, wantErr) {
+			t.Fatalf("发信结果: %v，期望: %v", err, wantErr)
 		}
 		line := logs.String()
 		if !strings.Contains(line, want) || !strings.Contains(line, "kind=register") ||
@@ -198,10 +187,48 @@ func TestRegistrationMailLog(t *testing.T) {
 			t.Fatal(line)
 		}
 	}
+	check("已发信", nil)
+	check("发信频率超限", mail.ErrTooSoon)
+	for i := range 9 {
+		msg.To = fmt.Sprintf("user%d@example.com", i)
+		check("已发信", nil)
+	}
+	check("IP 发信风控拦截", mail.ErrSuppressed)
 	logs.Reset()
 	msg.Kind = "reset"
 	_ = m.Send(ctx, msg)
 	if strings.Contains(logs.String(), "ip=192.0.2.1") {
 		t.Fatal("非注册邮件记录了原始 IP")
+	}
+}
+
+func TestMailIPRollingDay(t *testing.T) {
+	pool := testdb.Pool(t)
+	recorder := &mailtest.Recorder{}
+	m := mail.New(recorder, mail.NewChecker(mailtest.Default()), pool, "noreply@example.com",
+		mail.Site{}, mail.DefaultLimits, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := mail.WithSender(context.Background(), "192.0.2.1", 0)
+	send := func(i int, want error) {
+		t.Helper()
+		err := m.Send(ctx, mail.Message{To: fmt.Sprintf("user%d@example.com", i), Subject: "test", Text: "test"})
+		if !errors.Is(err, want) {
+			t.Fatalf("发信 %d: %v，期望 %v", i, err, want)
+		}
+	}
+	for i := range 10 {
+		send(i, nil)
+	}
+	// 过去 23 小时的记录仍占用全部额度，跨日也不能重置。
+	if _, err := pool.Exec(ctx, "UPDATE mail_log SET created_at=now()-interval '23 hours'"); err != nil {
+		t.Fatal(err)
+	}
+	send(10, mail.ErrSuppressed)
+	if _, err := pool.Exec(ctx, "UPDATE mail_log SET created_at=now()-interval '24 hours' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	send(10, nil)
+	send(11, mail.ErrSuppressed)
+	if recorder.Count() != 11 {
+		t.Fatalf("实际发信数: %d", recorder.Count())
 	}
 }

@@ -128,18 +128,24 @@ func (m *Mailer) Send(ctx context.Context, message Message) error {
 		return ErrDisabled
 	}
 	logger := m.log.With("kind", message.Kind, "domain", domainOf(message.To))
-	if source, ok := ctx.Value(sender{}).(sender); ok && source.ip != "" && message.Kind == "register" {
+	source, _ := ctx.Value(sender{}).(sender)
+	if source.ip != "" && message.Kind == "register" {
 		logger = logger.With("ip", source.ip)
-	}
-	if err := m.checkSender(ctx, logger); err != nil {
-		return err
 	}
 	if err := Validate(ctx, m.checker, message.To); err != nil {
 		logger.Warn("收件地址收不了信，跳过", "err", err)
 		return err
 	}
-	if err := m.reserve(ctx, message.To, message.Kind, message.Security); err != nil {
-		logger.Warn("发信频率超限", "err", err)
+	var ip string
+	if source.ip != "" {
+		ip = Fingerprint(source.ip)
+	}
+	if err := m.reserve(ctx, message, ip, source.userID); err != nil {
+		if errors.Is(err, ErrSuppressed) {
+			logger.Warn("IP 发信风控拦截", "ip_hash", ip, "user_id", source.userID)
+		} else {
+			logger.Warn("发信频率超限", "err", err)
+		}
 		return err
 	}
 	raw := build(m.from, m.site, message, time.Now())
@@ -152,39 +158,55 @@ func (m *Mailer) Send(ctx context.Context, message Message) error {
 	return nil
 }
 
-// reserve 检查并记下一次发信。只存收件人的哈希，不存邮箱本身。
-func (m *Mailer) reserve(ctx context.Context, to, kind string, security bool) error {
-	// 串行化很短的配额检查和记账，避免并发重发绕过冷却或全站上限。SMTP 在提交后执行。
-	return db.InTx(ctx, m.db, func(tx pgx.Tx) error {
+// reserve 检查并记下一次发信。收件地址和来源 IP 只存哈希。
+func (m *Mailer) reserve(ctx context.Context, message Message, ip string, userID int64) error {
+	var blocked bool
+	// 串行化配额检查和记账，SMTP 在提交后执行。用取得锁后的时间计算滚动窗口。
+	err := db.InTx(ctx, m.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "LOCK TABLE mail_log IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 			return err
 		}
-		recipient := Fingerprint(to)
+		recipient := Fingerprint(message.To)
+		var now time.Time
 		var last *time.Time
-		var today, hour int
-		err := tx.QueryRow(ctx, `SELECT max(created_at) FILTER (WHERE recipient = $1),
-count(*) FILTER (WHERE recipient = $1), count(*) FILTER (WHERE created_at > now() - interval '1 hour')
-FROM mail_log WHERE created_at > now() - interval '1 day'`, recipient).Scan(&last, &today, &hour)
+		var today, hour, ipCount int
+		err := tx.QueryRow(ctx, `SELECT statement_timestamp(), max(created_at) FILTER (WHERE recipient = $1),
+count(*) FILTER (WHERE recipient = $1), count(*) FILTER (WHERE created_at > statement_timestamp() - interval '1 hour'),
+count(*) FILTER (WHERE ip_hash = $2)
+FROM mail_log WHERE created_at > statement_timestamp() - interval '24 hours'`, recipient, ip).Scan(&now, &last, &today, &hour, &ipCount)
 		if err != nil {
 			return err
+		}
+		if ip != "" && ipCount >= 10 {
+			blocked = true
+			return m.recordBlocked(ctx, tx, ip, userID, now)
 		}
 		switch {
 		case m.limits.PerHour > 0 && hour >= m.limits.PerHour:
 			return ErrBusy
-		case security: // 安全提醒不看单个收件人的限制
+		case message.Security: // 安全提醒不看单个收件人的限制
 		case m.limits.PerDay > 0 && today >= m.limits.PerDay:
 			return ErrTooMany
-		case last != nil && time.Since(*last) < m.limits.Gap:
+		case last != nil && now.Sub(*last) < m.limits.Gap:
 			return ErrTooSoon
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO mail_log (recipient, kind) VALUES ($1, $2)`, recipient, kind)
+		_, err = tx.Exec(ctx, `INSERT INTO mail_log (recipient, kind, ip_hash, created_at)
+VALUES ($1, $2, NULLIF($3, ''), $4)`, recipient, message.Kind, ip, now)
 		return err
 	})
+	// 先提交拦截计数和账号处罚，再把静默拦截结果交给调用方。
+	if err == nil && blocked {
+		return ErrSuppressed
+	}
+	return err
 }
 
-// Prune 删除 35 天前的发信记录（后台的趋势图看最近 30 天）。
+// Prune 清理过期风控数据和验证码，保留最近 35 天的发信趋势。
 func (m *Mailer) Prune(ctx context.Context) error {
-	if _, err := m.db.Exec(ctx, `DELETE FROM mail_ip_limits WHERE updated_at < now() - interval '1 day'`); err != nil {
+	if _, err := m.db.Exec(ctx, `DELETE FROM mail_ip_limits WHERE blocked_until <= now()`); err != nil {
+		return err
+	}
+	if _, err := m.db.Exec(ctx, `UPDATE mail_log SET ip_hash=NULL WHERE ip_hash IS NOT NULL AND created_at <= now() - interval '24 hours'`); err != nil {
 		return err
 	}
 	if _, err := m.db.Exec(ctx, `DELETE FROM registration_codes WHERE expires_at <= now()`); err != nil {
