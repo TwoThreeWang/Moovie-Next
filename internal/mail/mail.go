@@ -216,9 +216,9 @@ func (m *Mailer) Prune(ctx context.Context) error {
 	return err
 }
 
-// Fingerprint 是邮箱的哈希，用于频率统计。
+// Fingerprint 是邮箱或 IP 的哈希，用于频率统计。
 func Fingerprint(address string) string {
-	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(address))))
+	sum := sha256.Sum256([]byte(Normalize(address)))
 	return hex.EncodeToString(sum[:])
 }
 

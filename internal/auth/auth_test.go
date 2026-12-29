@@ -33,6 +33,22 @@ func TestStoreCreateAndLookup(t *testing.T) {
 	if found, err := store.ByEmail(ctx, "EVAN@EXAMPLE.COM"); err != nil || found.ID != first.ID {
 		t.Errorf("按邮箱查找应该不区分大小写: %v", err)
 	}
+	if _, err := store.Create(ctx, "evan+alias@example.com", "alias", "hash"); !errors.Is(err, auth.ErrTaken) {
+		t.Errorf("加号别名应该视为重复邮箱并返回 ErrTaken，实际 %v", err)
+	}
+	if found, err := store.ByEmail(ctx, "evan+tag@example.com"); err != nil || found.ID != first.ID {
+		t.Errorf("按加号别名查找应该命中同一账号: %v", err)
+	}
+	gmail, err := store.Create(ctx, "Alice.Smith+1@googlemail.com", "alicesmith", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gmail.Email != "alicesmith@gmail.com" {
+		t.Errorf("Gmail 别名应该归一化存储，实际 %q", gmail.Email)
+	}
+	if _, err := store.Create(ctx, "a.l.i.c.e.s.m.i.t.h+2@gmail.com", "alice2", "hash"); !errors.Is(err, auth.ErrTaken) {
+		t.Errorf("Gmail 点号/加号别名应该返回 ErrTaken，实际 %v", err)
+	}
 	if _, err := store.ByID(ctx, 9999); !errors.Is(err, auth.ErrNotFound) {
 		t.Errorf("不存在的账号应该返回 ErrNotFound，实际 %v", err)
 	}

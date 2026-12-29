@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"moovie/internal/db"
+	"moovie/internal/mail"
 )
 
 // User 是一个账号。
@@ -209,4 +210,4 @@ WHERE lower(email) LIKE $1 OR lower(username) LIKE $1 ORDER BY id DESC LIMIT $2 
 	return users, total, rows.Err()
 }
 
-func normalizeEmail(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
+func normalizeEmail(email string) string { return mail.Normalize(email) }

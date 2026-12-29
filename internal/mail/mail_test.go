@@ -232,3 +232,32 @@ func TestMailIPRollingDay(t *testing.T) {
 		t.Fatalf("实际发信数: %d", recorder.Count())
 	}
 }
+
+func TestNormalize(t *testing.T) {
+	cases := map[string]string{
+		" Evan@Example.com ":         "evan@example.com",
+		"e.v.a.n+tag@gmail.com":      "evan@gmail.com",
+		"E.Van+1+2@googlemail.com.":  "evan@gmail.com",
+		"evan+news@outlook.com":      "evan@outlook.com",
+		"ev.an@outlook.com":          "ev.an@outlook.com",
+		"lin.wei+work@example.org":   "lin.wei@example.org",
+		"evan+1@icloud.com":          "evan@icloud.com",
+		"+leading@example.com":       "+leading@example.com",
+		"...@gmail.com":              "...@gmail.com",
+		" 192.0.2.1 ":                "192.0.2.1",
+		"a@b.com.":                   "a@b.com",
+		"a@":                         "a@",
+		"@b.com":                     "@b.com",
+	}
+	for input, want := range cases {
+		if got := mail.Normalize(input); got != want {
+			t.Errorf("Normalize(%q) = %q，期望 %q", input, got, want)
+		}
+	}
+	if mail.Fingerprint("e.v.a.n+1@gmail.com") != mail.Fingerprint("evan@googlemail.com") {
+		t.Error("等价的 Gmail 别名应产生相同的 Fingerprint")
+	}
+	if mail.Fingerprint("lin.wei@example.org") == mail.Fingerprint("linwei@example.org") {
+		t.Error("非 Gmail 域名的点号不应被合并")
+	}
+}

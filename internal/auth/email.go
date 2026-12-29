@@ -160,7 +160,7 @@ func (h *Handler) forgotPage(c *gin.Context) {
 
 func (h *Handler) forgotSubmit(c *gin.Context) {
 	ctx := c.Request.Context()
-	email := strings.ToLower(strings.TrimSpace(c.PostForm("email")))
+	email := normalizeEmail(c.PostForm("email"))
 	Audit(c).EmailHash = mail.Fingerprint(email)
 	fail := func(status int, message string) {
 		h.page(c, status, "forgot.html", gin.H{"Title": "找回密码", "Email": email, "Error": message,
@@ -258,7 +258,7 @@ func (h *Handler) resetSubmit(c *gin.Context) {
 
 func (h *Handler) updateEmail(c *gin.Context) {
 	ctx, user := c.Request.Context(), Current(c)
-	email := strings.ToLower(strings.TrimSpace(c.PostForm("email")))
+	email := normalizeEmail(c.PostForm("email"))
 	Audit(c).EmailHash = mail.Fingerprint(email)
 	if email == user.Email {
 		done(c, "account", "")
