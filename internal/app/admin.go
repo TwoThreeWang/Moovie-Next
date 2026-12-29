@@ -182,12 +182,14 @@ func (a *App) adminTask(c *gin.Context) {
 		httpx.Error(c, http.StatusBadRequest, "未知的任务")
 		return
 	}
+	auth.Audit(c).Event = "admin.task." + kind
 	queued, err := a.Queue.Enqueue(c.Request.Context(), kind, "", jobs.Options{Priority: 10})
 	if err != nil {
 		a.fail(c, err)
 		return
 	}
 	if !queued {
+		auth.Audit(c).Reason = "already_queued"
 		adminBack(c, "/admin", "这个任务已经在排队或运行中")
 		return
 	}
@@ -240,7 +242,10 @@ func (a *App) adminUserResetLink(c *gin.Context) {
 		httpx.Error(c, http.StatusNotFound, "用户不存在")
 		return
 	}
-	data := gin.H{"ResetLink": a.accounts.ResetLink(user), "ResetFor": user.Username}
+	link := a.accounts.ResetLink(user)
+	auth.Audit(c).Event = "admin.password.reset_link"
+	auth.Audit(c).FlowRef = auth.AuditRef(link)
+	data := gin.H{"ResetLink": link, "ResetFor": user.Username}
 	if httpx.IsHTMX(c) {
 		a.render.Partial(c, "reset_link", data)
 		return
@@ -259,9 +264,11 @@ func (a *App) adminUserRole(c *gin.Context) {
 		return
 	}
 	if id == auth.Current(c).ID {
+		auth.Audit(c).Reason = "self_change"
 		adminBack(c, "/admin/users", "不能修改自己的角色")
 		return
 	}
+	auth.Audit(c).Event = "admin.role." + role
 	if err := a.Users.Update(c.Request.Context(), id, "role", role); err != nil {
 		a.fail(c, err)
 		return
@@ -275,6 +282,7 @@ func (a *App) adminUserDelete(c *gin.Context) {
 		return
 	}
 	if id == auth.Current(c).ID {
+		auth.Audit(c).Reason = "self_change"
 		adminBack(c, "/admin/users", "不能删除自己")
 		return
 	}
@@ -337,6 +345,7 @@ func (a *App) adminMediaAdd(c *gin.Context) {
 	case media.ProviderHongguo:
 		id, _, err = a.Media.EnsureHongguo(ctx, ref)
 	default:
+		auth.Audit(c).Reason = "invalid_media"
 		adminBack(c, "/admin/media", "认不出来：请填豆瓣 ID（7–9 位数字）、豆瓣链接，或者红果短剧的详情页链接")
 		return
 	}
@@ -407,6 +416,7 @@ func (a *App) adminJobs(c *gin.Context) {
 
 func (a *App) adminJobsRetry(c *gin.Context) {
 	id, _ := strconv.ParseInt(c.PostForm("id"), 10, 64)
+	auth.Audit(c).ObjectID = id
 	count, err := a.Queue.Retry(c.Request.Context(), id)
 	if err != nil {
 		a.fail(c, err)
@@ -438,6 +448,7 @@ func (a *App) adminTrendDelete(c *gin.Context) {
 		normalized = media.Normalize(keyword)
 	}
 	if normalized == "" {
+		auth.Audit(c).Reason = "empty_keyword"
 		adminBack(c, "/admin/trends", "没有要删除的词")
 		return
 	}
@@ -489,6 +500,7 @@ func (a *App) adminFilters(c *gin.Context) {
 func (a *App) adminFilterAdd(c *gin.Context) {
 	kind, keyword := c.PostForm("kind"), strings.TrimSpace(c.PostForm("keyword"))
 	if (kind != "copyright" && kind != "nsfw") || len([]rune(keyword)) < 2 || len([]rune(keyword)) > 60 {
+		auth.Audit(c).Reason = "invalid_keyword"
 		adminBack(c, "/admin/filters", "屏蔽词需要 2–60 个字")
 		return
 	}
@@ -574,6 +586,15 @@ func (a *App) adminFeedbackRespond(c *gin.Context) {
 	}
 	ctx, admin := c.Request.Context(), auth.Current(c)
 	reply, closing := strings.TrimSpace(c.PostForm("reply")), c.PostForm("action") == "close"
+	event := auth.Audit(c)
+	switch {
+	case closing && reply != "":
+		event.Event = "admin.feedback.reply_close"
+	case closing:
+		event.Event = "admin.feedback.close"
+	default:
+		event.Event = "admin.feedback.reply"
+	}
 	if reply == "" && !closing {
 		httpx.Error(c, http.StatusBadRequest, "请填写回复")
 		return
@@ -594,6 +615,7 @@ func (a *App) adminFeedbackRespond(c *gin.Context) {
 			}
 		}
 	}
+	event.TargetUserID = userID
 	if err == nil {
 		err = a.Social.Notify(ctx, social.Notice{UserID: userID, ActorID: admin.ID, Kind: "feedback", FeedbackID: id, Body: body})
 	}

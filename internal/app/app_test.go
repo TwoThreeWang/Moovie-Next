@@ -1236,6 +1236,14 @@ func TestEmailFlows(t *testing.T) {
 	if r := strangerPost("/auth/reset", url.Values{"t": {token}, "password": {"brand-new-pass"}}); r.status != http.StatusSeeOther {
 		t.Fatalf("重置密码失败: %d", r.status)
 	}
+	var resetEvents int
+	if err := s.app.Pool.QueryRow(t.Context(), `SELECT count(DISTINCT event) FROM security_audit a
+		WHERE flow_ref<>'' AND flow_ref=(SELECT flow_ref FROM security_audit
+		    WHERE event='password.reset' AND result='success' AND issued_session_ref<>'')
+		AND result='success' AND event IN ('password.reset_request','password.reset_view','password.reset')
+		AND strpos(row_to_json(a)::text, $1)=0`, token).Scan(&resetEvents); err != nil || resetEvents != 3 {
+		t.Fatalf("应能关联重置流程且不记录令牌: %d %v", resetEvents, err)
+	}
 	if r := s.do(stranger, http.MethodGet, link[1], nil, nil); r.status != http.StatusBadRequest {
 		t.Errorf("重置链接只能用一次: %d", r.status)
 	}

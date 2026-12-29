@@ -131,6 +131,8 @@ func (a *App) tvPairClaim(c *gin.Context) {
 			a.fail(c, err)
 			return
 		}
+		auth.Audit(c).Target(user)
+		auth.Audit(c).IssuedSessionRef = auth.AuditRef(claimed.Token)
 		c.JSON(http.StatusOK, gin.H{"token": claimed.Token, "sealed": claimed.Sealed, "user": gin.H{"id": user.ID, "name": user.Username}})
 	}
 }

@@ -105,12 +105,14 @@ func wantsJSON(c *gin.Context) bool { return c.GetHeader("Accept") == "applicati
 
 func (h *Handler) loginSubmit(c *gin.Context) {
 	email, password := c.PostForm("email"), c.PostForm("password")
+	Audit(c).EmailHash = mail.Fingerprint(email)
 	redirect := SafeRedirect(c.PostForm("redirect"))
 	if wantsJSON(c) {
 		h.loginJSON(c, email, password, redirect)
 		return
 	}
 	if !h.human(c, "login") {
+		Audit(c).Reason = "human_check"
 		h.page(c, http.StatusBadRequest, "login.html", gin.H{
 			"Title": "登录", "Redirect": redirect, "Email": email, "Error": "安全校验没有通过，请再试一次",
 			"PoW": h.challenge("login"), "Scripts": []string{"pages/auth.js"},
@@ -118,11 +120,13 @@ func (h *Handler) loginSubmit(c *gin.Context) {
 		return
 	}
 	user, err := h.users.ByEmail(c.Request.Context(), email)
+	Audit(c).Target(user)
 	hash := dummyHash
 	if err == nil {
 		hash = []byte(user.PasswordHash)
 	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || err != nil {
+		Audit(c).Reason = "invalid_credentials"
 		h.page(c, http.StatusUnauthorized, "login.html", gin.H{
 			"Title": "登录", "Redirect": redirect, "Email": email, "Error": "邮箱或密码不正确",
 			"PoW": h.challenge("login"), "Scripts": []string{"pages/auth.js"},
@@ -130,6 +134,7 @@ func (h *Handler) loginSubmit(c *gin.Context) {
 		return
 	}
 	if user.Banned() {
+		Audit(c).Reason = "banned"
 		h.page(c, http.StatusForbidden, "login.html", gin.H{
 			"Title": "登录", "Redirect": redirect, "Email": email, "Error": "账号" + user.RestrictionText() + "。有疑问可以发邮件联系我们。",
 			"PoW": h.challenge("login"), "Scripts": []string{"pages/auth.js"},
@@ -146,19 +151,23 @@ func (h *Handler) loginJSON(c *gin.Context, email, password, redirect string) {
 		c.JSON(status, gin.H{"error": message, "pow": h.challenge("login")})
 	}
 	if !h.human(c, "login") {
+		Audit(c).Reason = "human_check"
 		fail(http.StatusBadRequest, "安全校验没有通过，请再试一次")
 		return
 	}
 	user, err := h.users.ByEmail(c.Request.Context(), email)
+	Audit(c).Target(user)
 	hash := dummyHash
 	if err == nil {
 		hash = []byte(user.PasswordHash)
 	}
 	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || err != nil {
+		Audit(c).Reason = "invalid_credentials"
 		fail(http.StatusUnauthorized, "邮箱或密码不正确")
 		return
 	}
 	if user.Banned() {
+		Audit(c).Reason = "banned"
 		fail(http.StatusForbidden, "账号"+user.RestrictionText()+"。有疑问可以发邮件联系我们。")
 		return
 	}
@@ -194,6 +203,7 @@ func validatePassword(password string) string {
 func done(c *gin.Context, section, errCode string) {
 	query := url.Values{}
 	if errCode != "" {
+		Audit(c).Reason = errCode
 		query.Set("error", errCode)
 	} else {
 		query.Set("saved", section)
@@ -223,6 +233,7 @@ func (h *Handler) updateUsername(c *gin.Context) {
 func (h *Handler) updatePassword(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	fail := func(status int, code, message string) {
+		Audit(c).Reason = code
 		if wantsJSON(c) {
 			c.JSON(status, gin.H{"error": message})
 			return

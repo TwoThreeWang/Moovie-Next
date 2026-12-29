@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"moovie/internal/ads"
+	"moovie/internal/auth"
 )
 
 const (
@@ -120,6 +121,7 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, p[0
 }
 
 func (a *App) renderAdminAdsWithCommunityError(c *gin.Context, msg, qr, note, tg string) {
+	auth.Audit(c).Reason = "invalid_community"
 	list, err := a.Ads.List(c.Request.Context(), ads.Sidebar)
 	if err != nil {
 		a.fail(c, err)

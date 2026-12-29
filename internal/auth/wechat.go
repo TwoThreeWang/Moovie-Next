@@ -190,6 +190,7 @@ func (h *Handler) wechatCreate(c *gin.Context) {
 		wechatError(c, 400, "请求格式不正确")
 		return
 	}
+	Audit(c).Event = "wechat.create." + body.Purpose
 	var owner int64
 	if body.Purpose == "bind" {
 		if Current(c) == nil {
@@ -230,6 +231,7 @@ func (h *Handler) wechatCreate(c *gin.Context) {
 	}
 	w.flows[id] = &wechatFlow{ticket: result.Ticket, appid: result.AppID, purpose: body.Purpose, redirect: SafeRedirect(body.Redirect), owner: owner, expires: time.Now().Add(time.Duration(result.Expires) * time.Second)}
 	w.mu.Unlock()
+	Audit(c).FlowRef = AuditRef(id)
 	http.SetCookie(c.Writer, &http.Cookie{Name: wechatCookie, Value: id, Path: "/auth/wechat", HttpOnly: true, Secure: isHTTPS(c), SameSite: http.SameSiteStrictMode, MaxAge: result.Expires + int(wechatFinishTTL.Seconds())})
 	c.JSON(200, gin.H{"code": result.Code, "qr_url": result.QRURL, "expires_in": result.Expires})
 }
@@ -239,6 +241,7 @@ func (h *Handler) getWechatFlow(c *gin.Context) (*wechatFlow, bool) {
 	if err != nil {
 		return nil, false
 	}
+	Audit(c).FlowRef = AuditRef(id)
 	h.wechat.mu.Lock()
 	flow := h.wechat.flows[id]
 	h.wechat.mu.Unlock()
@@ -257,6 +260,7 @@ func (h *Handler) wechatCheck(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	flow, ok := h.getWechatFlow(c)
 	if !ok {
+		Audit(c).Reason = "expired"
 		c.JSON(200, gin.H{"status": "expired"})
 		return
 	}
@@ -267,10 +271,16 @@ func (h *Handler) wechatCheck(c *gin.Context) {
 		return
 	}
 	if status != "verified" {
+		if status == "pending" {
+			Audit(c).Event = ""
+		} else {
+			Audit(c).Reason = "expired"
+		}
 		c.JSON(200, gin.H{"status": status})
 		return
 	}
 	user, err := h.users.ByOpenID(c.Request.Context(), flow.openid)
+	Audit(c).Target(user)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		wechatError(c, 503, "账号查询失败，请重试")
 		return
@@ -409,7 +419,12 @@ func (h *Handler) wechatFinish(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+	switch body.Action {
+	case "login", "trusted", "unlock", "reset", "bind", "register":
+		Audit(c).Event = "wechat." + body.Action
+	}
 	user, err := h.users.ByOpenID(ctx, flow.openid)
+	Audit(c).Target(user)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		wechatError(c, 503, "账号查询失败，请重试")
 		return
@@ -453,6 +468,7 @@ func (h *Handler) wechatFinish(c *gin.Context) {
 			fail("请先登录原账号")
 			return
 		}
+		Audit(c).Target(user)
 		if !passwordOK(user, body.Password) {
 			fail("邮箱或密码不正确")
 			return
@@ -529,6 +545,8 @@ RETURNING session_epoch, subscription_url IS NULL AND EXISTS(SELECT 1 FROM keyri
 	}
 	flow.expires = time.Time{}
 	if recoveryRequired {
+		Audit(c).Target(user)
+		Audit(c).Event = "wechat.reset_recovery_required"
 		h.sessions.SignOut(c)
 		c.JSON(200, gin.H{"recovery_required": true})
 		return

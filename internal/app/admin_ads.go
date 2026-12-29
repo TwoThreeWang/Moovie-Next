@@ -140,8 +140,10 @@ func (a *App) adFromForm(c *gin.Context) ads.Ad {
 
 func (a *App) adminAdCreate(c *gin.Context) {
 	ad := a.adFromForm(c)
-	if _, err := a.Ads.Create(c.Request.Context(), ad); err != nil {
+	id, err := a.Ads.Create(c.Request.Context(), ad)
+	if err != nil {
 		if isAdInputError(err) {
+			auth.Audit(c).Reason = "invalid_ad"
 			ads.Normalize(&ad)
 			a.renderAdminAds(c, nil, ad, err.Error(), 0)
 			return
@@ -149,6 +151,7 @@ func (a *App) adminAdCreate(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
+	auth.Audit(c).ObjectID = id
 	adminBack(c, "/admin/ads", "已添加")
 }
 
@@ -161,6 +164,7 @@ func (a *App) adminAdUpdate(c *gin.Context) {
 	ad.ID = id
 	if err := a.Ads.Update(c.Request.Context(), ad); err != nil {
 		if isAdInputError(err) {
+			auth.Audit(c).Reason = "invalid_ad"
 			ads.Normalize(&ad)
 			a.renderAdminAds(c, &ad, ads.Ad{Slot: ads.Sidebar, Kind: "image", Enabled: true}, err.Error(), id)
 			return

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
@@ -40,7 +41,8 @@ func (s *Sessions) sign(payload string) string {
 
 // Token 生成登录凭证。
 func (s *Sessions) Token(userID int64, epoch int) string {
-	payload := fmt.Sprintf("%d.%d.%d", userID, epoch, s.now().Add(s.ttl).Unix())
+	// 同一账号同一秒登录的两个设备也要能独立追踪。
+	payload := fmt.Sprintf("%d.%d.%d.%s", userID, epoch, s.now().Add(s.ttl).Unix(), rand.Text())
 	return payload + "." + s.sign(payload)
 }
 
@@ -55,7 +57,8 @@ func (s *Sessions) Parse(token string) (userID int64, epoch int, ok bool) {
 		return 0, 0, false
 	}
 	parts := strings.Split(payload, ".")
-	if len(parts) != 3 {
+	// 兼容未带随机标识的旧会话，直至其自然过期。
+	if len(parts) != 3 && len(parts) != 4 {
 		return 0, 0, false
 	}
 	userID, err1 := strconv.ParseInt(parts[0], 10, 64)
@@ -69,10 +72,26 @@ func (s *Sessions) Parse(token string) (userID int64, epoch int, ok bool) {
 
 // SignIn 写入登录 Cookie。
 func (s *Sessions) SignIn(c *gin.Context, user *User) {
+	token := s.Token(user.ID, user.SessionEpoch)
+	event := Audit(c)
+	event.Target(user)
+	event.IssuedSessionRef = AuditRef(token)
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name: sessionCookie, Value: s.Token(user.ID, user.SessionEpoch), Path: "/",
+		Name: sessionCookie, Value: token, Path: "/",
 		MaxAge: int(s.ttl.Seconds()), HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: isHTTPS(c),
 	})
+}
+
+// SessionRef 也能关联改密后再次提交的旧凭证。身份仍以 Current 校验结果为准。
+func SessionRef(c *gin.Context) string {
+	var token string
+	switch c.FullPath() {
+	case "/api/tv/logout", "/api/ext/disconnect":
+		token, _ = strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+	default:
+		token, _ = c.Cookie(sessionCookie)
+	}
+	return AuditRef(token)
 }
 
 // SignOut 清除登录 Cookie。
@@ -117,6 +136,7 @@ func Require() gin.HandlerFunc {
 			c.Next()
 			return
 		}
+		Audit(c).Reason = "login_required"
 		login := "/auth/login?redirect=" + url.QueryEscape(c.Request.URL.RequestURI())
 		switch {
 		case httpx.WantsJSON(c):
@@ -137,6 +157,7 @@ func Require() gin.HandlerFunc {
 func RequireAdmin() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !Current(c).IsAdmin() {
+			Audit(c).Reason = "admin_required"
 			httpx.Error(c, http.StatusForbidden, "需要管理员权限")
 			return
 		}

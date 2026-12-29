@@ -319,6 +319,7 @@ func (a *App) settingsPage(c *gin.Context) {
 func settingsDone(c *gin.Context, section, errCode string) {
 	query := url.Values{}
 	if errCode != "" {
+		auth.Audit(c).Reason = errCode
 		query.Set("error", errCode)
 	} else {
 		query.Set("saved", section)

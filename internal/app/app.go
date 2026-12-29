@@ -411,7 +411,7 @@ func (a *App) Router() http.Handler {
 		a.Log.Warn("TRUSTED_PROXIES 格式不对，不信任任何代理", "error", err)
 		router.SetTrustedProxies(nil)
 	}
-	router.Use(a.accessLog(), httpx.Compress("/img/", "/media-img/", ads.ImagePrefix, "/collection-cover/", tvDownloadPrefix))
+	router.Use(a.accessLog(), a.securityAudit, httpx.Compress("/img/", "/media-img/", ads.ImagePrefix, "/collection-cover/", tvDownloadPrefix))
 	router.Use(func(c *gin.Context) {
 		httpx.Timing(c)
 		c.Next()

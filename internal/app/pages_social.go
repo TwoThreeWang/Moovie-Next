@@ -204,6 +204,7 @@ func (a *App) feedbackSubmit(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
+	auth.Audit(c).ObjectID = id
 	c.Redirect(http.StatusSeeOther, "/feedback/"+strconv.FormatInt(id, 10)+"?sent=1")
 }
 

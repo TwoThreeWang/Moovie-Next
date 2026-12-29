@@ -24,6 +24,7 @@ func registrationRedirect(target string) string {
 func (h *Handler) registerSubmit(c *gin.Context) {
 	ctx := c.Request.Context()
 	email := normalizeEmail(c.PostForm("email"))
+	Audit(c).EmailHash = mail.Fingerprint(email)
 	redirect := registrationRedirect(c.PostForm("redirect"))
 	fail := func(status int, message string) {
 		if wantsJSON(c) {
@@ -61,10 +62,14 @@ func (h *Handler) registerSubmit(c *gin.Context) {
 	code := randomDigits(6)
 	err := h.Mail.Send(ctx, mail.Message{To: email, Kind: "register", Subject: h.SiteName + "注册验证码", Title: "欢迎加入" + h.SiteName,
 		Text: "注册验证码：" + code + "\n\n验证码 10 分钟内有效，请勿告诉他人。", Note: "如果不是你本人注册，请忽略这封邮件。"})
+	if errors.Is(err, mail.ErrSuppressed) {
+		Audit(c).Reason = "mail_suppressed"
+	}
 	if err != nil && !errors.Is(err, mail.ErrSuppressed) {
 		if errors.Is(err, mail.ErrTooSoon) && !wantsJSON(c) {
 			var active bool
 			if h.users.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM registration_codes WHERE recipient=$1 AND expires_at>now() AND attempts_left>0)`, mail.Fingerprint(email)).Scan(&active) == nil && active {
+				Audit(c).Reason = "already_sent"
 				h.codePage(c, http.StatusOK, email, redirect, "请使用刚才收到的验证码。")
 				return
 			}
@@ -157,6 +162,7 @@ func (h *Handler) verifyRegistration(ctx context.Context, email, code, password 
 func (h *Handler) registerVerify(c *gin.Context) {
 	email, password := normalizeEmail(c.PostForm("email")), c.PostForm("password")
 	code := strings.TrimSpace(c.PostForm("code"))
+	Audit(c).EmailHash = mail.Fingerprint(email)
 	redirect := registrationRedirect(c.PostForm("redirect"))
 	fail := func(status int, message string) {
 		if wantsJSON(c) {

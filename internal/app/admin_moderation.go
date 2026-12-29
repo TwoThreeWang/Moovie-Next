@@ -97,8 +97,14 @@ func (a *App) adminContentDelete(c *gin.Context) {
 		}
 	}
 	if len(ids) == 0 {
+		auth.Audit(c).Reason = "empty_selection"
 		adminBack(c, "/admin/content?type="+kind, "没有选中任何内容")
 		return
+	}
+	event := auth.Audit(c)
+	event.Event = "admin.delete." + kind
+	if len(ids) == 1 {
+		event.ObjectID = ids[0]
 	}
 	deleted := 0
 	for _, id := range ids {
@@ -114,6 +120,11 @@ func (a *App) adminContentDelete(c *gin.Context) {
 		if err == nil {
 			deleted++
 		}
+	}
+	if deleted == 0 {
+		event.Reason = "delete_failed"
+	} else if deleted < len(ids) {
+		event.Reason = "partial_delete"
 	}
 	adminBack(c, "/admin/content?type="+kind, "已删除 "+strconv.Itoa(deleted)+" 条")
 }
@@ -132,6 +143,7 @@ func (a *App) adminUserRestrict(c *gin.Context) {
 		return
 	}
 	if target.ID == admin.ID || target.IsAdmin() {
+		auth.Audit(c).Reason = "protected_user"
 		adminBack(c, "/admin/users", "不能限制管理员（先取消他的管理员身份）")
 		return
 	}
@@ -142,9 +154,11 @@ func (a *App) adminUserRestrict(c *gin.Context) {
 		until = &at
 	}
 	if err := a.Users.SetRestriction(ctx, id, kind, until, reason); err != nil {
+		auth.Audit(c).Reason = "restriction_failed"
 		adminBack(c, "/admin/users", err.Error())
 		return
 	}
+	auth.Audit(c).Event = map[string]string{"": "admin.unrestrict", "mute": "admin.mute", "ban": "admin.ban"}[kind]
 	if kind == "mute" {
 		target.Restriction, target.RestrictedUntil, target.RestrictionReason = kind, until, reason
 		_ = a.Social.Notify(ctx, social.Notice{UserID: id, ActorID: admin.ID, Kind: "muted", Body: target.RestrictionText(), Reason: reason})

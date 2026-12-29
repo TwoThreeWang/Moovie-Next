@@ -104,6 +104,15 @@ func TestWechatAccountFlow(t *testing.T) {
 		t.Fatal("verification signed in before password", r.status)
 	}
 	userID := finish(map[string]any{"action": "register", "password": "password-123"}, 200)["user_id"]
+	var flowEvents int
+	err := s.app.Pool.QueryRow(t.Context(), `SELECT count(DISTINCT event) FROM security_audit
+		WHERE flow_ref <> '' AND flow_ref=(SELECT flow_ref FROM security_audit
+		    WHERE event='wechat.register' AND target_user_id=$1 AND issued_session_ref<>'')
+		AND event IN ('wechat.create.login','wechat.verify','wechat.register') AND result='success'`,
+		int64(userID.(float64))).Scan(&flowEvents)
+	if err != nil || flowEvents != 3 {
+		t.Fatalf("微信申请、验证和完成登录应能关联: %d %v", flowEvents, err)
+	}
 	if r := s.get("/settings"); r.status != 200 || !strings.Contains(r.body, "已绑定") {
 		t.Fatal(r.status, r.body)
 	}

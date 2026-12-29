@@ -55,6 +55,7 @@ func (h *Handler) RegisterTVWechat(router gin.IRouter, issue func(context.Contex
 			wechatError(c, 503, "请稍后重试")
 			return
 		}
+		Audit(c).FlowRef = AuditRef(id)
 		w.flows[id] = &wechatFlow{ticket: result.Ticket, appid: result.AppID, purpose: "tv", redirect: body.Device, expires: time.Now().Add(time.Duration(result.Expires) * time.Second)}
 		w.mu.Unlock()
 		c.JSON(200, gin.H{"poll": id, "code": result.Code, "qr_url": result.QRURL, "expires_in": result.Expires})
@@ -64,6 +65,7 @@ func (h *Handler) RegisterTVWechat(router gin.IRouter, issue func(context.Contex
 		id, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
 		w.mu.Lock()
 		flow := w.flows[id]
+		Audit(c).FlowRef = AuditRef(id)
 		w.mu.Unlock()
 		if flow == nil {
 			wechatError(c, 410, "登录码已过期")
@@ -89,6 +91,7 @@ func (h *Handler) RegisterTVWechat(router gin.IRouter, issue func(context.Contex
 			return
 		}
 		user, err := h.users.ByOpenID(c.Request.Context(), flow.openid)
+		Audit(c).Target(user)
 		if errors.Is(err, ErrNotFound) {
 			flow.expires = time.Time{}
 			wechatError(c, 403, "此微信尚未绑定账号，请先在网页绑定")
@@ -109,6 +112,7 @@ func (h *Handler) RegisterTVWechat(router gin.IRouter, issue func(context.Contex
 			return
 		}
 		flow.expires = time.Time{}
+		Audit(c).IssuedSessionRef = AuditRef(token)
 		c.JSON(200, gin.H{"token": token, "user": gin.H{"id": user.ID, "name": user.Username}})
 	})
 }

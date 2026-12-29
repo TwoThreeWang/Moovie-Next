@@ -161,6 +161,7 @@ func (h *Handler) forgotPage(c *gin.Context) {
 func (h *Handler) forgotSubmit(c *gin.Context) {
 	ctx := c.Request.Context()
 	email := strings.ToLower(strings.TrimSpace(c.PostForm("email")))
+	Audit(c).EmailHash = mail.Fingerprint(email)
 	fail := func(status int, message string) {
 		h.page(c, status, "forgot.html", gin.H{"Title": "找回密码", "Email": email, "Error": message,
 			"PoW": h.challenge("forgot"), "Scripts": []string{"pages/auth.js"}})
@@ -180,25 +181,36 @@ func (h *Handler) forgotSubmit(c *gin.Context) {
 
 	// 邮箱没注册过时也显示同样的结果，不让人用这个页面试探谁注册过。
 	if user, err := h.users.ByEmail(ctx, email); err == nil {
+		Audit(c).Target(user)
+		link := h.ResetLink(user)
+		Audit(c).FlowRef = AuditRef(link)
 		err = h.Mail.Send(ctx, mail.Message{To: user.Email, Kind: "reset", Subject: h.SiteName + "：重置密码",
 			Title:  "重置密码",
 			Text:   "有人（希望是你）在" + h.SiteName + "申请重置这个邮箱对应账号的密码。点下面的按钮设置新密码：",
-			Button: mail.Button{Label: "设置新密码", URL: h.ResetLink(user)},
+			Button: mail.Button{Label: "设置新密码", URL: link},
 			Note:   "链接 30 分钟内有效，只能用一次。如果不是你本人操作，忽略这封邮件即可，密码不会改变。"})
+		if err != nil {
+			Audit(c).Reason = "mail_not_sent"
+		}
 		if err != nil && !errors.Is(err, mail.ErrUndeliverable) && !errors.Is(err, mail.ErrSuppressed) {
 			fail(http.StatusServiceUnavailable, err.Error())
 			return
 		}
+	} else {
+		Audit(c).Reason = "account_unavailable"
 	}
 	h.message(c, http.StatusOK, "查收邮件", "如果 "+email+" 注册过，重置密码的链接已经发过去了，30 分钟内有效。没收到的话，看看垃圾邮件文件夹。",
 		"/auth/login?email="+url.QueryEscape(email), "回到登录")
 }
 
 func (h *Handler) resetPage(c *gin.Context) {
-	if _, err := h.checkResetToken(c.Request.Context(), c.Query("t")); err != nil {
+	user, err := h.checkResetToken(c.Request.Context(), c.Query("t"))
+	if err != nil {
 		h.message(c, http.StatusBadRequest, "链接无效", "这个链接已经用过或者过期了，请重新申请。", "/auth/forgot", "重新申请")
 		return
 	}
+	Audit(c).Target(user)
+	Audit(c).FlowRef = AuditRef(h.SiteURL + "/auth/reset?t=" + url.QueryEscape(c.Query("t")))
 	h.page(c, http.StatusOK, "reset.html", gin.H{"Title": "设置新密码", "Token": c.Query("t"), "Scripts": []string{"pages/reset.js"}})
 }
 
@@ -213,6 +225,8 @@ func (h *Handler) resetSubmit(c *gin.Context) {
 		h.message(c, http.StatusBadRequest, "链接无效", "这个链接已经用过或者过期了，请重新申请。", "/auth/forgot", "重新申请")
 		return
 	}
+	Audit(c).Target(user)
+	Audit(c).FlowRef = AuditRef(h.SiteURL + "/auth/reset?t=" + url.QueryEscape(token))
 	password := c.PostForm("password")
 	if message := validatePassword(password); message != "" {
 		if wantsJSON(c) {
@@ -245,6 +259,7 @@ func (h *Handler) resetSubmit(c *gin.Context) {
 func (h *Handler) updateEmail(c *gin.Context) {
 	ctx, user := c.Request.Context(), Current(c)
 	email := strings.ToLower(strings.TrimSpace(c.PostForm("email")))
+	Audit(c).EmailHash = mail.Fingerprint(email)
 	if email == user.Email {
 		done(c, "account", "")
 		return
@@ -270,11 +285,15 @@ func (h *Handler) updateEmail(c *gin.Context) {
 	}
 
 	link := h.SiteURL + "/auth/email?t=" + url.QueryEscape(h.emailToken(user, email, time.Now()))
+	Audit(c).FlowRef = AuditRef(link)
 	err := h.Mail.Send(ctx, mail.Message{To: email, Kind: "email", Subject: h.SiteName + "：确认新邮箱",
 		Title:  "确认新邮箱",
 		Text:   h.SiteName + "的用户「" + user.Username + "」要把登录邮箱改成这个地址。点下面的按钮确认：",
 		Button: mail.Button{Label: "确认新邮箱", URL: link},
 		Note:   "链接 24 小时内有效。确认之前，登录邮箱不会改变。如果不是你本人操作，忽略这封邮件即可。"})
+	if errors.Is(err, mail.ErrSuppressed) {
+		Audit(c).Reason = "mail_suppressed"
+	}
 	if err != nil && !errors.Is(err, mail.ErrSuppressed) {
 		done(c, "account", mailErrorCode(err))
 		return
@@ -302,6 +321,9 @@ func (h *Handler) confirmEmail(c *gin.Context) {
 		h.message(c, http.StatusBadRequest, "链接无效", "这个链接已经用过或者过期了。可以在设置里重新修改邮箱。", "/settings#account", "去设置")
 		return
 	}
+	Audit(c).Target(user)
+	Audit(c).EmailHash = mail.Fingerprint(email)
+	Audit(c).FlowRef = AuditRef(h.SiteURL + "/auth/email?t=" + url.QueryEscape(c.Query("t")))
 	old := user.Email
 	err = h.users.checkEmailDomain(ctx, email)
 	if errors.Is(err, ErrEmailDomain) {

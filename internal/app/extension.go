@@ -182,6 +182,7 @@ func (a *App) extensionConnect(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
+	auth.Audit(c).IssuedSessionRef = auth.AuditRef(token)
 	a.render.Page(c, http.StatusOK, "extension_connect.html", gin.H{"Title": "连接浏览器插件", "Nav": "me", "Scripts": []string{"pages/extension.js"}, "SEO": SEO{NoIndex: true},
 		"Token": token})
 }

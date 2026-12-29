@@ -23,6 +23,7 @@ func (a *App) adminEmailSave(c *gin.Context) {
 	enabled, domains := c.PostForm("enabled") == "1", c.PostForm("domains")
 	policy, err := auth.ParseEmailPolicy(enabled, domains)
 	if err != nil {
+		auth.Audit(c).Reason = "invalid_policy"
 		a.adminPage(c, "admin_email.html", "邮箱设置", "email", gin.H{
 			"Enabled": enabled, "Domains": domains, "Error": err.Error(),
 		})
