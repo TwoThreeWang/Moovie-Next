@@ -13,7 +13,9 @@ import (
 	"testing"
 
 	"moovie/extension"
+	"moovie/internal/auth"
 	"moovie/internal/extapi"
+	"moovie/internal/jobs"
 	"moovie/internal/media"
 )
 
@@ -121,8 +123,19 @@ func TestExtensionConnectAndSync(t *testing.T) {
 		t.Errorf("本站已有的标记不能被覆盖: %+v", entry)
 	}
 	fresh, err := s.app.Media.ByDoubanID(ctx, "36000011")
-	if err != nil || fresh.Title != "新标记的剧" {
+	if err != nil || fresh.Title != "新标记的剧" || !fresh.Hidden || !fresh.AwaitingVerification {
 		t.Fatalf("新作品应该用列表资料占位收录: %+v %v", fresh, err)
+	}
+
+	badPage := interestsPage(
+		interest("36000012", "正常片名", "movie", 4, ""),
+		interest("36000013", "带<b>标签</b>的片名", "movie", 4, ""),
+	)
+	if r := s.ext(token, http.MethodPost, "/api/ext/douban/interests", map[string]any{"status": "done", "response": badPage}); r.status != http.StatusBadRequest {
+		t.Fatalf("异常标记应整页拒绝: %d", r.status)
+	}
+	if _, err := s.app.Media.ByDoubanID(ctx, "36000012"); err != media.ErrNotFound {
+		t.Fatal("异常标记页不能先写入部分作品")
 	}
 
 	// 同步完：最近由插件同步过的用户，服务器每天的自动同步跳过他
@@ -289,14 +302,113 @@ func TestExtensionContributions(t *testing.T) {
 		t.Error("后台概览应该有资料采集")
 	}
 
-	// 从用户打开的豆瓣页面摘出来的资料：新作品直接收录
+	// 新作品先隐藏，等待服务端独立核验。
 	page := `<!DOCTYPE html><html><head><title>回声 (豆瓣)</title></head><body><div id="content"><h1><span property="v:itemreviewed">回声</span><span class="year">(2024)</span></h1>` +
 		`<div id="mainpic"><img src="https://img3.doubanio.com/view/photo/s_ratio_poster/public/p3.webp"></div>` +
 		`<div id="info"><span class="pl">类型:</span> <span property="v:genre">剧情</span><br/></div>` +
 		`<strong property="v:average">7.9</strong><div id="link-report-intra"><span property="v:summary">简介。</span></div></div></body></html>`
 	decode(t, s.ext(token, http.MethodPost, "/api/ext/douban/page", map[string]any{"douban_id": "36000030", "html": page, "urgent": true}), &applied)
-	if fromPage, err := s.app.Media.ByDoubanID(ctx, "36000030"); err != nil || fromPage.Title != "回声" || fromPage.MetadataStatus != "complete" {
-		t.Errorf("页面资料应该收录新作品: %+v %v", fromPage, err)
+	if fromPage, err := s.app.Media.ByDoubanID(ctx, "36000030"); err != nil || fromPage.Title != "回声" ||
+		!fromPage.Hidden || !fromPage.AwaitingVerification || fromPage.MetadataStatus != "partial" || applied.Applied {
+		t.Errorf("页面资料应该隐藏等待核验: %+v %v", fromPage, err)
+	}
+}
+
+func TestExtensionSubmissionProtection(t *testing.T) {
+	s := newSite(t)
+	s.register("evan")
+	token := s.connectExtension()
+	ctx := t.Context()
+	const path = "/api/ext/douban/subject"
+	submit := func(id string, fields map[string]any) reply {
+		fields["id"] = id
+		return s.ext(token, http.MethodPost, path, map[string]any{"douban_id": id, "kind": "movie", "response": fields})
+	}
+	for _, field := range []string{"title", "original_title", "intro", "aka", "directors", "actors"} {
+		fields := map[string]any{"title": "正常片名"}
+		const markup = "资料<b>测试</b>"
+		switch field {
+		case "aka":
+			fields[field] = []string{markup}
+		case "directors", "actors":
+			fields[field] = []map[string]string{{"name": markup}}
+		default:
+			fields[field] = markup
+		}
+		if r := submit("36000100", fields); r.status != http.StatusBadRequest {
+			t.Fatalf("%s 应拒绝标签: %d", field, r.status)
+		}
+	}
+	if _, err := s.app.Media.ByDoubanID(ctx, "36000100"); err != media.ErrNotFound {
+		t.Fatal("被拒绝的作品不能入库")
+	}
+	if r := s.ext(token, http.MethodPost, "/api/ext/mark", map[string]any{
+		"douban_id": "36000100", "status": "wish", "title": "带<b>标签</b>的片名",
+	}); r.status != http.StatusBadRequest {
+		t.Fatalf("单条标记应拒绝标签: %d", r.status)
+	}
+	if _, err := s.app.Media.ByDoubanID(ctx, "36000100"); err != media.ErrNotFound {
+		t.Fatal("被拒绝的标记不能创建作品")
+	}
+	batch := map[string]any{"items": []map[string]string{
+		{"douban_id": "36000101", "title": "正常片名"},
+		{"douban_id": "36000102", "title": "带有&lt;b&gt;标签的名称"},
+	}}
+	if r := s.ext(token, http.MethodPost, "/api/ext/collections", batch); r.status != http.StatusBadRequest {
+		t.Fatalf("应拒绝异常批次: %d", r.status)
+	}
+	if _, err := s.app.Media.ByDoubanID(ctx, "36000101"); err != media.ErrNotFound {
+		t.Fatal("批次校验失败时不能先写入前面的作品")
+	}
+	if _, _, err := s.app.Media.EnsureDouban(ctx, "36000106", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"36000103", "36000104", "36000105", "36000106"} {
+		r := submit(id, map[string]any{"title": "待核验", "intro": "客户端简介"})
+		mustContain(t, r, "pending_verification")
+		m, err := s.app.Media.ByDoubanID(ctx, id)
+		if err != nil || !m.Hidden || !m.AwaitingVerification || m.Summary != "" {
+			t.Fatalf("新作品应隐藏且只保存占位资料: %+v %v", m, err)
+		}
+		if r := s.do(s.browser(), http.MethodGet, "/m/"+itoa(m.ID), nil, nil); r.status != http.StatusNotFound {
+			t.Fatalf("待核验作品不能公开: %d", r.status)
+		}
+		title := "待核验"
+		if id == "36000104" {
+			title = "资料不一致"
+		}
+		if id == "36000105" {
+			if err := s.app.Media.SetHidden(ctx, m.ID, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if id != "36000106" {
+			s.fake.Subjects[id] = map[string]any{"id": id, "title": title, "intro": "服务端简介"}
+		}
+		err = s.app.Ingest.Refresh(ctx, m.ID, jobs.Job{})
+		if id == "36000104" {
+			if err != jobs.ErrSkip {
+				t.Fatalf("片名不符时应停止核验: %v", err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		m, err = s.app.Media.Get(ctx, m.ID)
+		if id == "36000106" && (!m.AwaitingVerification || m.MetadataStatus != "not_found") {
+			t.Fatal("豆瓣查无此片时应保留待核验标记")
+		}
+		if err != nil || m.Hidden != (id != "36000103") || (id == "36000103" && m.Summary != "服务端简介") {
+			t.Fatalf("核验后的状态错误: %+v %v", m, err)
+		}
+	}
+	var rejected, pending, leaks int
+	err := s.app.Pool.QueryRow(ctx, `SELECT
+		count(*) FILTER (WHERE result='denied' AND reason='invalid_metadata' AND douban_ids=ARRAY['36000100']),
+		count(*) FILTER (WHERE event='extension.subject.pending' AND result='success' AND object_id IS NOT NULL),
+		count(*) FILTER (WHERE strpos(row_to_json(a)::text, $2)>0 OR strpos(row_to_json(a)::text,'资料<b>')>0)
+		FROM security_audit a WHERE actor_id=1 AND session_ref=$1`, auth.AuditRef(token), token).Scan(&rejected, &pending, &leaks)
+	if err != nil || rejected != 7 || pending != 4 || leaks != 0 {
+		t.Fatalf("审计结果不对: 拒绝 %d 待核验 %d 泄漏 %d %v", rejected, pending, leaks, err)
 	}
 }
 

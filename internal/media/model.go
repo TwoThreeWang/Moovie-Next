@@ -77,35 +77,36 @@ type Picture struct {
 
 // Media 是一部作品的完整资料。
 type Media struct {
-	ID              int64
-	Type            string
-	DoubanID        string
-	TMDBID          string // 带类型前缀，如 "movie/603"、"tv/1399"
-	IMDbID          string
-	WikidataID      string
-	HongguoID       string // 红果的 series_id，只有短剧有
-	Title           string
-	OriginalTitle   string
-	Year            int
-	Season          int
-	EpisodeCount    int
-	Poster          string
-	PosterColor     string
-	Backdrops       []string
-	Summary         string
-	Genres          []string
-	Countries       []string
-	Directors       []string
-	Actors          []string
-	DurationMinutes int
-	RatingDouban    float64
-	RatingTMDB      float64
-	VotesTMDB       int
-	RatingHongguo   float64
-	Heat            int64
-	SeriesStatus    string
-	SeriesKey       string
-	Hidden          bool
+	ID                   int64
+	Type                 string
+	DoubanID             string
+	TMDBID               string // 带类型前缀，如 "movie/603"、"tv/1399"
+	IMDbID               string
+	WikidataID           string
+	HongguoID            string // 红果的 series_id，只有短剧有
+	Title                string
+	OriginalTitle        string
+	Year                 int
+	Season               int
+	EpisodeCount         int
+	Poster               string
+	PosterColor          string
+	Backdrops            []string
+	Summary              string
+	Genres               []string
+	Countries            []string
+	Directors            []string
+	Actors               []string
+	DurationMinutes      int
+	RatingDouban         float64
+	RatingTMDB           float64
+	VotesTMDB            int
+	RatingHongguo        float64
+	Heat                 int64
+	SeriesStatus         string
+	SeriesKey            string
+	Hidden               bool
+	AwaitingVerification bool
 	// MetadataStatus 是豆瓣详情的状态：partial 还没从豆瓣同步过（资料来自豆瓣列表和其他来源），
 	// complete 同步过，not_found 豆瓣确认没有这个条目。短剧是红果的状态。
 	MetadataStatus        string

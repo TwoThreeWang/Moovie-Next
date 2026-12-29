@@ -35,6 +35,12 @@ var securityPosts = map[string]string{
 	"/settings/douban/unbind":    "douban.unbind",
 	"/extension/connect":         "extension.connect",
 	"/api/ext/disconnect":        "extension.disconnect",
+	"/api/ext/douban/subject":    "extension.subject",
+	"/api/ext/douban/page":       "extension.page",
+	"/api/ext/douban/interests":  "extension.interests",
+	"/api/ext/mark":              "extension.mark",
+	"/api/ext/collections":       "extension.collection",
+	"/api/tv/ext/douban/subject": "tv.subject",
 	"/settings/extension/revoke": "extension.revoke",
 	"/api/tv/pair/:code/confirm": "tv.confirm",
 	"/api/tv/pair/claim":         "tv.claim",
@@ -94,7 +100,7 @@ func auditText(value string, limit int) string {
 
 func auditResult(status int, reason string) string {
 	switch {
-	case reason == "partial_delete":
+	case reason == "partial_delete" || reason == "partial_import":
 		return "partial"
 	case status >= 500 || reason == "failed" || reason == "delete_failed":
 		return "error"
@@ -138,14 +144,14 @@ func (a *App) securityAudit(c *gin.Context) {
 	_, err := a.Pool.Exec(ctx, `INSERT INTO security_audit
 		(created_at, request_id, event, method, route, object_id, actor_id, actor_role, target_user_id,
 		 email_hash, session_ref, issued_session_ref, flow_ref, client_ip, peer_ip, host, cf_ray,
-		 user_agent, status, result, reason, duration_ms)
+		 user_agent, status, result, reason, duration_ms, douban_ids)
 		VALUES ($1,$2,$3,$4,$5,NULLIF($6::bigint,0),NULLIF($7::bigint,0),$8,NULLIF($9::bigint,0),
-		        $10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
+		        $10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,COALESCE($23::text[],'{}'))`,
 		start, requestID, event.Event, auditText(c.Request.Method, 16), c.FullPath(), event.ObjectID,
 		actorID, role, event.TargetUserID, event.EmailHash, auth.SessionRef(c), event.IssuedSessionRef, event.FlowRef,
 		c.ClientIP(), c.RemoteIP(), auditText(c.Request.Host, 255), auditText(c.GetHeader("CF-Ray"), 64),
 		auditText(c.Request.UserAgent(), 512), status, auditResult(status, event.Reason), event.Reason,
-		time.Since(start).Milliseconds())
+		time.Since(start).Milliseconds(), event.DoubanIDs)
 	if err != nil {
 		a.Log.Error("安全审计写入失败", "request_id", requestID, "event", event.Event, "error_type", fmt.Sprintf("%T", err))
 	}

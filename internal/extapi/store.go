@@ -227,7 +227,7 @@ func (s *Store) Marks(ctx context.Context, userID int64, doubanIDs []string) (ma
 	rows, err := s.pool.Query(ctx, `SELECT m.douban_id, m.id, coalesce(um.status, ''),
 coalesce((SELECT p.episode FROM playback_positions p WHERE p.user_id = $1 AND p.media_id = m.id ORDER BY p.activity_at DESC LIMIT 1), -1)
 FROM media m LEFT JOIN user_movies um ON um.media_id = m.id AND um.user_id = $1
-WHERE m.douban_id = ANY($2) AND NOT m.hidden`, userID, doubanIDs)
+WHERE m.douban_id = ANY($2) AND (NOT m.hidden OR (m.awaiting_verification AND um.user_id = $1))`, userID, doubanIDs)
 	if err != nil {
 		return nil, err
 	}

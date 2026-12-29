@@ -86,7 +86,8 @@ func (s *Sessions) SignIn(c *gin.Context, user *User) {
 func SessionRef(c *gin.Context) string {
 	var token string
 	switch c.FullPath() {
-	case "/api/tv/logout", "/api/ext/disconnect":
+	case "/api/tv/logout", "/api/ext/disconnect", "/api/ext/douban/subject", "/api/ext/douban/page",
+		"/api/ext/douban/interests", "/api/ext/mark", "/api/ext/collections", "/api/tv/ext/douban/subject":
 		token, _ = strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
 	default:
 		token, _ = c.Cookie(sessionCookie)

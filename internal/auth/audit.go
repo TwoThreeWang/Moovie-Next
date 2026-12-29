@@ -9,6 +9,7 @@ import (
 
 // AuditEvent 只收集排查需要的业务信息。事件名、原因使用程序定义的固定值。
 type AuditEvent struct {
+	DoubanIDs                            []string
 	Event, Reason                        string
 	TargetUserID, ObjectID               int64
 	EmailHash, IssuedSessionRef, FlowRef string

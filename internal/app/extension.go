@@ -264,6 +264,7 @@ func (a *App) extDisconnect(c *gin.Context) {
 // bindJSON 读请求体，读不出来时回 400。
 func bindJSON(c *gin.Context, destination any) bool {
 	if err := json.NewDecoder(c.Request.Body).Decode(destination); err != nil {
+		auth.Audit(c).Reason = "invalid_json"
 		httpx.Error(c, http.StatusBadRequest, "请求格式不对")
 		return false
 	}
@@ -310,11 +311,22 @@ func (a *App) extInterests(c *gin.Context) {
 		httpx.Error(c, http.StatusBadRequest, "豆瓣标记的格式不对")
 		return
 	}
-	for i := range interests {
-		cleanItem(&interests[i].Item)
+	event := auth.Audit(c)
+	for _, interest := range interests {
+		if media.ValidDoubanID(interest.Item.ID) {
+			event.DoubanIDs = append(event.DoubanIDs, interest.Item.ID)
+		}
+	}
+	for _, interest := range interests {
+		if !validSubmissionTitle(interest.Item.Title) || !providers.PlainMetadata(interest.Comment) {
+			event.Reason = "invalid_metadata"
+			httpx.Error(c, http.StatusBadRequest, "标记资料必须是纯文本")
+			return
+		}
 	}
 	progress, changed, err := a.DoubanSync.ImportPage(c.Request.Context(), user.ID, body.Status, interests)
 	if errors.Is(err, doubansync.ErrInvalidUser) {
+		event.Reason = "invalid_status"
 		httpx.Error(c, http.StatusBadRequest, "status 只能是 done 或 mark")
 		return
 	}
@@ -322,24 +334,14 @@ func (a *App) extInterests(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
+	if progress.Failed > 0 {
+		event.Reason = "partial_import"
+	}
 	c.JSON(http.StatusOK, gin.H{"total": total, "processed": progress.Processed, "imported": progress.Imported, "failed": progress.Failed, "changed": changed})
 }
 
-// cleanItem 整理插件交来的列表资料（片名、年份、海报只用来给新作品占位，之后会被详情覆盖）：去掉不像样的值。
-func cleanItem(item *providers.DoubanItem) {
-	item.Title = clipRunes(strings.TrimSpace(item.Title), 200)
-	if !doubanImage(item.Poster) {
-		item.Poster = ""
-	}
-	if item.Year < 1870 || item.Year > time.Now().Year()+10 {
-		item.Year = 0
-	}
-	if item.Rating < 0 || item.Rating > 10 {
-		item.Rating = 0
-	}
-	if item.Kind != "movie" && item.Kind != "tv" {
-		item.Kind = ""
-	}
+func validSubmissionTitle(title string) bool {
+	return utf8.RuneCountInString(title) <= 200 && providers.PlainMetadata(title)
 }
 
 func (a *App) extSynced(c *gin.Context) {
@@ -447,14 +449,19 @@ func (a *App) extSubject(c *gin.Context) {
 		return
 	}
 	source := collectorSource(c)
+	if media.ValidDoubanID(body.DoubanID) {
+		auth.Audit(c).DoubanIDs = []string{body.DoubanID}
+	}
 	subject, err := providers.DecodeSubject(body.Response, body.Kind)
 	if errors.Is(err, providers.ErrNotFound) {
+		auth.Audit(c).Reason = "not_found"
 		// 不据此把作品标成"豆瓣上没有"：那样任何人都能让一部作品从站里消失。交给服务器自己去确认。
 		a.collectorCount(c, source, extapi.MetricNotFound, 1)
 		c.JSON(http.StatusOK, gin.H{"applied": false, "reason": "not_found"})
 		return
 	}
 	if err != nil {
+		auth.Audit(c).Reason = "invalid_metadata"
 		a.collectorCount(c, source, extapi.MetricInvalid, 1)
 		httpx.Error(c, http.StatusBadRequest, "豆瓣详情的格式不对")
 		return
@@ -472,13 +479,18 @@ func (a *App) extPage(c *gin.Context) {
 	if !bindJSON(c, &body) {
 		return
 	}
+	if media.ValidDoubanID(body.DoubanID) {
+		auth.Audit(c).DoubanIDs = []string{body.DoubanID}
+	}
 	if !media.ValidDoubanID(body.DoubanID) || len(body.HTML) > 500_000 {
+		auth.Audit(c).Reason = "invalid_page"
 		a.collectorCount(c, extapi.SourcePage, extapi.MetricInvalid, 1)
 		httpx.Error(c, http.StatusBadRequest, "请求格式不对")
 		return
 	}
 	subject, err := providers.ParseSubjectPage(body.DoubanID, []byte(body.HTML))
 	if err != nil {
+		auth.Audit(c).Reason = "invalid_page"
 		a.collectorCount(c, extapi.SourcePage, extapi.MetricInvalid, 1)
 		httpx.Error(c, http.StatusBadRequest, "没能从页面里读出资料")
 		return
@@ -490,25 +502,28 @@ func (a *App) extPage(c *gin.Context) {
 func (a *App) applyContribution(c *gin.Context, source, doubanID string, subject *providers.DoubanSubject, urgent bool) {
 	ctx, user := c.Request.Context(), auth.Current(c)
 	if !media.ValidDoubanID(doubanID) || subject.ID != doubanID {
+		auth.Audit(c).Reason = "id_mismatch"
 		a.collectorCount(c, source, extapi.MetricInvalid, 1)
 		httpx.Error(c, http.StatusBadRequest, "条目编号对不上")
 		return
 	}
 	if problem := checkSubject(subject); problem != "" {
+		auth.Audit(c).Reason = "invalid_metadata"
 		a.collectorCount(c, source, extapi.MetricInvalid, 1)
 		httpx.Error(c, http.StatusBadRequest, "资料不合理："+problem)
 		return
 	}
 	if !a.extUploads.Allow(strconv.FormatInt(user.ID, 10)) {
+		auth.Audit(c).Reason = "rate_limited"
 		a.collectorCount(c, source, extapi.MetricLimited, 1)
 		httpx.Error(c, http.StatusTooManyRequests, "今天交的资料已经够多了，明天再继续")
 		return
 	}
 	m, err := a.Media.ByDoubanID(ctx, doubanID)
-	if errors.Is(err, media.ErrNotFound) {
-		item := providers.DoubanItem{ID: doubanID, Title: subject.Title, Year: subject.Year, Poster: subject.Poster, Kind: subject.Kind}
+	if errors.Is(err, media.ErrNotFound) || (err == nil && m.Title == "" && !m.Hidden) {
+		item := providers.DoubanItem{ID: doubanID, Title: subject.Title}
 		var id int64
-		if id, err = a.Ingest.EnsureDouban(ctx, item, "", ingest.PriorityImport); err == nil {
+		if id, err = a.Ingest.EnsureSubmission(ctx, item, "", ingest.PriorityImport); err == nil {
 			m, err = a.Media.Get(ctx, id)
 		}
 	}
@@ -516,24 +531,35 @@ func (a *App) applyContribution(c *gin.Context, source, doubanID string, subject
 		a.fail(c, err)
 		return
 	}
+	auth.Audit(c).ObjectID = m.ID
+	if m.AwaitingVerification {
+		auth.Audit(c).Event += ".pending"
+		c.JSON(http.StatusOK, gin.H{"applied": false, "reason": "pending_verification", "media_id": m.ID})
+		return
+	}
 	if m.Hidden || m.HongguoID != "" || m.MetadataStatus == "not_found" {
+		auth.Audit(c).Reason = "hidden"
 		a.collectorCount(c, source, extapi.MetricHidden, 1)
 		c.JSON(http.StatusOK, gin.H{"applied": false, "reason": "hidden"})
 		return
 	}
 	// 已经有片名的作品（豆瓣列表、Wikidata、NeoDB、TMDB 给的，或者豆瓣同步过）要对得上才采用；
-	// 只有豆瓣 ID、还没有片名的，交来的就是第一份资料，照收。
-	if m.Title != "" {
-		names, err := a.Media.Aliases(ctx, m.ID, 200)
-		if err != nil {
-			a.fail(c, err)
-			return
-		}
-		if !consistentSubject(m, names, subject) {
-			a.collectorCount(c, source, extapi.MetricConflict, 1)
-			httpx.Error(c, http.StatusConflict, "和本站已有的资料对不上，没有采用")
-			return
-		}
+	// 只有豆瓣 ID 的占位记录也必须先核验。
+	if m.Title == "" {
+		auth.Audit(c).Reason = "unverified"
+		c.JSON(http.StatusOK, gin.H{"applied": false, "reason": "unverified"})
+		return
+	}
+	names, err := a.Media.Aliases(ctx, m.ID, 200)
+	if err != nil {
+		a.fail(c, err)
+		return
+	}
+	if !consistentSubject(m, names, subject) {
+		auth.Audit(c).Reason = "metadata_conflict"
+		a.collectorCount(c, source, extapi.MetricConflict, 1)
+		httpx.Error(c, http.StatusConflict, "和本站已有的资料对不上，没有采用")
+		return
 	}
 	priority := ingest.PriorityImport
 	if urgent {
@@ -552,6 +578,9 @@ func (a *App) applyContribution(c *gin.Context, source, doubanID string, subject
 
 // checkSubject 检查详情是不是像豆瓣给的：长度、数量、年份、海报地址。返回问题，没问题返回空字符串。
 func checkSubject(s *providers.DoubanSubject) string {
+	if !s.PlainMetadata() {
+		return "作品资料必须是纯文本"
+	}
 	tooLong := func(values []string, count, runes int) bool {
 		if len(values) > count {
 			return true
@@ -733,18 +762,31 @@ func (a *App) extMark(c *gin.Context) {
 	if !bindJSON(c, &body) {
 		return
 	}
-	if !media.ValidDoubanID(body.DoubanID) || (body.Status != "" && body.Status != library.StatusWish && body.Status != library.StatusWatched) {
+	event := auth.Audit(c)
+	if !media.ValidDoubanID(body.DoubanID) {
+		event.Reason = "invalid_id"
 		httpx.Error(c, http.StatusBadRequest, "请求格式不对")
 		return
 	}
+	event.DoubanIDs = []string{body.DoubanID}
+	if body.Status != "" && body.Status != library.StatusWish && body.Status != library.StatusWatched {
+		event.Reason = "invalid_status"
+		httpx.Error(c, http.StatusBadRequest, "请求格式不对")
+		return
+	}
+	if !validSubmissionTitle(body.Title) {
+		event.Reason = "invalid_metadata"
+		httpx.Error(c, http.StatusBadRequest, "片名必须是纯文本")
+		return
+	}
 	ctx, user := c.Request.Context(), auth.Current(c)
-	item := providers.DoubanItem{ID: body.DoubanID, Title: body.Title, Year: body.Year, Poster: body.Poster}
-	cleanItem(&item)
-	id, err := a.Ingest.EnsureDouban(ctx, item, "", ingest.PriorityDiscover)
+	item := providers.DoubanItem{ID: body.DoubanID, Title: body.Title}
+	id, err := a.Ingest.EnsureSubmission(ctx, item, "", ingest.PriorityDiscover)
 	if err != nil {
 		a.fail(c, err)
 		return
 	}
+	event.ObjectID = id
 	switch body.Status {
 	case "":
 		err = a.Library.Remove(ctx, user.ID, id)
@@ -829,6 +871,27 @@ func (a *App) extImportCollection(c *gin.Context) {
 	if !bindJSON(c, &body) {
 		return
 	}
+	event := auth.Audit(c)
+	for _, entry := range body.Items {
+		if len(event.DoubanIDs) >= 200 {
+			break
+		}
+		if media.ValidDoubanID(entry.DoubanID) {
+			event.DoubanIDs = append(event.DoubanIDs, entry.DoubanID)
+		}
+	}
+	for _, entry := range body.Items {
+		if !validSubmissionTitle(entry.Title) {
+			event.Reason = "invalid_metadata"
+			httpx.Error(c, http.StatusBadRequest, "片名必须是纯文本")
+			return
+		}
+	}
+	if !providers.PlainMetadata(body.Title) || !providers.PlainMetadata(body.Description) {
+		event.Reason = "invalid_metadata"
+		httpx.Error(c, http.StatusBadRequest, "片单资料必须是纯文本")
+		return
+	}
 	title := clipRunes(strings.TrimSpace(body.Title), 80)
 	if title == "" {
 		title = "从豆瓣导入的片单"
@@ -840,9 +903,8 @@ func (a *App) extImportCollection(c *gin.Context) {
 		if len(draft.MediaIDs) >= 200 || !media.ValidDoubanID(entry.DoubanID) {
 			continue
 		}
-		item := providers.DoubanItem{ID: entry.DoubanID, Title: entry.Title, Year: entry.Year, Poster: entry.Poster}
-		cleanItem(&item)
-		id, err := a.Ingest.EnsureDouban(ctx, item, "", ingest.PriorityImport)
+		item := providers.DoubanItem{ID: entry.DoubanID, Title: entry.Title}
+		id, err := a.Ingest.EnsureSubmission(ctx, item, "", ingest.PriorityImport)
 		if err != nil {
 			a.fail(c, err)
 			return
@@ -867,5 +929,6 @@ func (a *App) extImportCollection(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
+	event.ObjectID = id
 	c.JSON(http.StatusOK, gin.H{"id": id, "count": len(draft.MediaIDs), "edit_url": "/me/collections/" + strconv.FormatInt(id, 10)})
 }

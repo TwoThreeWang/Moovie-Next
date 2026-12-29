@@ -49,6 +49,7 @@ type Interests interface {
 // Catalog 把豆瓣条目收进作品库，由 ingest.Service 实现。
 type Catalog interface {
 	EnsureDouban(ctx context.Context, item providers.DoubanItem, chartType string, priority int) (int64, error)
+	EnsureSubmission(ctx context.Context, item providers.DoubanItem, chartType string, priority int) (int64, error)
 }
 
 // Progress 是同步任务的进度，页面轮询时显示。
@@ -205,7 +206,7 @@ func (s *Service) Sync(ctx context.Context, userID int64, full bool, report func
 			if start == 0 {
 				progress.Total += total
 			}
-			page, changed, err := s.importPage(ctx, userID, pass.status, interests)
+			page, changed, err := s.importPage(ctx, userID, pass.status, interests, s.Catalog.EnsureDouban)
 			if err != nil {
 				return err
 			}
@@ -224,13 +225,14 @@ func (s *Service) Sync(ctx context.Context, userID int64, full bool, report func
 }
 
 // importPage 导入一页标记。changed 是这一页里新导入的加上没能处理的：为 0 说明这一页都已经导入过，增量同步可以停了。
-func (s *Service) importPage(ctx context.Context, userID int64, status string, interests []providers.DoubanInterest) (progress Progress, changed int, err error) {
+func (s *Service) importPage(ctx context.Context, userID int64, status string, interests []providers.DoubanInterest,
+	ensure func(context.Context, providers.DoubanItem, string, int) (int64, error)) (progress Progress, changed int, err error) {
 	for _, interest := range interests {
 		progress.Processed++
 		if !media.ValidDoubanID(interest.Item.ID) {
 			continue // 不是合法的条目 ID，再试多少次也收不进来，不算失败
 		}
-		mediaID, err := s.Catalog.EnsureDouban(ctx, interest.Item, "", importPriority)
+		mediaID, err := ensure(ctx, interest.Item, "", importPriority)
 		if err != nil {
 			progress.Failed++
 			changed++ // 没能处理的也算"这一页还没读完整"，不能据此提前结束
@@ -286,7 +288,7 @@ func (s *Service) ImportPage(ctx context.Context, userID int64, status string, i
 	if local == "" {
 		return progress, 0, ErrInvalidUser
 	}
-	return s.importPage(ctx, userID, local, interests)
+	return s.importPage(ctx, userID, local, interests, s.Catalog.EnsureSubmission)
 }
 
 // ExtensionSynced 记下插件完整同步了一次（没有失败的条目），之后三天服务器不再替这个用户去豆瓣读。

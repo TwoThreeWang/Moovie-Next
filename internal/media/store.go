@@ -22,14 +22,14 @@ func NewStore(pool *db.Pool) *Store { return &Store{pool: pool} }
 
 const mediaColumns = `m.id, m.media_type, m.douban_id, m.tmdb_id, m.imdb_id, m.wikidata_id, m.hongguo_id, m.title, m.original_title, m.year, m.season, m.episode_count,
 m.poster, m.poster_color, m.backdrops, m.summary, m.genres, m.countries, m.directors, m.actors, m.duration_minutes,
-m.rating_douban, m.rating_tmdb, m.votes_tmdb, m.rating_hongguo, m.heat, m.series_status, m.series_key, m.hidden, m.metadata_status,
+m.rating_douban, m.rating_tmdb, m.votes_tmdb, m.rating_hongguo, m.heat, m.series_status, m.series_key, m.hidden, m.awaiting_verification, m.metadata_status,
 m.metadata_synced_at, m.douban_restricted_at, m.douban_restricted_until, m.enriched_at, m.tmdb_series_checked_at, m.tmdb_season_unmatched, m.semantic_text, m.semantic_hash, m.embedding IS NOT NULL, m.created_at, m.updated_at`
 
 func scanMedia(row pgx.Row) (Media, error) {
 	var m Media
 	err := row.Scan(&m.ID, &m.Type, &m.DoubanID, &m.TMDBID, &m.IMDbID, &m.WikidataID, &m.HongguoID, &m.Title, &m.OriginalTitle, &m.Year, &m.Season, &m.EpisodeCount,
 		&m.Poster, &m.PosterColor, &m.Backdrops, &m.Summary, &m.Genres, &m.Countries, &m.Directors, &m.Actors, &m.DurationMinutes,
-		&m.RatingDouban, &m.RatingTMDB, &m.VotesTMDB, &m.RatingHongguo, &m.Heat, &m.SeriesStatus, &m.SeriesKey, &m.Hidden, &m.MetadataStatus,
+		&m.RatingDouban, &m.RatingTMDB, &m.VotesTMDB, &m.RatingHongguo, &m.Heat, &m.SeriesStatus, &m.SeriesKey, &m.Hidden, &m.AwaitingVerification, &m.MetadataStatus,
 		&m.MetadataSyncedAt, &m.DoubanRestrictedAt, &m.DoubanRestrictedUntil, &m.EnrichedAt, &m.TMDBSeriesCheckedAt, &m.TMDBSeasonUnmatched, &m.SemanticText, &m.SemanticHash, &m.HasEmbedding, &m.CreatedAt, &m.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return m, ErrNotFound
@@ -105,6 +105,26 @@ ON CONFLICT (douban_id) WHERE douban_id <> '' DO NOTHING RETURNING id`, doubanID
 		}
 	}
 	return id, true, nil
+}
+
+// EnsureSubmission 只保留待核对的编号和片名。首次插入即隐藏，重复提交不能覆盖已有资料。
+func (s *Store) EnsureSubmission(ctx context.Context, doubanID, title string) (int64, bool, error) {
+	if !ValidDoubanID(doubanID) {
+		return 0, false, fmt.Errorf("豆瓣 ID 不合法")
+	}
+	var id int64
+	err := s.pool.QueryRow(ctx, `INSERT INTO media (douban_id, title, hidden, awaiting_verification)
+VALUES ($1, $2, true, true)
+ON CONFLICT (douban_id) WHERE douban_id <> '' DO UPDATE
+SET title = EXCLUDED.title, hidden = true, awaiting_verification = true
+WHERE media.title = '' AND NOT media.hidden AND media.metadata_status = 'partial'
+RETURNING id`,
+		doubanID, title).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = s.pool.QueryRow(ctx, `SELECT id FROM media WHERE douban_id = $1`, doubanID).Scan(&id)
+		return id, false, err
+	}
+	return id, err == nil, err
 }
 
 // ApplyListing 用豆瓣列表（热门榜、用户的标记列表）里顺手带的资料更新已有的作品，不用为此再请求详情。
@@ -349,7 +369,8 @@ func (s *Store) MarkSynced(ctx context.Context, id int64, status string) error {
 	// 屏蔽词命中的作品随后会被 ApplyBlockedKeywords 重新隐藏。
 	_, err := s.pool.Exec(ctx, `UPDATE media SET metadata_status = $2, metadata_synced_at = now(),
 douban_restricted_at = NULL, douban_restricted_until = NULL, douban_restricted_strikes = 0,
-hidden = CASE WHEN metadata_status = 'not_found' AND $2 <> 'not_found' THEN false ELSE hidden END WHERE id = $1`, id, status)
+hidden = CASE WHEN awaiting_verification THEN true
+ WHEN metadata_status = 'not_found' AND $2 <> 'not_found' THEN false ELSE hidden END WHERE id = $1`, id, status)
 	return err
 }
 
@@ -865,6 +886,7 @@ const idle = `NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = $1 AND j.subject =
 const doubanDue = `m.media_type <> 'short' AND m.metadata_status <> 'not_found'
 AND (m.douban_restricted_until IS NULL OR m.douban_restricted_until <= now()) AND (
   m.metadata_synced_at IS NULL
+  OR (m.awaiting_verification AND m.metadata_synced_at < now() - interval '1 day')
   OR (m.year >= $2 AND m.metadata_synced_at < now() - interval '7 days'
       AND (m.douban_listed_at IS NULL OR m.douban_listed_at <= now() - interval '7 days' OR m.metadata_synced_at <= now() - interval '30 days'))
 )`
@@ -944,9 +966,18 @@ func (s *Store) ids(ctx context.Context, sql string, args ...any) ([]int64, erro
 	return ids, rows.Err()
 }
 
-// SetHidden 隐藏或恢复展示一部作品。
+// PublishVerified 只有仍待核验且未命中屏蔽词的作品才能公开。
+func (s *Store) PublishVerified(ctx context.Context, id int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE media m SET awaiting_verification = false,
+hidden = EXISTS (SELECT 1 FROM blocked_keywords b
+ WHERE m.title ILIKE '%' || b.keyword || '%' OR m.original_title ILIKE '%' || b.keyword || '%')
+WHERE m.id = $1 AND m.awaiting_verification AND m.metadata_status = 'complete'`, id)
+	return err
+}
+
+// SetHidden 隐藏或恢复展示一部作品。手动隐藏优先于正在执行的核验。
 func (s *Store) SetHidden(ctx context.Context, id int64, hidden bool) error {
-	_, err := s.pool.Exec(ctx, `UPDATE media SET hidden = $2 WHERE id = $1`, id, hidden)
+	_, err := s.pool.Exec(ctx, `UPDATE media SET hidden = $2, awaiting_verification = false WHERE id = $1`, id, hidden)
 	return err
 }
 

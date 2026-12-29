@@ -177,6 +177,15 @@ func (s *Service) EnsureDouban(ctx context.Context, item providers.DoubanItem, c
 	return s.ensureDouban(ctx, item, chartType, priority, true)
 }
 
+// EnsureSubmission 只排服务端豆瓣详情核验。未核验的片名不参与外部匹配和推荐。
+func (s *Service) EnsureSubmission(ctx context.Context, item providers.DoubanItem, _ string, priority int) (int64, error) {
+	id, created, err := s.Media.EnsureSubmission(ctx, item.ID, strings.TrimSpace(item.Title))
+	if err != nil || !created {
+		return id, err
+	}
+	return id, s.EnqueueRefresh(ctx, id, priority)
+}
+
 // EnsureLegacyDouban 从旧链接收录只带豆瓣 ID 的作品，立即排建档，详情留给登录访问或巡检。
 func (s *Service) EnsureLegacyDouban(ctx context.Context, doubanID string) (int64, error) {
 	return s.ensureDouban(ctx, providers.DoubanItem{ID: doubanID}, "", PriorityBackfill, false)
@@ -337,7 +346,7 @@ func (s *Service) Refresh(ctx context.Context, id int64, job jobs.Job) error {
 		switch {
 		case m.Type != media.TypeMovie:
 			first = "tv"
-		case m.Title != "" || m.MetadataStatus == "complete":
+		case !m.AwaitingVerification && (m.Title != "" || m.MetadataStatus == "complete"):
 			first = "movie"
 		}
 		// 只有 ID、还没片名时可能是占位的电影类型，允许在电影接口暂停时尝试剧集。
@@ -370,10 +379,24 @@ func (s *Service) Refresh(ctx context.Context, id int64, job jobs.Job) error {
 			if err := s.Media.MarkSynced(ctx, id, "not_found"); err != nil {
 				return err
 			}
+			if m.AwaitingVerification {
+				return nil
+			}
 			return s.Media.SetHidden(ctx, id, true)
 		}
 		if err != nil {
 			return fmt.Errorf("豆瓣详情: %w", err)
+		}
+		if m.AwaitingVerification {
+			// 核验只接受服务端自己取回的详情。列表只提供 ID 时，以服务端片名为准。
+			if subject.ID != m.DoubanID || strings.TrimSpace(subject.Title) == "" || !subject.PlainMetadata() ||
+				(m.Title != "" && strings.TrimSpace(subject.Title) != m.Title) {
+				s.Log.Warn("待核验作品资料不匹配", "media_id", id)
+				if err := s.Media.MarkSynced(ctx, id, "partial"); err != nil {
+					return err
+				}
+				return jobs.ErrSkip
+			}
 		}
 		if err := s.saveDouban(ctx, id, subject); err != nil {
 			return err
@@ -384,6 +407,11 @@ func (s *Service) Refresh(ctx context.Context, id int64, job jobs.Job) error {
 	}
 	if err := s.Media.ApplyBlockedKeywords(ctx, id); err != nil {
 		return err
+	}
+	if m.AwaitingVerification {
+		if err := s.Media.PublishVerified(ctx, id); err != nil {
+			return err
+		}
 	}
 	return s.afterDouban(ctx, id, job)
 }
