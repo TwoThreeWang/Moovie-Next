@@ -9,25 +9,29 @@ import urllib.request
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-DB = ["docker", "exec", "-i", "postgres-clean"]
+DB = ["docker", "exec", "postgres-clean"]
 MIGRATIONS = "internal/db/migrations"
 
 
-def output(*args, cwd=ROOT):
-    return subprocess.check_output(args, cwd=cwd, text=True).strip()
+def output(*args, cwd=None):
+    return subprocess.check_output(args, cwd=cwd or ROOT, text=True).strip()
 
 
-def migration_plan(revision, *, deployed=False):
+def migration_versions(revision):
     files = output("git", "ls-tree", "-r", "--name-only", revision, MIGRATIONS).splitlines()
     versions = [Path(name).stem for name in files if name.endswith(".sql")]
+    changes = output("git", "diff", "--no-renames", "--name-status", "cd9c6ab", revision, "--", MIGRATIONS)
+    if any(not line.startswith("A\t") for line in changes.splitlines()):
+        raise SystemExit("历史迁移有修改或删除，请先核对。")
+    return versions
+
+
+def check_migrations(versions, *, deployed=False):
     applied = output(*DB, "psql", "-X", "-w", "-U", "postgres", "-d", "moovie",
                      "-v", "ON_ERROR_STOP=1", "-Atc",
                      "SELECT version FROM schema_migrations ORDER BY version").splitlines()
     if not applied or applied != versions[:len(applied)]:
         raise SystemExit("生产迁移记录与当前源码不匹配，停止发布。")
-    changes = output("git", "diff", "--no-renames", "--name-status", "cd9c6ab", revision, "--", MIGRATIONS)
-    if any(not line.startswith("A\t") for line in changes.splitlines()):
-        raise SystemExit("历史迁移有修改或删除，请先核对。")
     pending = versions[len(applied):]
     if deployed and pending:
         raise SystemExit("容器已切换，但数据库仍有待执行迁移：" + ", ".join(pending))
@@ -41,7 +45,7 @@ def backup():
         subprocess.run([*DB, "pg_dump", "-w", "-U", "postgres", "-d", "moovie", "-Fc", "-Z", "3",
                         "--lock-wait-timeout=30000"], stdout=archive, check=True)
     with path.open("rb") as archive:
-        subprocess.run([*DB, "pg_restore", "--file=/dev/null"], stdin=archive, check=True)
+        subprocess.run(["docker", "exec", "-i", "postgres-clean", "pg_restore", "--file=/dev/null"], stdin=archive, check=True)
     print("数据库备份已保存，归档可读：", path, flush=True)
 
 
@@ -102,7 +106,8 @@ def main():
     print("Moovie", revision[:12], flush=True)
     switch = [sys.executable, "-I", "-B", str(HERE / "switch.py")]
     subprocess.run([*switch, "--check"], check=True)
-    migration_plan(revision)
+    versions = migration_versions(revision)
+    check_migrations(versions)
     if sys.argv[1:] == ["--check"]:
         with tempfile.TemporaryDirectory(dir="/root") as folder:
             source_tree(revision, Path(folder) / "src")
@@ -116,7 +121,7 @@ def main():
             raise SystemExit("已取消发布。")
         backup()
         subprocess.run([*switch, image], check=True)
-    migration_plan(revision, deployed=True)
+    check_migrations(versions, deployed=True)
     with urllib.request.urlopen("https://mooviebox.c2v2.com/healthz", timeout=15) as response:
         print("公网健康检查：", response.status)
 

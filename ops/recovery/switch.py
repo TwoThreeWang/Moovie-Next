@@ -6,6 +6,12 @@ os.umask(0o077)
 boot=runpy.run_path('/usr/local/sbin/recovery-start.py')
 run=boot['run']
 targets=['recovery-moovie','recovery-moovie-worker']
+routes=Path('/usr/local/sbin/netcup-routes.py')
+def start(name):
+    run('docker','start',name)
+    if routes.is_file():
+        run(str(routes),name)
+
 lock=open('/run/recovery-sites.lock','a')
 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
 boot['verify_guard']()
@@ -25,7 +31,12 @@ def options(c):
     args=['--restart','no','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges','--user','65534:65534','--label','recovery.scope=a2','--memory',str(h['Memory']),'--cpus',str(h['NanoCpus']/1e9),'--pids-limit',str(h['PidsLimit']),'--tmpfs','/tmp:size=64m,mode=1777','--log-opt','max-size=10m','--log-opt','max-file=2']
     if cfg['User']!='65534:65534' or not h['ReadonlyRootfs'] or h['Privileged'] or h['CapAdd'] or h['Devices']:raise SystemExit('Unexpected privileges')
     for net,v in c['NetworkSettings']['Networks'].items():
-        args+=['--network','name='+net+',ip='+v['IPAddress']+',gw-priority='+str(v['GwPriority'])]
+        network='name='+net+',ip='+v['IPAddress']
+        if 'GwPriority' in v:
+            network+=',gw-priority='+str(v['GwPriority'])
+        elif not routes.is_file():
+            raise SystemExit('Docker 缺少网关优先级，且没有路由恢复脚本')
+        args+=['--network',network]
     for m in c['Mounts']:
         src,dst=m['Source'],m['Destination']
         if m['Type']!='bind' or not src.startswith('/run/recovery-live-a2/'):raise SystemExit('Unexpected mount')
@@ -59,11 +70,11 @@ try:
         try:
             run('docker','rename',n,backups[n])
         except BaseException:
-            run('docker','start',n)
+            start(n)
             raise
         changed.append(n)
         run('docker','rename',staged[n],n)
-        run('docker','start',n)
+        start(n)
         images[n]=image
         for i in range(20):
             try:
@@ -81,7 +92,7 @@ except BaseException:
             run('docker','stop','-t','5',n)
             run('docker','rename',n,n+'-failed-'+suffix)
         run('docker','rename',backups[n],n)
-        run('docker','start',n)
+        start(n)
     write_manifest(old)
     print('Rolled back containers',flush=True)
     raise

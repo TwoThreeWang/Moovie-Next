@@ -1,6 +1,14 @@
 # 部署
 
-## 恢复环境中的服务器更新
+## Netcup 离线发布
+
+在 Mac 的 Moovie 项目目录执行 `sh ops/recovery/prepare.sh`。脚本从已推送的 main 提交导出源码，应用安全补丁，运行 Go 测试并编译 Linux 程序。它将提交号和迁移列表写入镜像内的 release.json，通过 SSH 上传到 Netcup。服务器预检通过后才更新 /opt/moovie-release/current 指向的候选包。
+
+在服务器执行 `sh /opt/moovie-release/build.sh --check` 检查候选包。执行 `sh /opt/moovie-release/build.sh` 并输入 yes 才会切换 Web 和 Worker。默认跳过全量备份，需在发布前额外备份时使用 `sh /opt/moovie-release/build.sh --backup`。R2 定时备份独立运行。服务器只需要发布包和运行配置。切换失败时尝试回退容器，已执行的数据库迁移仍保留。
+
+配置单独维护。通过交互式 SSH 在服务器执行 `sh /opt/moovie-release/env.sh web` 或 `sh /opt/moovie-release/env.sh worker`。使用 nano 编辑，保存退出后核对变更的变量名，输入 yes 才会加密保存、重启对应服务并检查健康状态。追加 `--check` 只核对运行配置与加密凭证。不要把密钥写到命令行或发布包里。
+
+## 其他恢复环境中的服务器更新
 
 有 `/etc/recovery-sites` 或 `/usr/local/sbin/recovery-start.py` 的服务器使用专用流程。首次使用时，先在可信的完整 Git 工作树中更新到包含新版 `build.sh` 的提交，确认存在 `ops/recovery/release.py`。旧脚本即使在运行中拉到新版代码，当前进程也可能继续执行旧 Compose 指令。不要用旧脚本引导首次更新。
 
