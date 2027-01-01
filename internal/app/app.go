@@ -460,6 +460,10 @@ func (a *App) Router() http.Handler {
 
 	// 登录墙：下面的所有页面和接口都需要登录。
 	member := site.Group("", auth.Require())
+	member.GET("/settings/invitations", func(c *gin.Context) { a.invitePage(c, auth.Current(c).ID, false, "", "") })
+	member.POST("/settings/invitations", func(c *gin.Context) { a.issueInvite(c, auth.Current(c).ID, false) })
+	member.POST("/settings/invitations/:id/revoke", a.revokeInvite)
+	member.POST("/api/invitations/watch", a.inviteWatch)
 	a.memberRoutes(member)
 	a.extensionRoutes(router, site, member)
 	sourceRelay := relay.New()

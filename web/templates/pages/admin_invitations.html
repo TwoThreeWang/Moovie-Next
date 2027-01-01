@@ -1,0 +1,22 @@
+{{define "content"}}<main class="admin">{{template "admin_nav" .}}
+<section class="card-panel">
+<h2>用户 #{{.ID}} 的邀请关系</h2>
+{{if .Deleted}}<p class="hint">该账号已注销，仅保留邀请关系供核查。</p>{{else}}
+{{if .Error}}<p class="flash error" role="alert">{{.Error}}</p>{{end}}
+{{if .NewCode}}<label>请复制邀请码，离开页面后无法再次查看<input class="copy-field" readonly value="{{.NewCode}}"></label>{{end}}
+<p>本月已发 {{.Quota.Issued}} 个 · {{if .Quota.Suspended}}发码已暂停{{else}}自动额度 {{.Quota.Limit}} 个{{end}}</p>
+<form method="post" class="inline-form">{{template "csrf" .CSRF}}
+{{if .Quota.Suspended}}<button class="btn btn-glass" name="action" value="restore">恢复发码</button>
+{{else}}<button class="btn btn-primary" name="action" value="issue">手动发码</button>
+<button class="btn btn-glass danger" name="action" value="suspend">暂停发码并撤销未用码</button>{{end}}
+</form>
+<p class="hint">手动发码可跳过观看门槛，每月合计最多 5 个。恢复权限后，已撤销的码仍然失效。</p>
+{{end}}
+</section>
+<div class="table-wrap"><table class="table"><thead><tr><th>编号</th><th>邀请人</th><th>受邀人</th><th>状态</th><th>发信次数</th><th>到期</th><th>处理</th></tr></thead><tbody>
+{{range .Codes}}<tr><td>{{.ID}}</td><td>{{if .Owner}}<a href="/admin/users/{{.Owner}}/invitations">#{{.Owner}} {{.OwnerName}}</a>{{else}}初始化{{end}}</td>
+<td>{{if .Guest}}<a href="/admin/users/{{.Guest}}/invitations">#{{.Guest}} {{.GuestName}}</a>{{else}}—{{end}}</td>
+<td>{{.Status}}</td><td>{{.Sends}}</td><td>{{date .Expires}}</td><td>
+{{if and .Guest (ne .OwnerName "已注销")}}<form method="post" action="/admin/users/{{.Guest}}/invitations" data-confirm="确认受邀人违规？将暂停直接邀请人发码并撤销其所有未用码。">{{template "csrf" $.CSRF}}<button class="link danger" name="action" value="confirm">确认违规</button></form>{{end}}
+</td></tr>{{else}}<tr><td colspan="7">暂无邀请记录</td></tr>{{end}}
+</tbody></table></div>{{template "admin_pager" .}}</main>{{end}}

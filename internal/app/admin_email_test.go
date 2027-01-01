@@ -18,7 +18,7 @@ func TestEmailPolicy(t *testing.T) {
 	legacy := s.client
 	const pending = "pending@example.com"
 	s.client = s.browser()
-	if r := s.form("/auth/register", url.Values{"email": {pending}}); r.status != http.StatusOK {
+	if r := s.form("/auth/register", url.Values{"invite": {s.invite()}, "email": {pending}}); r.status != http.StatusOK {
 		t.Fatal(r.status)
 	}
 	code := s.mailedCode(pending)
@@ -47,7 +47,7 @@ func TestEmailPolicy(t *testing.T) {
 	s.client = s.browser()
 	mustContain(t, s.get("/auth/register"), "data-restricted", `data-domains="example.org qq.com"`)
 	for _, email := range []string{pending, "new@sub.example.org", "new@other-example.org"} {
-		if r := s.form("/auth/register", url.Values{"email": {email}}); r.status != http.StatusBadRequest || !strings.Contains(r.body, "暂不支持") {
+		if r := s.form("/auth/register", url.Values{"invite": {s.invite()}, "email": {email}}); r.status != http.StatusBadRequest || !strings.Contains(r.body, "暂不支持") {
 			t.Fatalf("名单外地址未拒绝: %s %d", email, r.status)
 		}
 	}
@@ -77,7 +77,7 @@ func TestEmailPolicy(t *testing.T) {
 	}
 	s.client = s.browser()
 	const allowed = "allowed@example.org"
-	if r := s.form("/auth/register", url.Values{"email": {allowed}}); r.status != http.StatusOK {
+	if r := s.form("/auth/register", url.Values{"invite": {s.invite()}, "email": {allowed}}); r.status != http.StatusOK {
 		t.Fatal(r.status)
 	}
 	if r := s.form("/auth/register/verify", url.Values{"email": {allowed}, "code": {s.mailedCode(allowed)}, "password": {"password-123"}}); r.status != http.StatusSeeOther {
@@ -88,7 +88,7 @@ func TestEmailPolicy(t *testing.T) {
 		t.Fatal(r.status)
 	}
 	s.client = s.browser()
-	if r := s.form("/auth/register", url.Values{"email": {"new@example.com"}}); r.status != http.StatusOK || s.mail.Count() != 8 {
+	if r := s.form("/auth/register", url.Values{"invite": {s.invite()}, "email": {"new@example.com"}}); r.status != http.StatusOK || s.mail.Count() != 8 {
 		t.Fatal("关闭后仍有域名限制")
 	}
 }

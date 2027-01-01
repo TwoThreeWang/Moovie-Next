@@ -29,6 +29,8 @@ func (a *App) adminRoutes(r gin.IRouter) {
 	r.GET("", a.adminDashboard)
 	r.POST("/tasks", a.adminTask)
 	r.GET("/users", a.adminUsers)
+	r.GET("/users/:id/invitations", a.adminInvites)
+	r.POST("/users/:id/invitations", a.adminInvites)
 	r.GET("/email", a.adminEmail)
 	r.POST("/email", a.adminEmailSave)
 	r.POST("/users/:id/role", a.adminUserRole)

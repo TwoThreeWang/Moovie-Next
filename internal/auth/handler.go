@@ -214,20 +214,20 @@ func done(c *gin.Context, section, errCode string) {
 func (h *Handler) updateUsername(c *gin.Context) {
 	username := strings.TrimSpace(c.PostForm("username"))
 	if !usernamePattern.MatchString(username) {
-		done(c, "account", "username_invalid")
+		done(c, "profile", "username_invalid")
 		return
 	}
 	err := h.users.Update(c.Request.Context(), Current(c).ID, "username", username)
 	if errors.Is(err, ErrTaken) {
-		done(c, "account", "taken")
+		done(c, "profile", "taken")
 		return
 	}
 	if err != nil {
 		c.Error(err)
-		done(c, "account", "failed")
+		done(c, "profile", "failed")
 		return
 	}
-	done(c, "account", "")
+	done(c, "profile", "")
 }
 
 func (h *Handler) updatePassword(c *gin.Context) {
@@ -345,33 +345,43 @@ func isPictograph(r rune) bool {
 func (h *Handler) updateAvatar(c *gin.Context) {
 	avatar := strings.TrimSpace(c.PostForm("avatar"))
 	if !ValidAvatar(avatar) {
-		done(c, "account", "avatar_invalid")
+		done(c, "profile", "avatar_invalid")
 		return
 	}
 	if err := h.users.Update(c.Request.Context(), Current(c).ID, "avatar", avatar); err != nil {
 		c.Error(err)
-		done(c, "account", "failed")
+		done(c, "profile", "failed")
 		return
 	}
-	done(c, "account", "")
+	done(c, "profile", "")
 }
 
 func (h *Handler) updatePublic(c *gin.Context) {
-	if err := h.users.Update(c.Request.Context(), Current(c).ID, "is_public", c.PostForm("public") == "on"); err != nil {
-		c.Error(err)
-		done(c, "privacy", "failed")
-		return
-	}
-	done(c, "privacy", "")
+	h.savePreference(c, "privacy", "is_public", c.PostForm("public") == "on")
 }
 
 func (h *Handler) updateAdSkip(c *gin.Context) {
-	if err := h.users.Update(c.Request.Context(), Current(c).ID, "ad_skip_enabled", c.PostForm("enabled") == "on"); err != nil {
+	h.savePreference(c, "playback", "ad_skip_enabled", c.PostForm("enabled") == "on")
+}
+
+// 目录开关直接确认保存，详情表单继续使用原来的回跳地址。
+func (h *Handler) savePreference(c *gin.Context, section, column string, enabled bool) {
+	err := h.users.Update(c.Request.Context(), Current(c).ID, column, enabled)
+	if err != nil {
 		c.Error(err)
-		done(c, "playback", "failed")
+		if wantsJSON(c) {
+			Audit(c).Reason = "failed"
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "保存失败，请重试"})
+			return
+		}
+		done(c, section, "failed")
 		return
 	}
-	done(c, "playback", "")
+	if wantsJSON(c) {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	done(c, section, "")
 }
 
 // page 渲染登录、注册这类页面：不显示导航栏，专心完成一件事。

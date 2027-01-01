@@ -33,7 +33,7 @@ async function runPage(t, mode) {
   root.dataset = { purpose: ['conflict', 'bind-legacy'].includes(mode) ? 'bind' : 'login', redirect: '/me' };
   root.querySelector = (selector) => node(selector.slice(6, -1));
   node('complete').elements = Object.fromEntries(['email', 'password', 'confirm', 'discard'].map((name) => [name, new Element()]));
-  globalThis.document = { body: { dataset: { user: mode === 'bind-legacy' ? String(uid) : '' } }, querySelector: (selector) => selector === '[data-wechat]' ? root : { content: 'csrf' } };
+  globalThis.document = { querySelectorAll: () => [], body: { dataset: { user: mode === 'bind-legacy' ? String(uid) : '' } }, querySelector: (selector) => selector === '[data-wechat]' ? root : { content: 'csrf' } };
   globalThis.location = { href: 'https://moovie.test/auth/wechat', origin: 'https://moovie.test' };
   globalThis.dispatchEvent = () => {
     if (mode === 'changed-local') void idb.del('kv', 'u7:keyring');

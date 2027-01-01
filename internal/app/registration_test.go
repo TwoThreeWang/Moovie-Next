@@ -13,9 +13,10 @@ import (
 func TestRegistrationCodeLimits(t *testing.T) {
 	s := newSite(t)
 	email := "signup@example.com"
+	invite := s.invite()
 	send := func() string {
 		t.Helper()
-		if r := s.form("/auth/register", url.Values{"email": {email}}); r.status != 200 {
+		if r := s.form("/auth/register", url.Values{"invite": {invite}, "email": {email}}); r.status != 200 {
 			t.Fatalf("send: %d", r.status)
 		}
 		return s.mailedCode(email)
@@ -70,8 +71,9 @@ func TestRegistrationResendAndJSON(t *testing.T) {
 		}
 		return r
 	}
+	invite := s.invite()
 	send := func() string {
-		post("/auth/register", url.Values{"email": {email}}, 200)
+		post("/auth/register", url.Values{"invite": {invite}, "email": {email}}, 200)
 		return s.mailedCode(email)
 	}
 	first := send()
@@ -98,7 +100,7 @@ func TestRegistrationResendAndJSON(t *testing.T) {
 func TestRegistrationConcurrentVerify(t *testing.T) {
 	s := newSite(t)
 	email := "signup@example.com"
-	if r := s.form("/auth/register", url.Values{"email": {email}}); r.status != 200 {
+	if r := s.form("/auth/register", url.Values{"invite": {s.invite()}, "email": {email}}); r.status != 200 {
 		t.Fatal(r.status)
 	}
 	data := url.Values{"email": {email}, "code": {s.mailedCode(email)}, "password": {"password-123"}, "_csrf": {s.csrf(s.client)}}
@@ -131,8 +133,9 @@ func TestMailIPRisk(t *testing.T) {
 	second := s.client
 	s.client = s.browser()
 	register := func(email string) {
+		invite := s.invite()
 		t.Helper()
-		if r := s.form("/auth/register", url.Values{"email": {email}}); r.status != http.StatusOK || !strings.Contains(r.body, "完成注册") {
+		if r := s.form("/auth/register", url.Values{"invite": {invite}, "email": {email}}); r.status != http.StatusOK || !strings.Contains(r.body, "完成注册") {
 			t.Fatalf("注册响应: %d", r.status)
 		}
 	}

@@ -1,14 +1,47 @@
-{{define "content"}}<main class="settings">
+{{define "settings-back"}}<a class="settings-return" href="#settings-list"><svg class="i" aria-hidden="true"><use href="#i-chev-l"/></svg>返回设置</a>
+{{template "flash" .}}{{end}}
+{{define "settings-arrow"}}<svg class="i" aria-hidden="true"><use href="#i-chev-r"/></svg>{{end}}
+{{define "content"}}<main class="settings settings-page">
 <header class="page-head"><h1 class="page-title">设置</h1></header>
+<div class="settings-layout">
+<nav id="settings-list" aria-label="设置目录">
 {{template "flash" .}}
-{{if .Welcome}}<section class="card-panel welcome"><h2>欢迎！先设置播放源</h2>
-<p>本站只提供作品资料和一个通用播放器，不提供任何视频。想要播放，需要在下面填写你自己的订阅地址。不填也可以正常使用想看、看过、片单等功能。</p></section>{{end}}
+<a class="settings-row settings-profile" href="#profile"><span class="avatar avatar-emoji">{{.User.Avatar}}</span><b>{{.User.Username}}</b><span class="dim">个人资料</span>{{template "settings-arrow"}}</a>
+<h2>播放与设备</h2>
+<div class="settings-group">
+<a class="settings-row" href="#sources">播放源<span class="dim" id="settings-source-count">{{if .LegacyAccountData}}需要同步{{else if .HasSubscription}}已配置{{else}}未配置{{end}}</span>{{template "settings-arrow"}}</a>
+<form class="settings-row" action="/settings/ad-skip" method="post" data-setting-switch>{{template "csrf" .CSRF}}
+<a href="#playback">自动跳过广告</a><label class="switch"><input role="switch" aria-label="自动跳过广告" type="checkbox" name="enabled"{{if .User.AdSkipEnabled}} checked{{end}}></label><button class="link">保存</button></form>
+<a class="settings-row" href="#tv">电视<span class="dim">{{if .TVDevices}}已连接 {{len .TVDevices}} 台{{else}}未连接{{end}}</span>{{template "settings-arrow"}}</a>
+</div>
+<h2>同步与插件</h2>
+<div class="settings-group">
+<a class="settings-row" href="#douban">豆瓣同步<span class="dim">{{if .User.DoubanUserID}}已绑定{{else}}未绑定{{end}}</span>{{template "settings-arrow"}}</a>
+<a class="settings-row" href="#extension">浏览器插件<span class="dim">{{if .ExtConnected}}已连接 {{.ExtConnected}} 个浏览器{{else}}未连接{{end}}</span>{{template "settings-arrow"}}</a>
+</div>
+<h2>账号与隐私</h2>
+<div class="settings-group">
+<a class="settings-row" href="#account">登录与安全<span class="dim">{{if .User.Email}}邮箱{{if .User.OpenID}} · {{end}}{{end}}{{if .User.OpenID}}微信{{end}}{{if or .User.Email .User.OpenID}}已绑定{{else}}未绑定{{end}}</span>{{template "settings-arrow"}}</a>
+<form class="settings-row" action="/settings/public" method="post" data-setting-switch>{{template "csrf" .CSRF}}
+<a href="#privacy">公开观影主页</a><label class="switch"><input role="switch" aria-label="公开观影主页" type="checkbox" name="public"{{if .User.IsPublic}} checked{{end}}></label><button class="link">保存</button></form>
+<a class="settings-row" href="/settings/invitations">我的邀请码<span class="dim">{{if .InviteSuspended}}已暂停{{else}}本月还可发 {{.InviteAvailable}} 个{{end}}</span>{{template "settings-arrow"}}</a>
+</div>
+<h2>数据与帮助</h2>
+<div class="settings-group">
+<a class="settings-row" href="#data">数据导出{{template "settings-arrow"}}</a>
+<a class="settings-row" href="#homescreen">添加到手机桌面{{template "settings-arrow"}}</a>
+</div>
+<a class="settings-row settings-danger" href="#danger">注销账号{{template "settings-arrow"}}</a>
+</nav>
+<div class="settings-panels">
 
-<section class="card-panel" id="sources">
+<section class="card-panel settings-panel" id="sources">
+{{template "settings-back" .}}
 <h2>播放源</h2>
-<p class="hint">订阅地址指向一个由你自己维护的 JSON 文件，里面列出你的播放源。网页和电视由服务器统一读取订阅、转发播放源查询，视频由播放器直接加载。</p>
-<p class="hint">在网页或电视登录同一个账号，订阅地址会自动同步。订阅地址保存为账号的私有配置。</p>
-<p class="hint">点击保存后，收到账号保存确认才会生效。上传失败时会保留原配置。</p>
+{{if .Welcome}}<div class="welcome"><h3>欢迎！先设置播放源</h3>
+<p>本站只提供作品资料和一个通用播放器，不提供任何视频。想要播放，需要在下面填写你自己的订阅地址。不填也可以正常使用想看、看过、片单等功能。</p></div>{{end}}
+
+
 {{if .LegacyAccountData}}<form method="post" class="form" id="account-recovery-form"><p class="hint">如果网页可以播放，但电视提示没有设置播放源，请输入账号密码，修复播放源同步。修复时也会同步原来的私人观看记录。</p>
 <label>原账号密码<input type="password" name="password" autocomplete="current-password" required></label>
 <div class="form-actions"><button class="btn btn-glass">修复播放源同步</button></div><p class="hint" id="account-recovery-status" role="status"></p></form>{{end}}
@@ -18,7 +51,11 @@
 <p class="hint" id="sub-status"></p>
 <ul class="src-table" id="src-table"></ul>
 <button type="button" class="episodes-toggle src-toggle" id="src-more" hidden></button>
-<details><summary>订阅文件的格式</summary>
+<details><summary>查看说明与订阅文件格式</summary>
+<p class="hint">订阅地址指向一个由你自己维护的 JSON 文件，里面列出你的播放源。网页和电视由服务器统一读取订阅、转发播放源查询，视频由播放器直接加载。</p>
+<p class="hint">在网页或电视登录同一个账号，订阅地址会自动同步。订阅地址保存为账号的私有配置。</p>
+<p class="hint">点击保存后，收到账号保存确认才会生效。上传失败时会保留原配置。</p>
+
 <pre>{
   "version": 1,
   "sources": [
@@ -34,13 +71,15 @@
 </section>
 
 
-<section class="card-panel" id="homescreen">
+<section class="card-panel settings-panel" id="homescreen">
+{{template "settings-back" .}}
 <h2>添加到手机桌面</h2>
 <p class="hint">像 App 一样从桌面打开：全屏、启动更快。</p>
 <div class="form-actions"><a class="btn btn-glass" href="/install">查看教程</a></div>
 </section>
 
-<section class="card-panel" id="playback">
+<section class="card-panel settings-panel" id="playback">
+{{template "settings-back" .}}
 <h2>播放</h2>
 <form class="form" method="post" action="/settings/ad-skip"><input type="hidden" name="_csrf" value="{{.CSRF}}">
 <label class="switch"><input type="checkbox" name="enabled"{{if .User.AdSkipEnabled}} checked{{end}}><span>自动跳过已确认的片中广告</span></label>
@@ -48,7 +87,8 @@
 <div class="form-actions"><button class="btn btn-primary">保存</button></div></form>
 </section>
 
-<section class="card-panel" id="douban">
+<section class="card-panel settings-panel" id="douban">
+{{template "settings-back" .}}
 <h2>豆瓣同步</h2>
 {{if .ExtConnected}}<p class="hint">已连接<a href="/extension">浏览器插件</a>：同步在你自己的浏览器里完成，不受服务器那边豆瓣限流的影响，标记不公开的账号也能同步。插件每天自动同步一次，也可以在插件弹窗里点「立即同步」。</p>
 {{else}}<div class="notice ext-notice"><p><b>推荐安装浏览器插件来同步。</b>不装插件时由服务器替你去豆瓣读取，豆瓣经常限流，同步可能不及时，甚至失败；标记不公开的账号也只能用插件同步。</p><p><a class="btn btn-primary" href="/extension">安装插件</a> <span class="hint" data-ext-installed hidden>检测到这个浏览器已经装了插件，打开插件连接一下账号就行。</span></p></div>
@@ -61,13 +101,19 @@
 <div class="form-actions"><button class="btn btn-primary">绑定</button></div></form>{{end}}
 </section>
 
-{{if .ExtConnected}}<section class="card-panel" id="extension">
+<section class="card-panel settings-panel" id="extension">
+{{template "settings-back" .}}
 <h2>浏览器插件</h2>
+{{if .ExtConnected}}
 <p>有 {{.ExtConnected}} 个浏览器连着插件{{with .ExtLastUsed}}，最近一次使用是{{timeago .}}{{end}}。不再用的电脑上，可以在这里全部断开。</p>
 <form class="form" method="post" action="/settings/extension/revoke"><input type="hidden" name="_csrf" value="{{.CSRF}}"><div class="form-actions"><button class="btn btn-glass danger">断开全部插件</button><a class="btn btn-glass" href="/extension">插件说明</a></div></form>
+{{else}}<p>连接插件后，可在浏览器里同步豆瓣标记。</p>
+<p class="hint" data-ext-installed hidden>已安装插件，请打开插件连接账号。</p>
+<a class="btn btn-primary" href="/extension">安装插件与连接教程</a>{{end}}
 </section>
 
-{{end}}<section class="card-panel" id="tv">
+<section class="card-panel settings-panel" id="tv">
+{{template "settings-back" .}}
 <h2>电视</h2>
 {{if .TVDevices}}<p>登录着的电视：</p>
 <ul class="doc-list">{{range .TVDevices}}<li>{{or .Name "未命名的电视"}}，最近一次使用是{{timeago .LastUsed}}</li>{{end}}</ul>
@@ -76,54 +122,65 @@
 <div class="form-actions"><a class="btn btn-primary" href="/tv">连接电视</a><a class="btn btn-glass" href="/tv/app">电视版说明</a></div>{{end}}
 </section>
 
-<section class="card-panel" id="account">
-<h2>账号</h2>
-{{if .WechatNotice}}<p class="wechat-success" role="status"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>{{.WechatNotice}}</p>{{end}}
+<section class="card-panel settings-panel" id="profile">
+{{template "settings-back" .}}
+<h2>个人资料</h2>
 <form class="form" method="post" action="/settings/avatar"><input type="hidden" name="_csrf" value="{{.CSRF}}">
 <fieldset class="avatars"><legend>头像</legend>{{range .Avatars}}<label><input type="radio" name="avatar" value="{{.}}"{{if eq $.User.Avatar .}} checked{{end}}><span class="avatar avatar-emoji">{{.}}</span></label>{{end}}<label class="avatar-custom"><input type="radio" name="avatar" value="{{.CustomAvatar}}" id="avatar-custom-radio"{{if .CustomAvatar}} checked{{end}}><input class="avatar avatar-emoji" id="avatar-custom" value="{{.CustomAvatar}}" placeholder="+" maxlength="16" autocomplete="off" aria-label="自定义头像：输入一个 emoji"></label></fieldset>
 <p class="hint">最后一格可以输入任意一个 emoji。</p>
 <div class="form-actions"><button class="btn btn-glass">更换头像</button></div></form>
 <form class="form" method="post" action="/settings/username"><input type="hidden" name="_csrf" value="{{.CSRF}}">
 <label>用户名<input name="username" value="{{.User.Username}}" minlength="2" maxlength="20" required></label><div class="form-actions"><button class="btn btn-glass">修改用户名</button></div></form>
-{{if .Wechat}}<div class="form"><h3>微信账号 {{if .User.OpenID}}<span class="hint">已绑定</span>{{end}}</h3>
+</section>
+
+<section class="card-panel settings-panel" id="account">
+{{template "settings-back" .}}
+<h2>登录与安全</h2>
+{{if .WechatNotice}}<p class="wechat-success" role="status"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>{{.WechatNotice}}</p>{{end}}
+{{if .Wechat}}<details name="login-settings"><summary>微信账号 <span class="hint">{{if .User.OpenID}}已绑定{{else}}未绑定{{end}}</span></summary>
 {{if .User.OpenID}}<p class="hint">可以使用微信登录当前账号。</p>{{if .User.Email}}<form class="form" method="post" action="/settings/wechat/unbind" data-wechat-unbind><input type="hidden" name="_csrf" value="{{.CSRF}}"><label>确认账号密码<input name="password" type="password" autocomplete="current-password" required></label><div class="form-actions"><button class="btn btn-glass">解除微信绑定</button></div><p class="hint" data-wechat-unbind-error role="alert"></p></form>{{else}}<p class="hint">补充并验证邮箱后，可以解除微信绑定。</p>{{end}}
-{{else}}<p class="hint">绑定微信后，即可通过微信快速登录当前账号。</p><div class="form-actions"><a class="btn btn-glass" href="/auth/wechat?purpose=bind">绑定微信</a></div>{{end}}</div>{{end}}
-<div class="form">
-{{if .User.Email}}<p class="hint">当前邮箱 <b>{{.User.Email}}</b></p>{{end}}
+{{else}}<p class="hint">绑定微信后，即可通过微信快速登录当前账号。</p><div class="form-actions"><a class="btn btn-glass" href="/auth/wechat?purpose=bind">绑定微信</a></div>{{end}}</details>{{end}}
 {{with .EmailFeedback}}{{template "flash" .}}{{end}}
-<details class="email-edit"{{if or .EmailFeedback.Error (not .User.Email)}} open{{end}}>
+<details name="login-settings" class="email-edit"{{if or .EmailFeedback.Error (not .User.Email)}} open{{end}}>
 <summary>{{if .User.Email}}修改邮箱{{else}}绑定邮箱{{end}}</summary>
+{{if .User.Email}}<p class="hint">当前邮箱 <b>{{.User.Email}}</b></p>{{end}}
 <form class="form" method="post" action="/settings/email"><input type="hidden" name="_csrf" value="{{.CSRF}}">
 <div class="email-field"{{if .EmailPolicy.Enabled}} data-restricted{{end}}><label>新邮箱<input type="email" name="email" autocomplete="email" inputmode="email" required></label>{{template "email_options" .EmailPolicy}}</div><p class="hint">会给新邮箱发一封确认邮件，点开链接后才生效。</p><div class="form-actions"><button class="btn btn-glass">发送确认邮件</button></div></form>
-</details></div>
+</details>
+<details name="login-settings"{{if .PasswordError}} open{{end}}><summary>修改密码</summary>
 <form class="form" method="post" action="/settings/password"><input type="hidden" name="_csrf" value="{{.CSRF}}">
 <label>当前密码<input type="password" name="current" autocomplete="current-password" required><small>忘了可以<a href="/auth/forgot?email={{.User.Email}}">重置</a>。</small></label>
 <label>新密码<input type="password" name="password" minlength="8" autocomplete="new-password" required></label>
 <p class="hint">修改密码后，其他设备需要重新登录。</p>
-<div class="form-actions"><button class="btn btn-glass">修改密码</button></div></form>
+<div class="form-actions"><button class="btn btn-glass">修改密码</button></div></form></details>
 </section>
 
-<section class="card-panel" id="privacy">
+<section class="card-panel settings-panel" id="privacy">
+{{template "settings-back" .}}
 <h2>隐私</h2>
 <form class="form" method="post" action="/settings/public"><input type="hidden" name="_csrf" value="{{.CSRF}}">
 <label class="switch"><input type="checkbox" name="public"{{if .User.IsPublic}} checked{{end}}><span>公开我的观影主页</span></label>
-<p class="hint">通过审核的片单会展示在你的主页。观影记录和报告仍由上方的设置控制。</p>
+<p class="hint">通过审核的片单会展示在你的主页。观影记录和报告的公开范围由此开关控制。</p>
 <p class="hint">公开后，其他登录用户可以看到你的想看、看过和月度报告。短评始终对登录用户可见。</p>
 <div class="form-actions"><button class="btn btn-primary">保存</button></div></form>
 </section>
-<section class="card-panel" id="data">
+<section class="card-panel settings-panel" id="data">
+{{template "settings-back" .}}
 <h2>我的数据</h2>
 <p class="hint">导出你在本站的所有数据：账号信息、想看和看过、评分、短评、回复、播放进度、弹幕、关注、反馈。未收录作品的观看记录和订阅配置也会随账号数据一起导出。想看和看过也可以单独导出成 CSV，用 Excel 就能打开。</p>
 <div class="form-actions"><a class="btn btn-glass" href="/settings/export.json" data-export download>导出全部（JSON）</a><a class="btn btn-glass" href="/settings/export.csv" download>导出想看和看过（CSV）</a></div>
 </section>
 
-<section class="card-panel danger-zone" id="danger">
+<section class="card-panel settings-panel danger-zone" id="danger">
+{{template "settings-back" .}}
 <h2>注销账号</h2>
-<p class="hint">注销后，账号和它的所有数据（想看、看过、评分、短评、回复、播放进度、私人观看记录、弹幕、关注、通知）都会立即删除，<b>无法恢复</b>。反馈记录会保留，但不再和你关联。建议先导出数据。</p>
+<p class="hint">注销后，账号和个人数据（想看、看过、评分、短评、回复、播放进度、私人观看记录、弹幕、关注、通知）都会立即删除，<b>无法恢复</b>。邀请关系会保留用于追查滥用。反馈记录会保留，但不再和你关联。建议先导出数据。</p>
 <form class="form" method="post" action="/settings/delete-account" data-confirm="确定注销账号？所有数据会立即删除，无法恢复。"><input type="hidden" name="_csrf" value="{{.CSRF}}">
 <label>当前密码<input type="password" name="password" autocomplete="current-password" required></label>
 <label>输入“注销”两个字确认<input name="confirm" autocomplete="off" required pattern="注销"></label>
 <div class="form-actions"><button class="btn btn-glass danger">注销账号</button></div></form>
 </section>
+</div>
+</div>
 {{template "footer" .}}
 </main>{{end}}

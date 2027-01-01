@@ -1,0 +1,23 @@
+{{define "content"}}<main class="settings">
+<header class="page-head"><h1 class="page-title">我的邀请码</h1><a href="/settings">返回设置</a></header>
+<section class="card-panel">
+{{if .Error}}<p class="flash error" role="alert">{{.Error}}</p>{{end}}
+{{if .NewCode}}<label>请复制邀请码，离开页面后无法再次查看<input class="copy-field" readonly value="{{.NewCode}}"></label>{{end}}
+{{with .Quota}}
+<p>本月已发 {{.Issued}} 个，{{if .Suspended}}发码权限已暂停{{else}}还可发 {{$.Available}} 个{{end}}。</p>
+<p>注册 {{.Age}} 天 · 最近 30 天观看 {{.Days}} 个活跃日，累计 {{.Seconds}} 秒</p>
+{{end}}
+<form method="post">{{template "csrf" .CSRF}}<button class="btn btn-primary" {{if not .Available}}disabled{{end}}>生成邀请码</button></form>
+<p class="hint">每个码限一个邮箱，7 天内可注册一次，最多发送 3 封验证码邮件。撤销或过期仍占用本月额度。受邀人违规时，你的发码权限可能被暂停。</p>
+<details><summary>如何获得额度</summary>
+<p>按北京时间统计网页播放时长，每天满 20 分钟算一个活跃日。以下条件需同时满足，按最高一档计算每月总额度。</p>
+<p>注册满 7 天，最近 30 天观看 3 天、累计 3 小时，可发 1 个。</p>
+<p>注册满 14 天，观看 5 天、累计 6 小时，可发 3 个。</p>
+<p>注册满 30 天，观看 8 天、累计 12 小时，可发 5 个。</p>
+</details>
+</section>
+<section class="card-panel"><h2>发码记录</h2>
+{{range .Codes}}<p>第 {{.ID}} 号 · {{.Status}} · 发信 {{.Sends}} 次 · {{date .Expires}} 到期 {{if .Guest}}· {{.GuestName}}{{end}}</p>
+{{if or (eq .Status "未使用") (eq .Status "已绑定")}}<form method="post" action="/settings/invitations/{{.ID}}/revoke" data-confirm="撤销后无法恢复，仍占用本月额度。">{{template "csrf" $.CSRF}}<button class="link danger">撤销</button></form>{{end}}
+{{else}}<p class="hint">暂无记录</p>{{end}}
+</section></main>{{end}}

@@ -147,6 +147,8 @@ type exportData struct {
 	Collections         json.RawMessage  `json:"collections"`
 	CollectionFavorites json.RawMessage  `json:"collection_favorites"`
 	PrivateHistory      json.RawMessage  `json:"private_history"`
+	Invitations         json.RawMessage  `json:"invitations"`
+	InvitationWatch     json.RawMessage  `json:"invitation_watch"`
 	Subscription        *string          `json:"subscription_url"`
 	Note                string           `json:"private_history_note,omitempty"`
 }
@@ -158,6 +160,14 @@ func (a *App) collectExport(ctx context.Context, user *auth.User) (*exportData, 
 		Following: []string{}, Feedback: []exportFeedback{},
 		PrivateHistory: json.RawMessage("[]")}
 	if err := a.Pool.QueryRow(ctx, `SELECT subscription_url, COALESCE((SELECT jsonb_agg(data || jsonb_build_object('episode',data->'ep','position_seconds',data->'pos','duration_seconds',data->'dur','completed',COALESCE(data->'done','false'::jsonb),'watched_at',CASE WHEN (data->>'at')::bigint BETWEEN 0 AND 253402300799999 THEN to_timestamp((data->>'at')::bigint / 1000.0) END) ORDER BY server_version DESC) FROM account_history WHERE user_id=$1 AND data IS NOT NULL),'[]'::jsonb) FROM users WHERE id=$1`, user.ID).Scan(&data.Subscription, &data.PrivateHistory); err != nil {
+		return nil, err
+	}
+	if err := a.Pool.QueryRow(ctx, `SELECT
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('id',id,'inviter_id',inviter_id,'invitee_id',invitee_id,
+ 'created_at',created_at,'expires_at',expires_at,'used_at',used_at,'revoked_at',revoked_at,'sends',sends) ORDER BY id)
+ FROM invitations WHERE inviter_id=$1 OR invitee_id=$1),'[]'::jsonb),
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('day',day,'seconds',seconds) ORDER BY day)
+ FROM invitation_watch WHERE user_id=$1),'[]'::jsonb)`, user.ID).Scan(&data.Invitations, &data.InvitationWatch); err != nil {
 		return nil, err
 	}
 	if data.Subscription == nil {

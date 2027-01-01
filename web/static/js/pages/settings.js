@@ -41,6 +41,8 @@ toggle?.addEventListener('click', () => {
 
 async function render() {
   const subscription = await sources.getSubscription();
+  const count = $('settings-source-count');
+  if (count && subscription) count.textContent = '已配置 ' + subscription.sources.length + ' 个源';
   table.replaceChildren();
   if (toggle) toggle.hidden = true;
   if (!subscription) {
@@ -138,6 +140,7 @@ $('sub-clear').addEventListener('click', async () => {
     await saveAccountSubscription('');
     $('account-sync-error')?.remove();
     input.value = '';
+    if ($('settings-source-count')) $('settings-source-count').textContent = '未配置';
     await render();
     toast('账号订阅已清除');
   } catch (error) { failure(error); }
@@ -268,3 +271,43 @@ document.querySelector('[data-wechat-unbind]')?.addEventListener('submit', async
     error.textContent = result.error || '解除绑定失败，请重试。';
   } catch { error.textContent = '网络连接失败，请重试。'; }
 });
+
+
+// 目录和详情共用同一份状态。保留普通表单提交，脚本可用时直接保存。
+for (const quick of document.querySelectorAll('[data-setting-switch]')) {
+  const control = quick.querySelector('input[type="checkbox"]');
+  const detail = document.querySelector('form.form[action="' + quick.getAttribute('action') + '"] input[type="checkbox"]');
+  quick.querySelector('button').hidden = true;
+  control.addEventListener('change', async () => {
+    const checked = control.checked;
+    const data = new FormData(quick);
+    control.disabled = true;
+    try {
+      const response = await fetch(quick.action, { method: 'POST', body: data, headers: { Accept: 'application/json' } });
+      if (response.status !== 204) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.error || '保存失败，请重新登录或稍后重试');
+      }
+      detail.checked = checked;
+      toast('已保存');
+    } catch (error) {
+      control.checked = !checked;
+      toast(error.message || '保存失败，请稍后重试');
+    } finally {
+      control.disabled = false;
+    }
+  });
+}
+
+const directory = $('settings-list');
+if (directory) {
+  const links = directory.querySelectorAll('a[href^="#"]');
+  const updateSelection = () => {
+    for (const link of links) {
+      if (link.hash === location.hash) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    }
+  };
+  updateSelection();
+  window.addEventListener('hashchange', updateSelection);
+}

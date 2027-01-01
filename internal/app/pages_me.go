@@ -295,8 +295,16 @@ func (a *App) settingsPage(c *gin.Context) {
 			return
 		}
 		data["LegacyAccountData"] = subscription == nil
+		data["HasSubscription"] = subscription != nil && *subscription != ""
+		quota, err := loadQuota(c.Request.Context(), a.Pool, user.ID)
+		if err != nil {
+			a.fail(c, err)
+			return
+		}
+		data["InviteAvailable"], data["InviteSuspended"] = quota.available(), quota.Suspended
 	}
 	if message, ok := settingsMessages[c.Query("error")]; ok {
+		data["PasswordError"] = strings.HasPrefix(c.Query("error"), "password_") || c.Query("error") == "keyring_required"
 		if strings.HasPrefix(c.Query("error"), "email_") {
 			data["EmailFeedback"] = gin.H{"Error": message}
 		} else {

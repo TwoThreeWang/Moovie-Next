@@ -7,6 +7,7 @@
 <p class="hint">验证码已发送至 <b>{{.Email}}</b>，10 分钟内有效。<a href="/auth/register?redirect={{.Redirect}}">修改邮箱</a></p>
 {{if .Error}}<p class="flash error" role="alert">{{.Error}}</p>{{end}}
 <input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="redirect" value="{{.Redirect}}">
+<input type="hidden" name="invite" value="{{.Invite}}">
 <input type="hidden" name="email" autocomplete="username" value="{{.Email}}">
 <label>邮箱验证码<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="6 位数字" required autofocus></label>
 <div class="password-label"><label for="new-password">设置登录密码</label><button type="button" class="link" data-reveal aria-controls="new-password">显示密码</button></div>
@@ -22,6 +23,7 @@
 <input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="redirect" value="{{.Redirect}}">
 <label class="hp" aria-hidden="true">请留空<input type="text" name="hp_trap" value="" tabindex="-1" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></label>
 {{if .Verify}}
+<input type="hidden" name="invite" value="{{.Invite}}">
 <input type="hidden" name="email" value="{{.Email}}">
 <span class="hint" role="status">没收到？请检查垃圾邮件文件夹。</span>
 <button class="link" disabled>重新发送验证码</button>
@@ -29,6 +31,7 @@
 <h1>加入{{.Site}}</h1>{{if .Wechat}}<a class="btn btn-glass" href="/auth/wechat?redirect={{.Redirect}}">微信快速注册</a>{{end}}
 <p class="hint">收藏喜欢的影视，跨设备同步观看记录。</p>
 {{if .Error}}<p class="flash error" role="alert">{{.Error}}{{if .Exists}}，可以<a href="/auth/login?email={{.Email}}&amp;redirect={{.Redirect}}">直接登录</a>，或<a href="/auth/forgot?email={{.Email}}">找回密码</a>。{{end}}</p>{{end}}
+<label>邀请码<input name="invite" value="{{.Invite}}" required autocomplete="off" spellcheck="false" maxlength="32" placeholder="向已注册的朋友索取"><small>每个码限一个邮箱，7 天内有效，最多发送 3 封验证码邮件。</small></label>
 <div class="email-field"{{if .EmailPolicy.Enabled}} data-restricted{{end}}><label>邮箱<input type="email" name="email" value="{{.Email}}" autocomplete="email" inputmode="email" required autofocus><small>下一步输入邮箱验证码并设置密码。</small></label>{{template "email_options" .EmailPolicy}}</div>
 <button class="btn btn-primary">获取验证码</button>
 <p class="hint">已有账号？<a href="/auth/login?redirect={{.Redirect}}">登录</a></p>

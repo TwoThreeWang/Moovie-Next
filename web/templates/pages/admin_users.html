@@ -11,7 +11,7 @@
 <select name="days"><option value="1">1 天</option><option value="7" selected>7 天</option><option value="30">30 天</option><option value="0">永久</option></select>
 <input name="reason" maxlength="100" placeholder="原因（会告诉对方）">
 <button class="btn btn-glass">确定</button></form></details>{{end}}</td>
-<td><form method="post" action="/admin/users/{{.ID}}/reset-link" class="inline-form" hx-post="/admin/users/{{.ID}}/reset-link" hx-target="#reset-box" hx-swap="innerHTML">{{template "csrf" $.CSRF}}<button class="link">重置链接</button></form>
+<td><a class="link" href="/admin/users/{{.ID}}/invitations">邀请关系</a> <form method="post" action="/admin/users/{{.ID}}/reset-link" class="inline-form" hx-post="/admin/users/{{.ID}}/reset-link" hx-target="#reset-box" hx-swap="innerHTML">{{template "csrf" $.CSRF}}<button class="link">重置链接</button></form>
 <form method="post" action="/admin/users/{{.ID}}/delete" class="inline-form" data-confirm="删除用户 {{.Username}}？这个用户的所有数据都会被删除，无法恢复。">{{template "csrf" $.CSRF}}<button class="link danger">删除</button></form></td></tr>
 {{else}}<tr><td colspan="7" class="empty">没有用户</td></tr>{{end}}</tbody></table></div>
 {{template "admin_pager" .}}</main>{{end}}

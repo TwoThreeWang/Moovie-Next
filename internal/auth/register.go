@@ -26,12 +26,13 @@ func (h *Handler) registerSubmit(c *gin.Context) {
 	email := normalizeEmail(c.PostForm("email"))
 	Audit(c).EmailHash = mail.Fingerprint(email)
 	redirect := registrationRedirect(c.PostForm("redirect"))
+	invite := strings.ToUpper(strings.TrimSpace(c.PostForm("invite")))
 	fail := func(status int, message string) {
 		if wantsJSON(c) {
 			c.JSON(status, gin.H{"error": message, "pow": h.challenge("register")})
 			return
 		}
-		h.page(c, status, "register.html", gin.H{"Title": "注册", "Email": email, "Redirect": redirect, "Error": message, "Exists": status == http.StatusConflict,
+		h.page(c, status, "register.html", gin.H{"Title": "注册", "Email": email, "Redirect": redirect, "Error": message, "Invite": invite, "Exists": status == http.StatusConflict,
 			"PoW": h.challenge("register"), "Scripts": []string{"pages/auth.js"}})
 	}
 	if c.PostForm("hp_trap") != "" || !h.human(c, "register") {
@@ -59,16 +60,34 @@ func (h *Handler) registerSubmit(c *gin.Context) {
 		fail(http.StatusInternalServerError, "暂时无法注册，请稍后再试")
 		return
 	}
+	if err := checkInvitation(ctx, h.users.db, invite, email); err != nil {
+		if errors.Is(err, errInvitation) || errors.Is(err, errInvitationLimit) {
+			Audit(c).Reason = "invalid_invitation"
+			fail(http.StatusBadRequest, err.Error())
+		} else {
+			c.Error(err)
+			fail(http.StatusServiceUnavailable, "暂时无法验证邀请码，请稍后再试")
+		}
+		return
+	}
+	var invitationID int64
 	code := randomDigits(6)
-	err := h.Mail.Send(ctx, mail.Message{To: email, Kind: "register", Subject: h.SiteName + "注册验证码", Title: "欢迎加入" + h.SiteName,
+	err := h.Mail.Send(ctx, mail.Message{To: email, Kind: "register", Reserve: func(ctx context.Context, tx pgx.Tx) error {
+		return reserveInvitation(ctx, tx, invite, email, &invitationID)
+	}, Subject: h.SiteName + "注册验证码", Title: "欢迎加入" + h.SiteName,
 		Text: "注册验证码：" + code + "\n\n验证码 10 分钟内有效，请勿告诉他人。", Note: "如果不是你本人注册，请忽略这封邮件。"})
+	Audit(c).ObjectID = invitationID
+	if errors.Is(err, errInvitation) {
+		fail(http.StatusBadRequest, err.Error())
+		return
+	}
 	if errors.Is(err, mail.ErrSuppressed) {
 		Audit(c).Reason = "mail_suppressed"
 	}
 	if err != nil && !errors.Is(err, mail.ErrSuppressed) {
 		if errors.Is(err, mail.ErrTooSoon) && !wantsJSON(c) {
 			var active bool
-			if h.users.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM registration_codes WHERE recipient=$1 AND expires_at>now() AND attempts_left>0)`, mail.Fingerprint(email)).Scan(&active) == nil && active {
+			if h.users.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM registration_codes WHERE recipient=$1 AND expires_at>now() AND attempts_left>0 AND invitation_id=(SELECT id FROM invitations WHERE code_hash=$2))`, mail.Fingerprint(email), AuditRef(invite)).Scan(&active) == nil && active {
 				Audit(c).Reason = "already_sent"
 				h.codePage(c, http.StatusOK, email, redirect, "请使用刚才收到的验证码。")
 				return
@@ -87,9 +106,9 @@ func (h *Handler) registerSubmit(c *gin.Context) {
 		// 发信失败时保留上一个验证码，成功重发才替换。
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_, err = h.users.db.Exec(saveCtx, `INSERT INTO registration_codes(recipient,digest,expires_at)
- VALUES($1,$2,now()+interval '10 minutes') ON CONFLICT(recipient) DO UPDATE
- SET digest=excluded.digest,expires_at=excluded.expires_at,attempts_left=DEFAULT`, mail.Fingerprint(email), h.sign("register", email, code))
+		_, err = h.users.db.Exec(saveCtx, `INSERT INTO registration_codes(recipient,digest,expires_at,invitation_id)
+ VALUES($1,$2,now()+interval '10 minutes',$3) ON CONFLICT(recipient) DO UPDATE
+ SET invitation_id=excluded.invitation_id,digest=excluded.digest,expires_at=excluded.expires_at,attempts_left=DEFAULT`, mail.Fingerprint(email), h.sign("register", email, code), invitationID)
 		if err != nil {
 			c.Error(err)
 			fail(http.StatusInternalServerError, "验证码保存失败，请稍后重新获取")
@@ -104,11 +123,12 @@ func (h *Handler) registerSubmit(c *gin.Context) {
 }
 
 func (h *Handler) codePage(c *gin.Context, status int, email, redirect, message string) {
-	h.page(c, status, "register.html", gin.H{"Title": "完成注册", "Verify": true, "Email": email, "Redirect": redirect, "Error": message,
+	h.page(c, status, "register.html", gin.H{"Title": "完成注册", "Verify": true, "Invite": c.PostForm("invite"), "Email": email, "Redirect": redirect, "Error": message,
 		"PoW": h.challenge("register"), "Scripts": []string{"pages/auth.js"}})
 }
 
 var errCode = errors.New("验证码已过期或失效，请重新获取")
+var errLegacyCode = errors.New("注册规则已更新，请返回注册页填写邀请码并重新获取验证码")
 var errWrongCode = errors.New("验证码不正确，请检查最新邮件")
 
 // 锁住同一邮箱的验证记录。错误扣次数，正确时建号和消费验证码一起提交。
@@ -123,16 +143,23 @@ func (h *Handler) verifyRegistration(ctx context.Context, email, code, password 
 		return nil, errors.New("数据库不支持事务")
 	}
 	err := pgx.BeginFunc(ctx, beginner, func(tx pgx.Tx) error {
-		var matches bool
-		err := tx.QueryRow(ctx, `SELECT digest=$2 FROM registration_codes WHERE recipient=$1 AND expires_at>now() AND attempts_left>0 FOR UPDATE`, recipient, h.sign("register", email, code)).Scan(&matches)
+		var matches, legacy bool
+		err := tx.QueryRow(ctx, `SELECT digest=$2, invitation_id IS NULL FROM registration_codes WHERE recipient=$1 AND expires_at>now() AND attempts_left>0 FOR UPDATE`, recipient, h.sign("register", email, code)).Scan(&matches, &legacy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errCode
 		}
 		if err != nil {
 			return err
 		}
+		if legacy {
+			return errLegacyCode
+		}
 		if !matches {
 			err = tx.QueryRow(ctx, `UPDATE registration_codes SET attempts_left=attempts_left-1 WHERE recipient=$1 RETURNING attempts_left`, recipient).Scan(&remaining)
+			return err
+		}
+		invitationID, err := lockInvitation(ctx, tx, recipient)
+		if err != nil {
 			return err
 		}
 		store := NewStore(tx)
@@ -145,6 +172,9 @@ func (h *Handler) verifyRegistration(ctx context.Context, email, code, password 
 		}
 		user, err = store.createAccount(ctx, email, string(hash))
 		if err != nil {
+			return err
+		}
+		if err := consumeInvitation(ctx, tx, invitationID, user.ID); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM registration_codes WHERE recipient=$1`, recipient)
@@ -181,7 +211,15 @@ func (h *Handler) registerVerify(c *gin.Context) {
 	}
 	user, err := h.verifyRegistration(c.Request.Context(), email, code, password)
 	switch {
-	case errors.Is(err, errCode), errors.Is(err, errWrongCode), errors.Is(err, ErrEmailDomain):
+	case errors.Is(err, errLegacyCode):
+		if wantsJSON(c) {
+			fail(http.StatusBadRequest, err.Error())
+			return
+		}
+		h.page(c, http.StatusBadRequest, "register.html", gin.H{"Title": "注册", "Email": email, "Redirect": redirect, "Error": err.Error(),
+			"PoW": h.challenge("register"), "Scripts": []string{"pages/auth.js"}})
+		return
+	case errors.Is(err, errInvitation), errors.Is(err, errCode), errors.Is(err, errWrongCode), errors.Is(err, ErrEmailDomain):
 		fail(http.StatusBadRequest, err.Error())
 		return
 	case errors.Is(err, ErrTaken):

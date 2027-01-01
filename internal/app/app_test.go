@@ -3,6 +3,7 @@ package app_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -23,6 +24,7 @@ import (
 
 	"moovie/internal/ads"
 	"moovie/internal/app"
+	"moovie/internal/auth"
 	"moovie/internal/config"
 	"moovie/internal/db/testdb"
 	"moovie/internal/imageproxy"
@@ -157,11 +159,23 @@ func (s *site) mailedCode(email string) string {
 	return match[1]
 }
 
+// 预置一个测试邀请码，空站用初始化码，其余场景由首个管理员邀请。
+func (s *site) invite() string {
+	s.t.Helper()
+	code := rand.Text()
+	_, err := s.app.Pool.Exec(s.t.Context(), `INSERT INTO invitations(inviter_id,code_hash)
+VALUES(coalesce((SELECT min(id) FROM users),0),$1)`, auth.AuditRef(code))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return code
+}
+
 // register 用 password-123 注册并自动登录。第一个注册的是管理员。
 func (s *site) register(name string) {
 	s.t.Helper()
 	email := name + "@example.com"
-	if r := s.form("/auth/register", url.Values{"email": {email}}); r.status != http.StatusOK || !strings.Contains(r.body, "完成注册") {
+	if r := s.form("/auth/register", url.Values{"invite": {s.invite()}, "email": {email}}); r.status != http.StatusOK || !strings.Contains(r.body, "完成注册") {
 		s.t.Fatalf("注册 %s 失败: %d %.300s", name, r.status, r.body)
 	}
 	if r := s.form("/auth/register/verify", url.Values{"email": {email}, "code": {s.mailedCode(email)}, "password": {"password-123"}}); r.status != http.StatusSeeOther || r.header.Get("Location") != "/settings?welcome=1#sources" {
@@ -1135,6 +1149,7 @@ func TestHumanCheck(t *testing.T) {
 	for !pow.Solved(pow.Challenge(token), strconv.Itoa(nonce), 6) {
 		nonce++
 	}
+	form.Set("invite", s.invite())
 	form.Set("pow_nonce", strconv.Itoa(nonce))
 	if r := s.form("/auth/register", form); r.status != http.StatusOK {
 		t.Fatalf("答案正确应该注册成功: %d %.200s", r.status, r.body)
@@ -1181,7 +1196,7 @@ func TestEmailFlows(t *testing.T) {
 	}
 
 	// 注册：验证邮箱后创建账号，用户名取自邮箱
-	if r := post("/auth/register", url.Values{"email": {"Lin.Wei@Example.org"}}); r.status != http.StatusOK {
+	if r := post("/auth/register", url.Values{"invite": {s.invite()}, "email": {"Lin.Wei@Example.org"}}); r.status != http.StatusOK {
 		t.Fatalf("注册失败: %d %.300s", r.status, r.body)
 	}
 	message, _ := s.mail.Last("lin.wei@example.org")
@@ -1608,7 +1623,7 @@ func TestCopyrightContact(t *testing.T) {
 	mustContain(t, about, "关于广告", "每一条都标有“广告”", "ExoClick 提供的横幅广告", "核实后会立刻下架",
 		`<section id="business"><h2>商务合作</h2>`, `<a href="/about#business">商务合作</a>`,
 		"作品信息下方", "弹幕输入区下方", "电脑、平板和手机", "360×60 px", "高清素材可使用 720×120 px", "4 MB", "60 个字", "商务邮箱",
-		"USDT 和 Stripe", "联系我们", "support[at]c2v2.com", `<a href="/feedback">`,
+		"USDT 和 支付宝", "联系我们", "support[at]c2v2.com", `<a href="/feedback">`,
 		`<a href="https://github.com/TwoThreeWang/Moovie-Next" target="_blank" rel="noopener">`, "t.me/&#43;gkAu28AMZS1lOGY1", "https://x.com/0xEvanDev",
 		"我的其他项目", `href="https://zhulink.vip/"`, "去算法推荐社区")
 	if strings.Contains(about.body, "mailto:") {

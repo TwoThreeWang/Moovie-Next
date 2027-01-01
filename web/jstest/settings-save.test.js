@@ -35,7 +35,7 @@ test.beforeEach(async t=>{
   nodes['password-form'].querySelector=selector=>selector==='button'?nodes['password-button']:selector.includes('current')?nodes['current']:selector.includes('name=')?nodes['password']:nodes['password-form'].children.find(x=>Object.hasOwn(x.attributes,'data-password-status'));
   globalThis.FormData=class {constructor(){this.values=new Map([['current',nodes['current'].value],['password',nodes['password'].value]])}set(k,v){this.values.set(k,v)}get(k){return this.values.get(k)}};
   t.after(()=>{globalThis.FormData=OriginalFormData;delete globalThis.isSecureContext});
-  globalThis.document={body:{dataset:{user:'1'}},querySelector:selector=>selector.includes('csrf-token')?{content:'csrf'}:selector.includes('/settings/password')?nodes['password-form']:null,getElementById:id=>nodes[id]??null,createElement:()=>new Element(),createTextNode:text=>text};
+  globalThis.document={querySelectorAll:()=>[],body:{dataset:{user:'1'}},querySelector:selector=>selector.includes('csrf-token')?{content:'csrf'}:selector.includes('/settings/password')?nodes['password-form']:null,getElementById:id=>nodes[id]??null,createElement:()=>new Element(),createTextNode:text=>text};
   globalThis.location=new URL('https://moovie.test/settings');
   globalThis.confirm=()=>true;
   globalThis.CSS={escape:value=>value};

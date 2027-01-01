@@ -3,7 +3,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"moovie/internal/app"
+	"moovie/internal/auth"
 	"moovie/internal/config"
 	"moovie/internal/db"
 	"moovie/internal/jobs"
@@ -40,6 +43,20 @@ func run(log *slog.Logger) error {
 	defer pool.Close()
 	if err := db.Migrate(ctx, pool); err != nil {
 		return err
+	}
+	if len(os.Args) == 2 && os.Args[1] == "-init-invite" {
+		code := rand.Text()
+		tag, err := pool.Exec(ctx, `INSERT INTO invitations(inviter_id,code_hash)
+SELECT 0,$1 WHERE NOT EXISTS (SELECT 1 FROM users)
+AND NOT EXISTS (SELECT 1 FROM invitations WHERE inviter_id=0 AND expires_at>now() AND revoked_at IS NULL AND invitee_id IS NULL)`, auth.AuditRef(code))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return errors.New("已有用户或有效的初始化邀请码")
+		}
+		fmt.Println(code)
+		return nil
 	}
 	application, err := app.New(cfg, pool, log, app.Options{})
 	if err != nil {

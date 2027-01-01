@@ -58,6 +58,8 @@ type Message struct {
 	// Security 表示安全提醒（如"邮箱已修改"）：不受单个收件人的频率限制，仍受 IP 和全站上限，
 	// 免得有人先刷满对方的次数，让提醒发不出去。
 	Security bool
+	// Reserve 在邮件配额检查通过后、SMTP 发送前，与发信日志同事务执行。
+	Reserve func(context.Context, pgx.Tx) error
 }
 
 // Button 是邮件里的主按钮。纯文本版本里显示为"Label：URL"。
@@ -190,6 +192,11 @@ FROM mail_log WHERE created_at > statement_timestamp() - interval '24 hours'`, r
 		case last != nil && now.Sub(*last) < m.limits.Gap:
 			return ErrTooSoon
 		}
+		if message.Reserve != nil {
+			if err := message.Reserve(ctx, tx); err != nil {
+				return err
+			}
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO mail_log (recipient, kind, ip_hash, created_at)
 VALUES ($1, $2, NULLIF($3, ''), $4)`, recipient, message.Kind, ip, now)
 		return err
@@ -207,6 +214,9 @@ func (m *Mailer) Prune(ctx context.Context) error {
 		return err
 	}
 	if _, err := m.db.Exec(ctx, `UPDATE mail_log SET ip_hash=NULL WHERE ip_hash IS NOT NULL AND created_at <= now() - interval '24 hours'`); err != nil {
+		return err
+	}
+	if _, err := m.db.Exec(ctx, `DELETE FROM invitation_watch WHERE day < (now() AT TIME ZONE 'Asia/Shanghai')::date - 30`); err != nil {
 		return err
 	}
 	if _, err := m.db.Exec(ctx, `DELETE FROM registration_codes WHERE expires_at <= now()`); err != nil {

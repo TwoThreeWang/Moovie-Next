@@ -3,6 +3,7 @@
 // 视频由浏览器直接连用户自己的源播放，本站服务器不参与。这个脚本负责：
 // 找到这一集在各个源里的地址 → 播放，失败时自动换下一个 → 记录进度 → 跳过已确认的广告 → 弹幕。
 import { api, h, icon, toast, userId, userKey } from '../core/api.js';
+import { trackInviteWatch } from '../core/invite-watch.js';
 import * as idb from '../core/idb.js';
 import * as sources from '../core/sources.js';
 import { reportPosition, savePrivate, getPrivate } from '../core/history.js';
@@ -21,6 +22,7 @@ import { castMode, castErrorText, watchCastDevices } from '../lib/cast.js';
 
 const d = document;
 const pl = d.getElementById('pl'), vp = d.getElementById('vp'), v = vp.querySelector('video');
+trackInviteWatch(v);
 const q = (s) => vp.querySelector(s);
 const bar = q('#vp-bar'), hint = q('#vp-hint'), nextCard = q('#vp-next'), menu = q('#vp-menu'), message = q('#vp-msg'), adBox = q('#vp-tip');
 const settings = q('#vp-settings'), guide = q('#vp-guide'), castDialog = q('#vp-cast');
