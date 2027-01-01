@@ -1,0 +1,43 @@
+--- a/internal/app/pages_browse.go
++++ b/internal/app/pages_browse.go
+@@ -44,12 +44,12 @@
+ 	r.GET("/discover/:type", a.discoverPage)
+ 	r.GET("/api/htmx/discover", a.discoverMore)
+ 	r.GET("/taste", a.tastePage)
+-	r.GET("/api/taste/search", a.tasteSearch)
++	r.GET("/api/taste/search", httpx.RateLimit(httpx.NewLimiter(60, time.Minute)), a.tasteSearch)
+ 	r.GET("/api/htmx/taste/results", a.tasteResults)
+ 	r.GET("/api/tonight/pool", a.tonightPool)
+ 	r.GET("/api/tonight/next/:id", a.tonightNext)
+ 	r.GET("/search", allowExoclickAds, a.searchPage)
+-	r.GET("/api/htmx/search", a.searchResults)
++	r.GET("/api/htmx/search", httpx.RateLimit(httpx.NewLimiter(90, time.Minute)), a.searchResults)
+ 	r.GET("/api/htmx/row/chart/:kind", a.rowChart)
+ 	r.GET("/api/htmx/row/collections", a.rowCollections)
+ 	r.GET("/m/:id", allowExoclickAds, a.detailPage)
+--- a/internal/auth/wechat.go
++++ b/internal/auth/wechat.go
+@@ -61,7 +61,7 @@
+ 
+ func (h *Handler) ConfigureWechat(base, key string) {
+ 	u, err := url.Parse(base)
+-	if err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"))) || u.User != nil || u.RawQuery != "" || u.Fragment != "" || key == "" {
++	if err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || base == "http://recovery-wechat:5013"))) || u.User != nil || u.RawQuery != "" || u.Fragment != "" || key == "" {
+ 		return
+ 	}
+ 	h.wechat = &wechatLogin{base: strings.TrimRight(base, "/"), key: key, flows: make(map[string]*wechatFlow), client: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, createLimit: httpx.NewLimiter(8, time.Minute), finishLimit: httpx.NewLimiter(30, time.Minute)}
+--- a/internal/providers/others.go
++++ b/internal/providers/others.go
+@@ -133,7 +133,11 @@
+ 	}
+ 	request.Header.Set("Content-Type", "application/json")
+ 	if o.Key != "" {
+-		request.Header.Set("Authorization", "Bearer "+o.Key)
++		header := "Authorization"
++		if request.URL.Scheme == "https" && request.URL.Host == "gateway.ai.cloudflare.com" {
++			header = "cf-aig-authorization"
++		}
++		request.Header.Set(header, "Bearer "+o.Key)
+ 	}
+ 	return doJSON(o.HTTP, request, "AI 接口", destination)
+ }

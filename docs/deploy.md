@@ -1,5 +1,20 @@
 # 部署
 
+## 恢复环境中的服务器更新
+
+有 `/etc/recovery-sites` 或 `/usr/local/sbin/recovery-start.py` 的服务器使用专用流程。首次使用时，先在可信的完整 Git 工作树中更新到包含新版 `build.sh` 的提交，确认存在 `ops/recovery/release.py`。旧脚本即使在运行中拉到新版代码，当前进程也可能继续执行旧 Compose 指令。不要用旧脚本引导首次更新。
+
+在服务器以 root 进入项目目录。需要干净的 main 分支、可访问的 origin、Python 3.12 或支持 tarfile 安全提取的 Python 3.11、Docker BuildKit 和可访问的构建依赖。
+
+```sh
+./build.sh --check
+./build.sh
+```
+
+预检读取当前提交、容器、防火墙和迁移版本，并在临时目录核对补丁，不拉取或发布。日常更新使用第二条命令，自动快进到 origin/main，重新预检、构建，输入 yes 后在 /root 下备份 Moovie 数据库并检查归档可读性，然后切换 Web 和 Worker。保留旧容器和备份，请及时将备份转存到可信的异地存储。
+
+新版本启动时自动执行新增迁移。容器启动或内网检查失败时尝试回退容器，已执行的迁移仍保留。公网检查失败时先确认线上服务与 Tunnel 状态。以下 Compose 步骤只适用于普通 Compose 部署。
+
 一台装好 Docker 的服务器，跑三个容器：网站（`moovie-web`）、后台任务（`moovie-worker`）、弹幕服务（`moovie-danmu`）。
 数据库、Ollama、Cloudflare WARP 用服务器上已有的，都在外部网络 `postgres_default` 里；豆瓣代理 mihomo 在外部网络 `mihomo_default` 里。两个网络都要先存在，否则 `docker compose up` 会报错。
 
