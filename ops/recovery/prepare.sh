@@ -40,16 +40,34 @@ python3 -I -B - "$revision" "$stage/image/release.json" <<'PYMANIFEST'
 import json
 import runpy
 import sys
+import tarfile
 from pathlib import Path
 
 release = runpy.run_path("ops/recovery/release.py")
 revision = sys.argv[1]
 versions = release["migration_versions"](revision)
-Path(sys.argv[2]).write_text(json.dumps({"revision": revision, "migrations": versions}) + "\n")
+manifest = Path(sys.argv[2])
+manifest.write_text(json.dumps({"revision": revision, "migrations": versions}) + "\n")
+# 归档的访问权限独立于 Mac 上的 umask 和用户 ID。
+root = manifest.parent
+with tarfile.open(root.parent / "image.tar", "w", format=tarfile.USTAR_FORMAT) as archive:
+    for path in sorted(root.rglob("*")):
+        name = path.relative_to(root).as_posix()
+        info = archive.gettarinfo(str(path), arcname=name)
+        info.uid = info.gid = info.mtime = 0
+        info.uname = info.gname = "root"
+        if info.isdir():
+            info.mode = 0o755
+            archive.addfile(info)
+        elif info.isfile():
+            info.mode = 0o755 if name in ("app", "worker") else 0o644
+            with path.open("rb") as data:
+                archive.addfile(info, data)
+        else:
+            raise SystemExit("镜像中出现不支持的文件类型：" + name)
 PYMANIFEST
 (
     cd "$stage"
-    COPYFILE_DISABLE=1 tar --no-xattrs -cf image.tar -C image app worker data tmp etc usr release.json
     shasum -a 256 image.tar offline.py release.py switch.py > SHA256SUMS
     COPYFILE_DISABLE=1 tar --no-xattrs -cf - SHA256SUMS image.tar offline.py release.py switch.py
 ) | remote 'set -eu
@@ -62,7 +80,7 @@ cd "$stage"
 sha256sum -c SHA256SUMS
 chown root:root SHA256SUMS image.tar offline.py release.py switch.py
 chmod 600 SHA256SUMS image.tar offline.py release.py switch.py
-python3 -I -B offline.py --check
+python3 -I -B offline.py --verify-image
 cd ..
 ln -s "$stage" "$stage-link"
 mv -Tf "$stage-link" current

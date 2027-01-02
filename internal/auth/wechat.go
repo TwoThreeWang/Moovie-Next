@@ -29,17 +29,19 @@ const wechatTrustCookie = "mv_wechat_device"
 const wechatFinishTTL = 10 * time.Minute
 
 type wechatLogin struct {
-	base, key   string
-	client      *http.Client
-	mu          sync.Mutex
-	flows       map[string]*wechatFlow
-	createLimit *httpx.Limiter
-	finishLimit *httpx.Limiter
+	base, key    string
+	client       *http.Client
+	mu           sync.Mutex
+	flows        map[string]*wechatFlow
+	createLimit  *httpx.Limiter
+	browserLimit *httpx.Limiter
+	finishLimit  *httpx.Limiter
 }
 
 type wechatFlow struct {
 	mu                                       sync.Mutex
 	ticket, appid, openid, purpose, redirect string
+	flowRef                                  string
 	owner                                    int64
 	expires                                  time.Time
 	nextPoll                                 time.Time
@@ -64,7 +66,7 @@ func (h *Handler) ConfigureWechat(base, key string) {
 	if err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"))) || u.User != nil || u.RawQuery != "" || u.Fragment != "" || key == "" {
 		return
 	}
-	h.wechat = &wechatLogin{base: strings.TrimRight(base, "/"), key: key, flows: make(map[string]*wechatFlow), client: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, createLimit: httpx.NewLimiter(8, time.Minute), finishLimit: httpx.NewLimiter(30, time.Minute)}
+	h.wechat = &wechatLogin{base: strings.TrimRight(base, "/"), key: key, flows: make(map[string]*wechatFlow), client: &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, createLimit: httpx.NewLimiter(8, time.Minute), browserLimit: httpx.NewLimiter(6, time.Minute), finishLimit: httpx.NewLimiter(30, time.Minute)}
 }
 
 func (h *Handler) WechatEnabled() bool { return h != nil && h.wechat != nil }
@@ -191,6 +193,11 @@ func (h *Handler) wechatCreate(c *gin.Context) {
 		return
 	}
 	Audit(c).Event = "wechat.create." + body.Purpose
+	if !h.wechat.browserLimit.Allow(AuditRef(httpx.CSRFToken(c))) {
+		Audit(c).Reason = "wechat_browser_limit"
+		wechatError(c, http.StatusTooManyRequests, "申请登录码过于频繁，请稍后再试")
+		return
+	}
 	var owner int64
 	if body.Purpose == "bind" {
 		if Current(c) == nil {
@@ -229,9 +236,9 @@ func (h *Handler) wechatCreate(c *gin.Context) {
 		wechatError(c, 503, "请稍后重试")
 		return
 	}
-	w.flows[id] = &wechatFlow{ticket: result.Ticket, appid: result.AppID, purpose: body.Purpose, redirect: SafeRedirect(body.Redirect), owner: owner, expires: time.Now().Add(time.Duration(result.Expires) * time.Second)}
+	w.flows[id] = &wechatFlow{flowRef: AuditRef(result.Ticket), ticket: result.Ticket, appid: result.AppID, purpose: body.Purpose, redirect: SafeRedirect(body.Redirect), owner: owner, expires: time.Now().Add(time.Duration(result.Expires) * time.Second)}
 	w.mu.Unlock()
-	Audit(c).FlowRef = AuditRef(id)
+	Audit(c).FlowRef = AuditRef(result.Ticket)
 	http.SetCookie(c.Writer, &http.Cookie{Name: wechatCookie, Value: id, Path: "/auth/wechat", HttpOnly: true, Secure: isHTTPS(c), SameSite: http.SameSiteStrictMode, MaxAge: result.Expires + int(wechatFinishTTL.Seconds())})
 	c.JSON(200, gin.H{"code": result.Code, "qr_url": result.QRURL, "expires_in": result.Expires})
 }
@@ -241,7 +248,6 @@ func (h *Handler) getWechatFlow(c *gin.Context) (*wechatFlow, bool) {
 	if err != nil {
 		return nil, false
 	}
-	Audit(c).FlowRef = AuditRef(id)
 	h.wechat.mu.Lock()
 	flow := h.wechat.flows[id]
 	h.wechat.mu.Unlock()
@@ -249,6 +255,7 @@ func (h *Handler) getWechatFlow(c *gin.Context) (*wechatFlow, bool) {
 		return nil, false
 	}
 	flow.mu.Lock()
+	Audit(c).FlowRef = flow.flowRef
 	if flow.purpose == "tv" || !time.Now().Before(flow.expires) || (flow.owner != 0 && (Current(c) == nil || Current(c).ID != flow.owner)) {
 		flow.mu.Unlock()
 		return nil, false
@@ -439,6 +446,20 @@ func (h *Handler) wechatFinish(c *gin.Context) {
 		return
 	}
 	fail := func(message string) { wechatError(c, 400, message) }
+	verifyPassword := func(user *User) bool {
+		key := "wechat:" + AuditRef(flow.openid)
+		if h.passwordLimits.allow(key) > 0 {
+			Audit(c).Reason = "wechat_password_limit"
+			wechatError(c, http.StatusTooManyRequests, "密码验证过于频繁，请稍后再试")
+			return false
+		}
+		if !passwordOK(user, body.Password) {
+			fail("邮箱或密码不正确")
+			return false
+		}
+		h.passwordLimits.clear(key)
+		return true
+	}
 	recoveryRequired := false
 	switch body.Action {
 	case "register":
@@ -469,8 +490,7 @@ func (h *Handler) wechatFinish(c *gin.Context) {
 			return
 		}
 		Audit(c).Target(user)
-		if !passwordOK(user, body.Password) {
-			fail("邮箱或密码不正确")
+		if !verifyPassword(user) {
 			return
 		}
 		if user.Banned() {
@@ -479,8 +499,11 @@ func (h *Handler) wechatFinish(c *gin.Context) {
 		}
 		err = h.users.bindWechat(ctx, user, flow.openid)
 	case "unlock":
-		if flow.purpose != "login" || user == nil || !passwordOK(user, body.Password) {
+		if flow.purpose != "login" || user == nil {
 			fail("密码不正确")
+			return
+		}
+		if !verifyPassword(user) {
 			return
 		}
 		err = nil

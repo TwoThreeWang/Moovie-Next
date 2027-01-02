@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"moovie/internal/auth"
 	"moovie/internal/config"
 )
 
@@ -106,10 +107,10 @@ func TestWechatAccountFlow(t *testing.T) {
 	userID := finish(map[string]any{"action": "register", "password": "password-123"}, 200)["user_id"]
 	var flowEvents int
 	err := s.app.Pool.QueryRow(t.Context(), `SELECT count(DISTINCT event) FROM security_audit
-		WHERE flow_ref <> '' AND flow_ref=(SELECT flow_ref FROM security_audit
+		WHERE flow_ref = $2 AND flow_ref=(SELECT flow_ref FROM security_audit
 		    WHERE event='wechat.register' AND target_user_id=$1 AND issued_session_ref<>'')
 		AND event IN ('wechat.create.login','wechat.verify','wechat.register') AND result='success'`,
-		int64(userID.(float64))).Scan(&flowEvents)
+		int64(userID.(float64)), auth.AuditRef(fmt.Sprintf("%064d", 1))).Scan(&flowEvents)
 	if err != nil || flowEvents != 3 {
 		t.Fatalf("微信申请、验证和完成登录应能关联: %d %v", flowEvents, err)
 	}
@@ -263,6 +264,9 @@ func TestWechatAccountFlow(t *testing.T) {
 	}
 	if d := finish(map[string]any{"action": "bind", "password": "another-password"}, 409); len(d) != 1 || d["error"] != "此微信已绑定其他账号，请使用其他微信" {
 		t.Fatal(d)
+	}
+	if r := s.json("POST", "/auth/wechat/create", map[string]string{"purpose": "login"}); r.status != 429 {
+		t.Fatalf("同一浏览器第七次申请应限流：%d", r.status)
 	}
 }
 

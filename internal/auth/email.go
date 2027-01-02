@@ -109,7 +109,7 @@ func (h *Handler) checkResetToken(ctx context.Context, token string) (*User, err
 		return nil, errLinkInvalid
 	}
 	user, err := h.users.ByID(ctx, id)
-	if err != nil {
+	if err != nil || user.Banned() {
 		return nil, errLinkInvalid
 	}
 	if !hmac.Equal([]byte(parts[2]), []byte(h.sign("reset", parts[0], parts[1], user.PasswordHash))) {
@@ -180,7 +180,7 @@ func (h *Handler) forgotSubmit(c *gin.Context) {
 	}
 
 	// 邮箱没注册过时也显示同样的结果，不让人用这个页面试探谁注册过。
-	if user, err := h.users.ByEmail(ctx, email); err == nil {
+	if user, err := h.users.ByEmail(ctx, email); err == nil && !user.Banned() {
 		Audit(c).Target(user)
 		link := h.ResetLink(user)
 		Audit(c).FlowRef = AuditRef(link)
@@ -203,10 +203,19 @@ func (h *Handler) forgotSubmit(c *gin.Context) {
 		"/auth/login?email="+url.QueryEscape(email), "回到登录")
 }
 
+func (h *Handler) invalidResetLink(c *gin.Context) {
+	const message = "这个链接已经用过或者过期了，请重新申请。"
+	if wantsJSON(c) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": message})
+		return
+	}
+	h.message(c, http.StatusBadRequest, "链接无效", message, "/auth/forgot", "重新申请")
+}
+
 func (h *Handler) resetPage(c *gin.Context) {
 	user, err := h.checkResetToken(c.Request.Context(), c.Query("t"))
 	if err != nil {
-		h.message(c, http.StatusBadRequest, "链接无效", "这个链接已经用过或者过期了，请重新申请。", "/auth/forgot", "重新申请")
+		h.invalidResetLink(c)
 		return
 	}
 	Audit(c).Target(user)
@@ -217,12 +226,8 @@ func (h *Handler) resetPage(c *gin.Context) {
 func (h *Handler) resetSubmit(c *gin.Context) {
 	ctx, token := c.Request.Context(), c.PostForm("t")
 	user, err := h.checkResetToken(ctx, token)
-	if err != nil && wantsJSON(c) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "这个链接已经用过或者过期了，请重新申请。"})
-		return
-	}
 	if err != nil {
-		h.message(c, http.StatusBadRequest, "链接无效", "这个链接已经用过或者过期了，请重新申请。", "/auth/forgot", "重新申请")
+		h.invalidResetLink(c)
 		return
 	}
 	Audit(c).Target(user)
@@ -241,7 +246,12 @@ func (h *Handler) resetSubmit(c *gin.Context) {
 		h.message(c, http.StatusInternalServerError, "出错了", "设置失败，请重试。", "/auth/forgot", "重新申请")
 		return
 	}
-	epoch, err := h.users.SetPassword(ctx, user.ID, string(hash))
+	// 哈希计算期间账号可能被封禁，提交时再次核对会话版本和有效限制。
+	epoch, err := h.users.resetPassword(ctx, user, string(hash))
+	if errors.Is(err, errLinkInvalid) {
+		h.invalidResetLink(c)
+		return
+	}
 	if err != nil {
 		c.Error(err)
 		h.message(c, http.StatusInternalServerError, "出错了", "设置失败，请重试。", "/auth/forgot", "重新申请")

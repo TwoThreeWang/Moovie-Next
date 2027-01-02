@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,11 +26,12 @@ type PageRenderer interface {
 
 // Handler 处理登录、注册和账号设置。
 type Handler struct {
-	users    *Store
-	sessions *Sessions
-	render   PageRenderer
-	login    *httpx.Limiter
-	wechat   *wechatLogin
+	users          *Store
+	sessions       *Sessions
+	render         PageRenderer
+	login          *httpx.Limiter
+	passwordLimits *loginLimits
+	wechat         *wechatLogin
 	// PoW 是登录、注册表单的人机校验；为 nil 时不校验（测试用）。
 	PoW *pow.Issuer
 	// Mail 发注册验证码、重置链接和确认新邮箱的邮件；为 nil 时这些功能不可用。
@@ -57,7 +59,7 @@ func (h *Handler) human(c *gin.Context, scope string) bool {
 func NewHandler(users *Store, sessions *Sessions, render PageRenderer) *Handler {
 	return &Handler{
 		users: users, sessions: sessions, render: render,
-		login: httpx.NewLimiter(10, time.Minute),
+		login: httpx.NewLimiter(10, time.Minute), passwordLimits: newLoginLimits(),
 	}
 }
 
@@ -65,7 +67,7 @@ func NewHandler(users *Store, sessions *Sessions, render PageRenderer) *Handler 
 func (h *Handler) Register(router gin.IRouter) {
 	h.registerWechat(router)
 	router.GET("/auth/login", h.loginPage)
-	router.POST("/auth/login", httpx.RateLimit(h.login), h.loginSubmit)
+	router.POST("/auth/login", h.loginSubmit)
 	router.GET("/auth/register", h.registerPage)
 	router.POST("/auth/register", h.registerSubmit)
 	router.POST("/auth/register/verify", httpx.RateLimit(h.login), h.registerVerify)
@@ -96,72 +98,65 @@ func (h *Handler) loginPage(c *gin.Context) {
 		return
 	}
 	h.page(c, http.StatusOK, "login.html", gin.H{"Title": "登录", "Redirect": SafeRedirect(c.Query("redirect")), "Email": c.Query("email"),
-		"PoW": h.challenge("login"), "Scripts": []string{"pages/auth.js"}})
+		"PoW": h.loginChallenge(mail.Fingerprint(c.Query("email"))), "Scripts": []string{"pages/auth.js"}})
 }
 
 // wantsJSON：登录、重置密码页由脚本提交时要 JSON 结果。脚本拿到结果后，
 // 趁密码还在内存里同步钥匙圈（设备密钥和订阅地址），再跳转。
 func wantsJSON(c *gin.Context) bool { return c.GetHeader("Accept") == "application/json" }
 
-func (h *Handler) loginSubmit(c *gin.Context) {
-	email, password := c.PostForm("email"), c.PostForm("password")
-	Audit(c).EmailHash = mail.Fingerprint(email)
-	redirect := SafeRedirect(c.PostForm("redirect"))
-	if wantsJSON(c) {
-		h.loginJSON(c, email, password, redirect)
-		return
+func (h *Handler) loginChallenge(account string) string {
+	if h.PoW == nil {
+		return ""
 	}
-	if !h.human(c, "login") {
-		Audit(c).Reason = "human_check"
-		h.page(c, http.StatusBadRequest, "login.html", gin.H{
-			"Title": "登录", "Redirect": redirect, "Email": email, "Error": "安全校验没有通过，请再试一次",
-			"PoW": h.challenge("login"), "Scripts": []string{"pages/auth.js"},
-		})
-		return
-	}
-	user, err := h.users.ByEmail(c.Request.Context(), email)
-	Audit(c).Target(user)
-	hash := dummyHash
-	if err == nil {
-		hash = []byte(user.PasswordHash)
-	}
-	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || err != nil {
-		Audit(c).Reason = "invalid_credentials"
-		h.page(c, http.StatusUnauthorized, "login.html", gin.H{
-			"Title": "登录", "Redirect": redirect, "Email": email, "Error": "邮箱或密码不正确",
-			"PoW": h.challenge("login"), "Scripts": []string{"pages/auth.js"},
-		})
-		return
-	}
-	if user.Banned() {
-		Audit(c).Reason = "banned"
-		h.page(c, http.StatusForbidden, "login.html", gin.H{
-			"Title": "登录", "Redirect": redirect, "Email": email, "Error": "账号" + user.RestrictionText() + "。有疑问可以发邮件联系我们。",
-			"PoW": h.challenge("login"), "Scripts": []string{"pages/auth.js"},
-		})
-		return
-	}
-	h.sessions.SignIn(c, user)
-	h.trustWechatBrowser(c, user)
-	c.Redirect(http.StatusSeeOther, redirect)
+	return h.PoW.IssueWithExtra("login", h.passwordLimits.extraBits(account))
 }
 
-func (h *Handler) loginJSON(c *gin.Context, email, password, redirect string) {
+func (h *Handler) loginSubmit(c *gin.Context) {
+	email, password := c.PostForm("email"), c.PostForm("password")
+	account := mail.Fingerprint(email)
+	Audit(c).EmailHash = account
+	redirect := SafeRedirect(c.PostForm("redirect"))
 	fail := func(status int, message string) {
-		c.JSON(status, gin.H{"error": message, "pow": h.challenge("login")})
+		challenge := h.loginChallenge(account)
+		if wantsJSON(c) {
+			c.JSON(status, gin.H{"error": message, "pow": challenge})
+			return
+		}
+		h.page(c, status, "login.html", gin.H{"Title": "登录", "Redirect": redirect, "Email": email,
+			"Error": message, "PoW": challenge, "Scripts": []string{"pages/auth.js"}})
 	}
-	if !h.human(c, "login") {
+	limited := func(key string) bool {
+		wait := h.passwordLimits.allow(key)
+		if wait <= 0 {
+			return false
+		}
+		seconds := strconv.Itoa(int((wait + time.Second - 1) / time.Second))
+		c.Header("Retry-After", seconds)
+		Audit(c).Reason = "login_rate_limited"
+		fail(http.StatusTooManyRequests, "登录尝试过于频繁，请在 "+seconds+" 秒后再试。")
+		return true
+	}
+	if limited("ip:" + c.ClientIP()) {
+		return
+	}
+	if h.PoW != nil && h.PoW.VerifyWithExtra("login", c.PostForm(pow.TokenField), c.PostForm(pow.NonceField), h.passwordLimits.extraBits(account)) != nil {
 		Audit(c).Reason = "human_check"
 		fail(http.StatusBadRequest, "安全校验没有通过，请再试一次")
 		return
 	}
+	if limited(account) {
+		return
+	}
 	user, err := h.users.ByEmail(c.Request.Context(), email)
 	Audit(c).Target(user)
 	hash := dummyHash
 	if err == nil {
 		hash = []byte(user.PasswordHash)
 	}
-	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || err != nil {
+	failed := bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || err != nil
+	h.passwordLimits.record(account, failed)
+	if failed {
 		Audit(c).Reason = "invalid_credentials"
 		fail(http.StatusUnauthorized, "邮箱或密码不正确")
 		return
@@ -173,7 +168,11 @@ func (h *Handler) loginJSON(c *gin.Context, email, password, redirect string) {
 	}
 	h.sessions.SignIn(c, user)
 	h.trustWechatBrowser(c, user)
-	c.JSON(http.StatusOK, gin.H{"redirect": redirect, "user_id": user.ID})
+	if wantsJSON(c) {
+		c.JSON(http.StatusOK, gin.H{"redirect": redirect, "user_id": user.ID})
+		return
+	}
+	c.Redirect(http.StatusSeeOther, redirect)
 }
 
 func (h *Handler) registerPage(c *gin.Context) {

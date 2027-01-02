@@ -77,9 +77,15 @@ func (i *Issuer) sign(payload string) string {
 
 // Issue 签发一个挑战。scope 区分用途（login、register），一个用途的挑战不能拿到另一个用途去用。
 func (i *Issuer) Issue(scope string) string {
+	return i.IssueWithExtra(scope, 0)
+}
+
+// IssueWithExtra 为高风险请求签发更高难度的挑战。
+func (i *Issuer) IssueWithExtra(scope string, extra int) string {
+	bits := min(28, i.bits+max(0, extra))
 	salt := make([]byte, 12)
 	rand.Read(salt)
-	payload := scope + "." + strconv.FormatInt(i.now().UnixMilli(), 10) + "." + strconv.Itoa(i.bits) + "." + hex.EncodeToString(salt)
+	payload := scope + "." + strconv.FormatInt(i.now().UnixMilli(), 10) + "." + strconv.Itoa(bits) + "." + hex.EncodeToString(salt)
 	return payload + "." + i.sign(payload)
 }
 
@@ -115,6 +121,11 @@ func Solved(challenge, nonce string, bits int) bool {
 
 // Verify 校验一次提交。通过后这个挑战就作废了。
 func (i *Issuer) Verify(scope, token, nonce string) error {
+	return i.VerifyWithExtra(scope, token, nonce, 0)
+}
+
+// VerifyWithExtra 拒绝在风险升高前签发的低难度挑战。
+func (i *Issuer) VerifyWithExtra(scope, token, nonce string, extra int) error {
 	if token == "" || nonce == "" {
 		return ErrMissing
 	}
@@ -134,7 +145,7 @@ func (i *Issuer) Verify(scope, token, nonce string) error {
 	}
 	issuedMs, err1 := strconv.ParseInt(parts[1], 10, 64)
 	bits, err2 := strconv.Atoi(parts[2])
-	if err1 != nil || err2 != nil || bits < i.bits {
+	if err1 != nil || err2 != nil || bits < min(28, i.bits+max(0, extra)) {
 		return ErrMalformed
 	}
 	age := i.now().Sub(time.UnixMilli(issuedMs))

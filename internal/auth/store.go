@@ -151,6 +151,17 @@ WHERE id = $1 RETURNING session_epoch`, id, passwordHash).Scan(&epoch)
 	return epoch, err
 }
 
+func (s *Store) resetPassword(ctx context.Context, user *User, hash string) (int, error) {
+	var epoch int
+	err := s.db.QueryRow(ctx, `UPDATE users SET password_hash=$2, session_epoch=session_epoch+1
+WHERE id=$1 AND session_epoch=$3 AND (restriction<>'ban' OR restricted_until<=now())
+RETURNING session_epoch`, user.ID, hash, user.SessionEpoch).Scan(&epoch)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, errLinkInvalid
+	}
+	return epoch, err
+}
+
 // BanMailAbuser 复用管理员封禁逻辑，避免并发请求覆盖已有封禁。
 func BanMailAbuser(ctx context.Context, tx pgx.Tx, id int64) error {
 	user, err := scanUser(tx.QueryRow(ctx, "SELECT "+userColumns+" FROM users WHERE id=$1 FOR UPDATE", id))

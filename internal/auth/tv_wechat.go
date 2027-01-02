@@ -55,8 +55,8 @@ func (h *Handler) RegisterTVWechat(router gin.IRouter, issue func(context.Contex
 			wechatError(c, 503, "请稍后重试")
 			return
 		}
-		Audit(c).FlowRef = AuditRef(id)
-		w.flows[id] = &wechatFlow{ticket: result.Ticket, appid: result.AppID, purpose: "tv", redirect: body.Device, expires: time.Now().Add(time.Duration(result.Expires) * time.Second)}
+		Audit(c).FlowRef = AuditRef(result.Ticket)
+		w.flows[id] = &wechatFlow{flowRef: AuditRef(result.Ticket), ticket: result.Ticket, appid: result.AppID, purpose: "tv", redirect: body.Device, expires: time.Now().Add(time.Duration(result.Expires) * time.Second)}
 		w.mu.Unlock()
 		c.JSON(200, gin.H{"poll": id, "code": result.Code, "qr_url": result.QRURL, "expires_in": result.Expires})
 	})
@@ -65,13 +65,13 @@ func (h *Handler) RegisterTVWechat(router gin.IRouter, issue func(context.Contex
 		id, _ := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
 		w.mu.Lock()
 		flow := w.flows[id]
-		Audit(c).FlowRef = AuditRef(id)
 		w.mu.Unlock()
 		if flow == nil {
 			wechatError(c, 410, "登录码已过期")
 			return
 		}
 		flow.mu.Lock()
+		Audit(c).FlowRef = flow.flowRef
 		defer flow.mu.Unlock()
 		if flow.purpose != "tv" || !time.Now().Before(flow.expires) {
 			wechatError(c, 410, "登录码已过期")

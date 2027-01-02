@@ -8,7 +8,8 @@ run=boot['run']
 targets=['recovery-moovie','recovery-moovie-worker']
 routes=Path('/usr/local/sbin/netcup-routes.py')
 def start(name):
-    run('docker','start',name)
+    # 启动失败时保留 Docker 的原始错误，供排查权限和网络问题。
+    subprocess.run(['docker','start',name],stdout=subprocess.DEVNULL,check=True,timeout=45)
     if routes.is_file():
         run(str(routes),name)
 
